@@ -32,6 +32,11 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
   const ref = db.doc(`lives/${room}`);
   const dash = room.indexOf('-');
   const owner = dash > 0 ? room.slice(dash + 1) : uid;
+  // blocage (dans un sens ou dans l'autre) : pas d'accès au live, même avec le lien
+  if (owner !== uid) {
+    const [a, b] = await db.getAll(db.doc(`users/${owner}/blocked/${uid}`), db.doc(`users/${uid}/blocked/${owner}`));
+    if (a.exists || b.exists) throw new HttpsError('permission-denied', 'Tu ne peux plus accéder à ce live.');
+  }
   const live = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (snap.exists) return snap.data();
@@ -260,9 +265,39 @@ exports.userRemoved = onDocumentDeleted(on('users/{uid}'), (e) => getFirestore()
 // ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
 // On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,
 // et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
-exports.blockAdded = onDocumentCreated(on('users/{uid}/blocked/{bid}'), async (e) => {
+const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor'];
+
+/** Sort `who` de tous les lives de `owner` : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
+async function kickFromLives(owner, who) {
+  const db = getFirestore();
+  const svc = new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+  await Promise.all(
+    LIVE_FORMATS.map(async (f) => {
+      const room = `${f}-${owner}`;
+      await svc.removeParticipant(room, who).catch(() => {}); // pas dans ce live : rien à faire
+      await Promise.all([
+        db.doc(`onAir/${room}/viewers/${who}`).delete(),
+        db.doc(`lives/${room}/requests/${who}`).delete(),
+        db.doc(`lives/${room}/hands/${who}`).delete(),
+      ]).catch(() => {});
+      // sa place sur scène redevient libre
+      const ref = db.doc(`lives/${room}`);
+      await db
+        .runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const stage = snap.exists ? snap.data().stage : null;
+          if (Array.isArray(stage) && stage.includes(who)) tx.update(ref, { stage: stage.map((x) => (x === who ? '' : x)) });
+        })
+        .catch(() => {});
+    }),
+  );
+}
+
+exports.blockAdded = onDocumentCreated({ ...on('users/{uid}/blocked/{bid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
   const { uid, bid } = e.params;
   const db = getFirestore();
+  // chacun sort tout de suite du live de l'autre
+  await Promise.all([kickFromLives(uid, bid), kickFromLives(bid, uid)]);
   await Promise.all([
     db.doc(`users/${bid}/blockedBy/${uid}`).set({ createdAt: FieldValue.serverTimestamp() }),
     db.doc(`users/${uid}/followers/${bid}`).delete(),

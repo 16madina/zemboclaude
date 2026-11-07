@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Animated,
   Easing,
   FlatList,
@@ -25,6 +26,7 @@ import { LettresDor } from '../games/LettresDor';
 import { DemoPreview, DemoScene } from './DemoLive';
 import { Initial, Viewer } from './LiveViewer';
 import type { OnAirLive } from './onair';
+import { useHidden, useSafety } from '../lib/safety';
 
 // L'univers des lives, comme sur TikTok : une fois dans un live,
 // - on glisse vers le haut pour passer au live suivant (vers le bas pour revenir au précédent) ;
@@ -44,6 +46,20 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
   // la liste est figée à l'entrée : un live qui commence ou se termine ne fait pas sauter l'écran
   const list = useMemo(() => lives, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [active, setActive] = useState(Math.min(start, Math.max(0, list.length - 1)));
+
+  // blocage pendant le live (on bloque l'hôte, ou l'hôte nous bloque) : le live se ferme tout de suite
+  const hidden = useHidden();
+  const safety = useSafety();
+  const cur = list[active];
+  const gone = useRef(false);
+  useEffect(() => {
+    if (gone.current || !cur || cur.demo || !hidden.has(cur.uid)) return;
+    gone.current = true;
+    const who = cur.pseudo || 'ce membre';
+    const mine = safety.isBlocked(cur.uid);
+    Alert.alert(mine ? `Tu as bloqué @${who}` : 'Live indisponible', mine ? 'Son live est fermé et tu ne le verras plus.' : 'Tu ne peux plus accéder à ce live.');
+    onClose();
+  }, [cur, hidden, safety, onClose]);
 
   // ── glisser de gauche à droite : le live suit le doigt, puis on ressort dans le fil ──
   const x = useRef(new Animated.Value(0)).current;
