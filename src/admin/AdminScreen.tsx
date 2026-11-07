@@ -18,20 +18,22 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { collection, limit, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, collection, doc, limit, onSnapshot, orderBy, query, setDoc, Timestamp } from 'firebase/firestore';
 import { colors, goldGradient } from '../theme';
 import { db } from '../lib/firebase';
+import { scan } from '../lib/moderation';
 import { adminAction, getOverview, getUsers, sendPush, stopLive, type AdminActionInput, type AdminUser, type Overview } from '../lib/admin';
 
 // Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
 
-type Tab = 'home' | 'push' | 'reports' | 'users' | 'messages';
+type Tab = 'home' | 'push' | 'reports' | 'users' | 'messages' | 'filter';
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
   { id: 'push', label: 'Notifications', icon: 'notifications' },
   { id: 'reports', label: 'Signalements', icon: 'flag' },
   { id: 'users', label: 'Utilisateurs', icon: 'people' },
   { id: 'messages', label: 'Message dans l’app', icon: 'megaphone' },
+  { id: 'filter', label: 'Filtre', icon: 'shield-checkmark' },
 ];
 
 // Modèles de notifications (modifiables avant l'envoi)
@@ -54,6 +56,8 @@ const REASON: Record<string, string> = {
   minor: '🧒🏾 Mineur en danger',
   spam: '📢 Spam',
   other: '💬 Autre',
+  language: '🤬 Insultes (filtre auto)',
+  name: '🤬 Pseudo ou nom (filtre auto)',
 };
 const TYPE: Record<string, string> = { user: 'Compte', post: 'Publication', comment: 'Commentaire', message: 'Message de live', live: 'Live' };
 
@@ -188,6 +192,7 @@ function Body({ onClose }: { onClose: () => void }) {
         {tab === 'reports' && <Reports onUser={userActions} setSheet={setSheet} />}
         {tab === 'users' && <Users onUser={userActions} />}
         {tab === 'messages' && <Messages />}
+        {tab === 'filter' && <Filter />}
       </View>
 
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
@@ -721,6 +726,93 @@ function Messages() {
             {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Envoyer à tout le monde</Text>}
           </LinearGradient>
         </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+// ── Filtre d'insultes : mots ajoutés par l'administration (en plus de la liste de base français / anglais) ──
+function Filter() {
+  const [words, setWords] = useState<string[] | null>(null);
+  const [word, setWord] = useState('');
+  const [trial, setTrial] = useState('');
+  const ref = doc(db, 'config', 'moderation');
+  useEffect(
+    () =>
+      onSnapshot(
+        doc(db, 'config', 'moderation'),
+        (d) => setWords(((d.data()?.words as string[]) ?? []).slice().sort((a, b) => a.localeCompare(b))),
+        () => setWords([]),
+      ),
+    [],
+  );
+  const add = () => {
+    const w = word.trim().toLowerCase().slice(0, 40);
+    if (w.length < 2) return;
+    setWord('');
+    setDoc(ref, { words: arrayUnion(w) }, { merge: true }).catch(() => Alert.alert('Impossible', 'Le mot n’a pas été ajouté. Réessaie.'));
+  };
+  const remove = (w: string) =>
+    Alert.alert(`Retirer « ${w} » ?`, 'Ce mot ne sera plus masqué.', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Retirer', style: 'destructive', onPress: () => void setDoc(ref, { words: arrayRemove(w) }, { merge: true }).catch(() => {}) },
+    ]);
+  const tested = trial.trim() ? scan(trial) : null;
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sectionTitle}>Filtre automatique des insultes</Text>
+        <Text style={[styles.note, { marginTop: 0 }]}>
+          Les insultes (français et anglais) sont masquées par •••• dans les commentaires, les chats de live, les légendes et les titres de live. Les
+          pseudos et noms injurieux sont refusés à l’inscription. Après 3 messages filtrés en 24 h, la personne reçoit un avertissement automatique et un
+          signalement arrive ici.
+        </Text>
+
+        <Text style={styles.label}>ESSAYER UNE PHRASE</Text>
+        <TextInput value={trial} onChangeText={setTrial} placeholder="Écris une phrase pour voir ce que le filtre masque" placeholderTextColor={colors.textFaint} style={styles.input} selectionColor={colors.gold} />
+        {tested && (
+          <Text style={[styles.reach, !tested.hits && { color: colors.textDim }]}>
+            {tested.hits ? `→ ${tested.text}` : '→ Rien à masquer'}
+          </Text>
+        )}
+
+        <Text style={styles.label}>MOTS AJOUTÉS PAR ZEMBO</Text>
+        <Text style={[styles.note, { marginTop: 0, marginBottom: 10 }]}>
+          Ajoute les insultes locales (wolof, nouchi, lingala, bambara…). Un mot est masqué tel quel et au pluriel ; une expression (plusieurs mots) est
+          masquée quand les mots se suivent.
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <TextInput
+            value={word}
+            onChangeText={setWord}
+            onSubmitEditing={add}
+            placeholder="Mot ou expression"
+            placeholderTextColor={colors.textFaint}
+            style={[styles.input, { flex: 1, marginTop: 0 }]}
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={40}
+            selectionColor={colors.gold}
+            returnKeyType="done"
+          />
+          <Pressable onPress={add} style={[styles.chip, styles.chipOn, { height: 46, paddingHorizontal: 18 }]}>
+            <Text style={[styles.chipText, { color: '#1D1405' }]}>Ajouter</Text>
+          </Pressable>
+        </View>
+        {words === null ? (
+          <ActivityIndicator color={colors.gold} style={{ marginTop: 20 }} />
+        ) : words.length === 0 ? (
+          <Text style={[styles.note, { textAlign: 'center' }]}>Aucun mot ajouté pour l’instant.</Text>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+            {words.map((w) => (
+              <Pressable key={w} onPress={() => remove(w)} style={[styles.chip, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+                <Text style={styles.chipText}>{w}</Text>
+                <Ionicons name="close" size={14} color={colors.textDim} />
+              </Pressable>
+            ))}
+          </View>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

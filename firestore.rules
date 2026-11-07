@@ -232,7 +232,8 @@ service cloud.firestore {
       match /chat/{cid} {
         allow read: if true;
         allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'filtered', 'createdAt'])
+          && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
           && !blockedBy(hostOf(room))
           && !bannedFrom(room)
@@ -289,7 +290,8 @@ service cloud.firestore {
       match /comments/{cid} {
         allow read: if true;
         allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'name', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'name', 'text', 'filtered', 'createdAt'])
+          && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
           && !blockedBy(get(/databases/$(database)/documents/posts/$(id)).data.uid)
           && request.resource.data.text is string
@@ -335,6 +337,18 @@ service cloud.firestore {
     match /modActions/{mid} {
       allow read: if isAdmin();
       allow write: if false;
+    }
+    // filtre d'insultes : mots ajoutés par l'administration (lus par l'app pour masquer avant l'envoi)
+    match /config/moderation {
+      allow read: if signedIn();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['words'])
+        && request.resource.data.words is list
+        && request.resource.data.words.size() <= 500;
+    }
+    // compteur de messages filtrés par compte (tenu par le serveur)
+    match /modStrikes/{uid} {
+      allow read, write: if false;
     }
   }
 }

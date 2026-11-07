@@ -17,6 +17,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
+import { filterText, prepare } from '../lib/moderation';
 
 // Lives en cours, visibles sur l'accueil.
 // - onAir/{salle} : le live (format, titre, hôte), tenu par l'hôte tant que son live est ouvert ;
@@ -144,9 +145,10 @@ export function useLiveChatFeed(room: string | null, max = 40) {
 /** Envoie un message dans le chat d'un live */
 export async function sendLiveMessage(room: string, pseudo: string, text: string) {
   const uid = auth.currentUser?.uid;
-  const t = text.trim().slice(0, 200);
+  // insultes masquées avant l'envoi
+  const { text: t, filtered } = prepare(text.trim().slice(0, 200));
   if (!uid || !t) return;
-  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, createdAt: serverTimestamp() });
+  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), createdAt: serverTimestamp() });
 }
 
 /** Je regarde ce live : je compte parmi les spectateurs tant que l'écran est ouvert */
@@ -182,7 +184,7 @@ export function useHostOnAir(
     setDoc(ref, {
       uid,
       format,
-      title: (titleRef.current || FORMAT_LABEL[format]).slice(0, 80),
+      title: filterText((titleRef.current || FORMAT_LABEL[format]).slice(0, 80)),
       pseudo: opts.pseudo ?? '',
       name: (opts.name || opts.pseudo || '').slice(0, 40),
       startedAt: serverTimestamp(),
@@ -199,7 +201,7 @@ export function useHostOnAir(
   // le titre peut changer pendant le live
   useEffect(() => {
     if (!room || !opts.title) return;
-    updateDoc(doc(db, 'onAir', room), { title: opts.title.slice(0, 80) }).catch(() => {});
+    updateDoc(doc(db, 'onAir', room), { title: filterText(opts.title.slice(0, 80)) }).catch(() => {});
   }, [room, opts.title]);
 
   // messages des spectateurs (pas les miens : l'écran du live les affiche déjà)

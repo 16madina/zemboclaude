@@ -18,6 +18,7 @@ import { createUploadTask, FileSystemUploadType } from 'expo-file-system/legacy'
 import { ImageFormat, Skia, type SkImage } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import { app, auth, db } from '../lib/firebase';
+import { badName, filterText } from '../lib/moderation';
 import type { Post } from '../data/feed';
 import type { PostEdit } from './edit';
 import type { DuoRef, SoundRef } from './sounds';
@@ -294,8 +295,9 @@ export async function publishPost(p: NewPost, onProgress?: (r: number) => void) 
     soundId: p.soundRef?.id ?? (p.edit?.music ? `track:${p.edit.music.id}` : `post:${id}`),
     ...(p.soundRef ? { sound: clean(p.soundRef) } : {}),
     ...(p.duo ? { duo: clean(p.duo) } : {}),
-    caption: p.caption.trim().slice(0, 300),
-    hashtags: (p.hashtags ?? hashtagsOf(p.caption)).slice(0, 10),
+    // insultes masquées, hashtags injurieux retirés
+    caption: filterText(p.caption.trim().slice(0, 300)),
+    hashtags: (p.hashtags ?? hashtagsOf(p.caption)).filter((h) => !badName(h)).slice(0, 10),
     pseudo: p.pseudo,
     name: p.name,
     createdAt: serverTimestamp(),

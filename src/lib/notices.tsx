@@ -7,6 +7,7 @@ import { collection, doc, limit, onSnapshot, orderBy, query, Timestamp, updateDo
 import { colors, goldGradient } from '../theme';
 import { db } from './firebase';
 import { useSession } from './session';
+import { watchExtraWords } from './moderation';
 
 // Ce que l'administration Zembo envoie aux membres :
 // - users/{moi}/notices : avertissements et messages personnels (affichés jusqu'à « J'ai compris ») ;
@@ -29,6 +30,9 @@ export function NoticeGate() {
     void signOut();
     Alert.alert('Compte suspendu', 'Ton compte Zembo a été suspendu par la modération, car il ne respecte pas les règles de la communauté.');
   }, [banned, signOut]);
+
+  // mots ajoutés au filtre d'insultes par l'administration
+  useEffect(() => (me ? watchExtraWords() : undefined), [me]);
 
   useEffect(() => {
     if (!me) return;

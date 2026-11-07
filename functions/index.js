@@ -89,6 +89,70 @@ const { onDocumentCreated, onDocumentDeleted } = require('firebase-functions/v2/
 const REGION = 'europe-west1'; // la base Firestore est en Europe (eur3)
 const on = (path) => ({ document: path, region: REGION });
 
+// ── Filtre automatique des insultes (même liste que l'app : moderation.js) ──
+// L'app masque déjà avant l'envoi ; le serveur revérifie (au cas où l'app serait modifiée)
+// et compte les messages filtrés : 3 en 24 h → avertissement automatique + signalement pour l'administration.
+const moderation = require('./moderation');
+let wordsAt = 0;
+async function loadWords() {
+  if (Date.now() - wordsAt < 5 * 60_000) return;
+  wordsAt = Date.now();
+  const d = await getFirestore().doc('config/moderation').get().catch(() => null);
+  moderation.setExtraWords((d && d.exists && d.data().words) || []);
+}
+
+/** Repasse un texte au filtre (et le corrige dans Firestore si besoin) ; renvoie le texte propre */
+async function filterField(ref, field, data, where) {
+  await loadWords();
+  const before = String(data[field] || '');
+  const r = moderation.scan(before);
+  const hits = r.hits + (Number(data.filtered) || 0);
+  if (r.hits) await ref.update({ [field]: r.text, filtered: hits }).catch(() => {});
+  if (hits && data.uid) await strike(data.uid, r.text, where).catch((err) => console.warn('strike', err));
+  return r.text;
+}
+
+const STRIKES = 3;
+async function strike(uid, sample, where) {
+  const db = getFirestore();
+  const ref = db.doc(`modStrikes/${uid}`);
+  const now = Date.now();
+  const res = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.exists ? snap.data() : {};
+    const fresh = d.since && now - d.since < 86_400_000;
+    const count = (fresh ? d.count || 0 : 0) + 1;
+    const samples = [...(fresh ? d.samples || [] : []), `${where} : ${String(sample).slice(0, 120)}`].slice(-5);
+    const full = count >= STRIKES;
+    tx.set(
+      ref,
+      { count: full ? 0 : count, since: full || !fresh ? now : d.since, samples: full ? [] : samples, total: FieldValue.increment(1) },
+      { merge: true },
+    );
+    return { full, samples };
+  });
+  if (!res.full) return;
+  await sendNotice(
+    uid,
+    'warning',
+    'Attention à ton langage',
+    'Plusieurs de tes messages contenaient des insultes et ont été masqués automatiquement. Sur Zembo, on se respecte : en cas de récidive, ton compte pourra être suspendu.',
+    'zembo-auto',
+  );
+  await db.doc(`users/${uid}`).set({ warnings: FieldValue.increment(1) }, { merge: true });
+  await db.collection('reports').add({
+    by: 'zembo-auto',
+    type: 'user',
+    targetUid: uid,
+    ref: uid,
+    text: res.samples.join('\n').slice(0, 500),
+    reason: 'language',
+    details: `${STRIKES} messages filtrés en moins de 24 h. Avertissement automatique envoyé.`,
+    status: 'open',
+    createdAt: FieldValue.serverTimestamp(),
+  });
+}
+
 // ── Notifications push (service Expo) : users/{uid}.pushTokens = adresses des téléphones ──
 
 const pseudoOf = async (uid) => {
@@ -162,9 +226,10 @@ exports.likeRemoved = onDocumentDeleted(on('posts/{postId}/likes/{uid}'), (e) =>
 exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), async (e) => {
   await bumpPost(e.params.postId, 'comments', 1);
   const c = e.data?.data() || {};
+  const clean = await filterField(e.data.ref, 'text', c, 'Commentaire');
   const owner = await ownerOf(e.params.postId, c.uid);
   if (owner) {
-    const text = String(c.text || '').slice(0, 90);
+    const text = clean.slice(0, 90);
     await notify([owner], { title: `@${c.pseudo || 'Quelqu’un'} a commenté`, body: text, data: { kind: 'comment', postId: e.params.postId } });
   }
 });
@@ -202,7 +267,11 @@ async function bumpTags(tags, n) {
     ),
   );
 }
-exports.postAdded = onDocumentCreated(on('posts/{postId}'), (e) => bumpTags(e.data?.data()?.hashtags, 1));
+exports.postAdded = onDocumentCreated(on('posts/{postId}'), async (e) => {
+  const p = e.data?.data() || {};
+  await bumpTags(p.hashtags, 1);
+  await filterField(e.data.ref, 'caption', p, 'Légende');
+});
 
 /** Publication supprimée : on efface ses j'aime et commentaires, on retire ses j'aime du total de l'auteur
  *  et on décompte ses hashtags */
@@ -234,6 +303,7 @@ const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openm
 exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
   const l = e.data?.data() || {};
   if (!l.uid) return;
+  l.title = await filterField(e.data.ref, 'title', { ...l, filtered: 0 }, 'Titre de live');
   const fans = await getFirestore().collection(`users/${l.uid}/followers`).limit(1000).get();
   const label = FORMAT_LABEL[l.format] || 'Live';
   const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
@@ -254,6 +324,31 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
     title: isTable ? 'Demande pour ta table' : 'Demande pour monter sur scène',
     body: `@${r.pseudo || 'Quelqu’un'} veut ${isTable ? 's’asseoir à ta table' : 'monter sur scène'}`,
     data: { kind: 'request', room },
+  });
+});
+
+/** Message dans le chat d'un live : revérifié par le filtre d'insultes */
+exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (e) => {
+  const m = e.data?.data() || {};
+  await filterField(e.data.ref, 'text', m, 'Chat de live');
+});
+
+/** Nouveau compte : pseudo ou nom injurieux → signalement pour l'administration */
+exports.userCreated = onDocumentCreated(on('users/{uid}'), async (e) => {
+  const u = e.data?.data() || {};
+  await loadWords();
+  const bad = [u.pseudo, u.prenom, u.nom].filter((x) => x && moderation.badName(String(x)));
+  if (!bad.length) return;
+  await getFirestore().collection('reports').add({
+    by: 'zembo-auto',
+    type: 'user',
+    targetUid: e.params.uid,
+    ref: e.params.uid,
+    text: `@${u.pseudo || ''} · ${u.prenom || ''} ${u.nom || ''}`.slice(0, 500),
+    reason: 'name',
+    details: 'Pseudo ou nom injurieux repéré par le filtre automatique.',
+    status: 'open',
+    createdAt: FieldValue.serverTimestamp(),
   });
 });
 

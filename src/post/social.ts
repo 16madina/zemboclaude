@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { prepare } from '../lib/moderation';
 import type { Post } from '../data/feed';
 import { toPost } from './posts';
 
@@ -219,11 +220,14 @@ export function useComments(post: Post | null) {
 }
 
 export async function addComment(postId: string, me: { uid: string; pseudo: string; name: string }, text: string) {
+  // insultes masquées avant l'envoi
+  const { text: t, filtered } = prepare(text.trim().slice(0, 500));
   await addDoc(collection(db, 'posts', postId, 'comments'), {
     uid: me.uid,
     pseudo: me.pseudo,
     name: me.name,
-    text: text.trim().slice(0, 500),
+    text: t,
+    ...(filtered ? { filtered } : {}),
     createdAt: serverTimestamp(),
   });
 }

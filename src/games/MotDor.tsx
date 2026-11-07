@@ -28,6 +28,7 @@ import { findPerson } from '../world/data';
 import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
+import { filterText } from '../lib/moderation';
 import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useWatching, type OnAirLive } from '../live/onair';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
@@ -932,7 +933,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
   // ── réactions du live ──
   const sendComment = () => {
-    const t = draft.trim();
+    // insultes masquées avant l'affichage et l'envoi
+    const t = filterText(draft.trim());
     if (!t) return;
     tap();
     chat.push(profile?.pseudo ?? 'Toi', t, true);

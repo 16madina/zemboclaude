@@ -17,6 +17,7 @@ import { auth, db } from './firebase';
 import { googleIdToken, googleSignOut } from './google';
 import { appleSignIn } from './apple';
 import { forgetPushToken } from './push';
+import { badName } from './moderation';
 
 // Compte Zembo (Firebase Auth) + fiche utilisateur (Firestore : users/{uid})
 
@@ -83,6 +84,8 @@ export function authError(e: unknown): string {
   const code = (e as { code?: string })?.code ?? '';
   const msg = (e as { message?: string })?.message ?? '';
   if (msg === 'pseudo-pris') return 'Ce pseudo est déjà pris. Choisis-en un autre.';
+  if (msg === 'pseudo-interdit') return 'Ce pseudo n’est pas autorisé sur Zembo. Choisis-en un autre.';
+  if (msg === 'nom-interdit') return 'Ce prénom ou ce nom n’est pas autorisé sur Zembo.';
   if (code === 'google/unavailable') return 'Mets Zembo à jour pour te connecter avec Google.';
   if (code === 'google/no-token' || code === 'DEVELOPER_ERROR' || code === '10') return 'La connexion Google ne marche pas encore sur cette version. Utilise ton email.';
   if (code === 'apple/unavailable') return 'Mets Zembo à jour pour te connecter avec Apple.';
@@ -115,6 +118,12 @@ export function authError(e: unknown): string {
     default:
       return "Une erreur est survenue. Réessaie.";
   }
+}
+
+/** Pseudo, prénom et nom : pas d'insultes */
+function checkNames(d: { pseudo: string; prenom: string; nom: string }) {
+  if (badName(normalizePseudo(d.pseudo))) throw new Error('pseudo-interdit');
+  if (badName(d.prenom) || badName(d.nom)) throw new Error('nom-interdit');
 }
 
 /** Réserve le pseudo et crée la fiche users/{uid} (d'un seul coup, pour qu'aucun pseudo ne soit pris deux fois) */
@@ -175,6 +184,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const signUp = useCallback(async (d: SignUpData) => {
+    checkNames(d);
     const pseudo = normalizePseudo(d.pseudo);
     // vérification rapide avant de créer le compte
     const taken = await getDoc(doc(db, 'usernames', pseudo));
@@ -214,6 +224,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const completeProfile = useCallback(async (d: ProfileData) => {
     const u = auth.currentUser;
     if (!u) return;
+    checkNames(d);
     const pseudo = normalizePseudo(d.pseudo);
     const taken = await getDoc(doc(db, 'usernames', pseudo));
     if (taken.exists()) throw new Error('pseudo-pris');
