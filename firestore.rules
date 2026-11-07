@@ -356,9 +356,18 @@ service cloud.firestore {
 
     // Lives en cours, affichés sur l'accueil (salle = format-uid de l'hôte).
     // L'hôte crée, signe (aliveAt) et retire son live ; le nombre de spectateurs est tenu par le serveur.
+    // qui peut écrire dans le chat (choisi par l'hôte) : tout le monde, ses abonnés, ou personne (mode écoute)
+    function chatOpen(room) {
+      let mode = get(/databases/$(database)/documents/onAir/$(room)).data.get('comments', 'all');
+      return mode == 'all' || request.auth.uid == hostOf(room)
+        || (mode == 'followers' && exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
+    }
     function liveFields() {
-      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers'])
+      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered'])
         && request.resource.data.format in ['table', 'slam', 'openmic', 'lettres', 'motdor']
+        && request.resource.data.get('description', '') is string && request.resource.data.get('description', '').size() <= 300
+        && request.resource.data.get('rules', '') is string && request.resource.data.get('rules', '').size() <= 200
+        && request.resource.data.get('comments', 'all') in ['all', 'followers', 'none']
         && request.resource.data.title is string && request.resource.data.title.size() <= 80
         && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
         && request.resource.data.name is string && request.resource.data.name.size() <= 40
@@ -395,7 +404,8 @@ service cloud.firestore {
           && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 200
           && request.resource.data.createdAt == request.time
-          && exists(/databases/$(database)/documents/onAir/$(room));
+          && exists(/databases/$(database)/documents/onAir/$(room))
+          && chatOpen(room);
         allow delete: if signedIn()
           && (resource.data.uid == request.auth.uid
             || get(/databases/$(database)/documents/onAir/$(room)).data.uid == request.auth.uid);

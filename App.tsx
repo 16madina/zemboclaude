@@ -24,6 +24,8 @@ import { TalkShowPicker } from './src/talk/TalkShowPicker';
 import { SlamTherapie } from './src/talk/SlamTherapie';
 import { MicroOuvert } from './src/talk/MicroOuvert';
 import type { TalkFormat } from './src/talk/TalkShowPicker';
+import { TalkSetup } from './src/talk/TalkSetup';
+import type { TalkConfig } from './src/live/onair';
 import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
 import { PublishScreen } from './src/post/PublishScreen';
@@ -64,6 +66,8 @@ function Main() {
   const [worldGoTo, setWorldGoTo] = useState<{ tab: 'hellos' | 'messages'; n: number } | null>(null);
   const [talkOpen, setTalkOpen] = useState(false);
   const [talk, setTalk] = useState<TalkFormat | null>(null);
+  const [talkSetup, setTalkSetup] = useState<TalkFormat | null>(null);
+  const [talkConfig, setTalkConfig] = useState<TalkConfig | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
   const [motOpen, setMotOpen] = useState(false);
   const [publish, setPublish] = useState<MediaKind | null>(null);
@@ -101,7 +105,7 @@ function Main() {
         <View style={styles.content}>
           {/* L'accueil reste monté pour garder la position dans le fil */}
           <HomeScreen
-            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talk && !gameOpen && !motOpen && !publish}
+            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !publish}
             jumpTop={homeTop}
           />
           {visited.discover && (
@@ -155,11 +159,21 @@ function Main() {
         onClose={() => setTalkOpen(false)}
         onPick={(f) => {
           setTalkOpen(false);
+          // avant le live : le formulaire (titre, description, commentaires, règles)
+          setTimeout(() => setTalkSetup(f), 400);
+        }}
+      />
+      <TalkSetup
+        format={talkSetup}
+        onClose={() => setTalkSetup(null)}
+        onStart={(f, c) => {
+          setTalkConfig(c);
+          setTalkSetup(null);
           setTimeout(() => setTalk(f), 400);
         }}
       />
-      <SlamTherapie open={talk === 'slam'} onClose={() => setTalk(null)} />
-      <MicroOuvert open={talk === 'open-mic'} onClose={() => setTalk(null)} />
+      <SlamTherapie open={talk === 'slam'} config={talkConfig} onClose={() => setTalk(null)} />
+      <MicroOuvert open={talk === 'open-mic'} config={talkConfig} onClose={() => setTalk(null)} />
       <LettresDor open={gameOpen} onClose={() => setGameOpen(false)} />
       <MotDor open={motOpen} onClose={() => setMotOpen(false)} />
       <PublishScreen

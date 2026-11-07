@@ -29,7 +29,8 @@ import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { Initial } from '../live/LiveViewer';
 import { GIFTS } from '../lib/features';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
+import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
+import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
@@ -56,7 +57,7 @@ export function SlamViewer({ live, onClose }: { live: OnAirLive | null; onClose:
   );
 }
 
-export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; hostRoom?: string; start?: OnAirLive }) {
+export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
   const insets = useSafeAreaInsets();
   const T = insets.top;
   const { profile } = useSession();
@@ -66,7 +67,13 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
   const room = hostRoom ?? (me ? roomOf('slam', me) : null);
 
   const stage = useStage(room, { host: isHost, slots: 1, pseudo, capacity: 2 });
-  const hostAir = useHostOnAir('slam', { active: isHost, title: 'Des mots pour guérir', pseudo, name: [profile?.prenom, profile?.nom].filter(Boolean).join(' ') });
+  const hostAir = useHostOnAir('slam', {
+    active: isHost,
+    title: config?.title || 'Des mots pour guérir',
+    pseudo,
+    name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
+    config: config ? { description: config.description, comments: config.comments, rules: config.rules } : undefined,
+  });
   useWatching(isHost ? null : room);
   // la modération Zembo a arrêté le live : on ferme
   useEffect(() => {
@@ -74,6 +81,8 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
   }, [hostAir.stopped, onClose]);
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
+  const liveTitle = (isHost ? config?.title : air?.title || start?.title) || 'Des mots pour guérir';
+  const chatAccess = useChatAccess(air ?? start, isHost);
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
   const safety = useSafety();
 
@@ -300,7 +309,11 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
           <Text style={styles.brand} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
             Mic d'Or Thérapie
           </Text>
-          <Text style={styles.tagline}>DES MOTS POUR GUÉRIR</Text>
+          <Pressable onPress={() => showLiveInfo(liveTitle, air?.description ?? config?.description, air?.rules ?? config?.rules)} hitSlop={6}>
+            <Text style={styles.tagline} numberOfLines={1}>
+              {liveTitle.toUpperCase()} ⓘ
+            </Text>
+          </Pressable>
         </View>
         <View style={styles.liveBadge}>
           <View style={styles.liveDot} />
@@ -484,30 +497,34 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
             </LinearGradient>
           </Pressable>
         )}
-        <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-          <View style={styles.input}>
-            <TextInput
-              ref={input}
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Écris un message…"
-              placeholderTextColor="rgba(255,255,255,0.55)"
-              style={styles.inputText}
-              onSubmitEditing={send}
-              returnKeyType="send"
-              selectionColor={colors.gold}
-              maxLength={200}
-            />
-            <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
-              <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
+        {chatAccess.canChat ? (
+          <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+            <View style={styles.input}>
+              <TextInput
+                ref={input}
+                value={draft}
+                onChangeText={setDraft}
+                placeholder="Écris un message…"
+                placeholderTextColor="rgba(255,255,255,0.55)"
+                style={styles.inputText}
+                onSubmitEditing={send}
+                returnKeyType="send"
+                selectionColor={colors.gold}
+                maxLength={200}
+              />
+              <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
+                <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
+              </Pressable>
+            </View>
+            <Pressable onPress={send}>
+              <LinearGradient colors={goldGradient} style={styles.send}>
+                <Ionicons name="send" size={15} color="#1D1405" />
+              </LinearGradient>
             </Pressable>
           </View>
-          <Pressable onPress={send}>
-            <LinearGradient colors={goldGradient} style={styles.send}>
-              <Ionicons name="send" size={15} color="#1D1405" />
-            </LinearGradient>
-          </Pressable>
-        </View>
+        ) : (
+          <Text style={[chatClosedStyle, { paddingBottom: Math.max(insets.bottom, 10) }]}>{chatAccess.note}</Text>
+        )}
       </KeyboardAvoidingView>
 
       {giftFly && <GiftFly key={giftFly} emoji={giftFly} />}
@@ -683,3 +700,5 @@ const endStyles = StyleSheet.create({
   btn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: colors.bg, fontWeight: '800', fontSize: 15 },
 });
+
+const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingTop: 8 };

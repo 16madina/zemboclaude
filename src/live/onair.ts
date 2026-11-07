@@ -36,6 +36,12 @@ export const FORMAT_LABEL: Record<LiveFormat, string> = {
   motdor: 'Mot d’Or',
 };
 
+/** Qui peut écrire dans le chat d'un live */
+export type CommentsMode = 'all' | 'followers' | 'none';
+/** Ce que l'hôte remplit avant de lancer un Talk Show (titre, description, commentaires, règles) */
+export type TalkConfig = { title: string; description: string; comments: CommentsMode; rules: string };
+export const DEFAULT_RULES = 'Respect • Pas de jugement • Bonne vibe uniquement ! ✨';
+
 export type OnAirLive = {
   room: string;
   uid: string;
@@ -46,6 +52,9 @@ export type OnAirLive = {
   viewers: number;
   startedAt: number;
   aliveAt: number;
+  description: string;
+  rules: string;
+  comments: CommentsMode;
   /** live d'exemple (fictif) : montre à quoi ressemblera l'accueil, ouvre la démonstration */
   demo?: boolean;
   /** image de fond de la carte (exemples) */
@@ -73,6 +82,9 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     pseudo: String(d.pseudo ?? ''),
     name: String(d.name ?? d.pseudo ?? ''),
     viewers: Math.max(0, Number(d.viewers ?? 0)),
+    description: String(d.description ?? ''),
+    rules: String(d.rules ?? ''),
+    comments: d.comments === 'followers' || d.comments === 'none' ? d.comments : 'all',
     startedAt: ms(d.startedAt),
     aliveAt: ms(d.aliveAt) || Date.now(), // date du serveur pas encore arrivée : c'est tout frais
   };
@@ -169,22 +181,40 @@ export function useWatching(room: string | null) {
  */
 export function useHostOnAir(
   format: LiveFormat,
-  opts: { active: boolean; title: string; pseudo?: string; name?: string; onMessage?: (m: LiveChatMsg) => void },
+  opts: {
+    active: boolean;
+    title: string;
+    pseudo?: string;
+    name?: string;
+    onMessage?: (m: LiveChatMsg) => void;
+    /** Talk Show : ce que l'hôte a rempli avant de lancer */
+    config?: Omit<TalkConfig, 'title'>;
+  },
 ) {
   const uid = auth.currentUser?.uid ?? null;
   const room = opts.active && uid ? roomOf(format, uid) : null;
   const live = useOnAirLive(room);
   const titleRef = useRef(opts.title);
   titleRef.current = opts.title;
+  const configRef = useRef(opts.config);
+  configRef.current = opts.config;
 
   // mise à l'antenne, signe de vie toutes les 30 s, retrait à la fermeture
   useEffect(() => {
     if (!room || !uid) return;
     const ref = doc(db, 'onAir', room);
+    const c = configRef.current;
     setDoc(ref, {
       uid,
       format,
       title: filterText((titleRef.current || FORMAT_LABEL[format]).slice(0, 80)),
+      ...(c
+        ? {
+            description: filterText(c.description.trim().slice(0, 300)),
+            rules: filterText((c.rules.trim() || DEFAULT_RULES).slice(0, 200)),
+            comments: c.comments,
+          }
+        : {}),
       pseudo: opts.pseudo ?? '',
       name: (opts.name || opts.pseudo || '').slice(0, 40),
       startedAt: serverTimestamp(),

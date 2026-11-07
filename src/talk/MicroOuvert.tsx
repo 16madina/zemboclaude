@@ -28,6 +28,7 @@ import {
 } from './LiveKit';
 import { useSession } from '../lib/session';
 import { MicroReal } from './MicroOuvertReal';
+import type { TalkConfig } from '../live/onair';
 
 // Micro Ouvert : Deena anime, jusqu'à 4 invités montent sur scène (repris de zembolounge)
 const HOST = require('../../assets/talk/micro-host.jpg');
@@ -68,12 +69,12 @@ export const REACTIONS = ['❤️', '🔥', '👏', '😂', '🙏', '✨', '💯
 
 export const clock = (s: number) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
 
-export function MicroOuvert({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function MicroOuvert({ open, onClose, config }: { open: boolean; onClose: () => void; config?: TalkConfig | null }) {
   const { user } = useSession();
   return (
     <LiveSlide open={open}>
       {/* live réel dès qu'on est connecté ; sinon (mode test sans compte) la démonstration */}
-      {user ? <MicroReal onClose={onClose} /> : <MicroLive onClose={onClose} />}
+      {user ? <MicroReal onClose={onClose} config={config ?? undefined} /> : <MicroLive onClose={onClose} />}
     </LiveSlide>
   );
 }

@@ -355,6 +355,8 @@ exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
   const l = e.data?.data() || {};
   if (!l.uid) return;
   l.title = await filterField(e.data.ref, 'title', { ...l, filtered: 0 }, 'Titre de live');
+  if (l.description) await filterField(e.data.ref, 'description', { ...l, filtered: 0 }, 'Description de live');
+  if (l.rules) await filterField(e.data.ref, 'rules', { ...l, filtered: 0 }, 'Règles de live');
   const fans = await getFirestore().collection(`users/${l.uid}/followers`).limit(1000).get();
   const label = FORMAT_LABEL[l.format] || 'Live';
   const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;

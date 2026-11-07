@@ -29,7 +29,8 @@ import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { Initial } from '../live/LiveViewer';
 import { GIFTS as GIFTS_ON } from '../lib/features';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
+import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
+import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 
@@ -48,7 +49,7 @@ export function MicroViewer({ live, onClose }: { live: OnAirLive | null; onClose
   );
 }
 
-export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; hostRoom?: string; start?: OnAirLive }) {
+export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const T = insets.top;
@@ -63,7 +64,13 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
 
   // ── la scène partagée : 4 places, demandes, mains levées, micros ──
   const stage = useStage(room, { host: isHost, slots: 4, pseudo, capacity: 5 });
-  const hostAir = useHostOnAir('openmic', { active: isHost, title: SUBJECT, pseudo, name: [profile?.prenom, profile?.nom].filter(Boolean).join(' ') });
+  const hostAir = useHostOnAir('openmic', {
+    active: isHost,
+    title: config?.title || SUBJECT,
+    pseudo,
+    name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
+    config: config ? { description: config.description, comments: config.comments, rules: config.rules } : undefined,
+  });
   useWatching(isHost ? null : room);
   // la modération Zembo a arrêté le live : on ferme
   useEffect(() => {
@@ -71,7 +78,10 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
   }, [hostAir.stopped, onClose]);
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
-  const subject = (isHost ? SUBJECT : air?.title || start?.title) ?? SUBJECT;
+  const subject = (isHost ? config?.title : air?.title || start?.title) || SUBJECT;
+  const chatAccess = useChatAccess(air ?? start, isHost);
+  const liveRules = air?.rules || config?.rules || '';
+  const aboutLive = () => showLiveInfo(subject, air?.description ?? config?.description, liveRules);
   const role: Role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
   const riseAsked = stage.role === 'requested';
   const mutedByHost = stage.muted.includes(me);
@@ -175,7 +185,7 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
           { emoji: '🙋', title: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, action: () => setSheet('places') },
           { emoji: '✋', title: 'Demandes de montée', sub: 'Spectateurs qui veulent une place', badge: stage.requests.length, action: () => setSheet('rise') },
           { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList },
-          { emoji: '📄', title: 'Règles', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles du live affichées') },
+          { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
           { emoji: '⏹', title: 'Terminer le live', sub: 'Fermer le Micro Ouvert pour tout le monde', action: onClose, danger: true },
         ]
       : role === 'guest'
@@ -183,12 +193,12 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
             { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
             { emoji: '🚪', title: 'Quitter la scène', sub: 'Redevenir spectateur et libérer ta place', action: leaveStage },
             { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
-            { emoji: '📄', title: 'Règles', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles du live affichées') },
+            { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
           ]
         : [
             { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
             { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
-            { emoji: '📄', title: 'Règles de la communauté', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles affichées') },
+            { emoji: '📄', title: 'Règles de la communauté', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
             { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
           ];
 
@@ -252,8 +262,8 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
         </LinearGradient>
         <View style={{ flex: 1 }}>
           <Text style={styles.brand}>MICRO OUVERT</Text>
-          <Text style={styles.subject} numberOfLines={2}>
-            Sujet : {subject}
+          <Text style={styles.subject} numberOfLines={2} onPress={aboutLive}>
+            Sujet : {subject} ⓘ
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
@@ -357,7 +367,7 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
       {/* chat + saisie + barre du bas */}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
         <LiveChat msgs={msgs} max={5} onLongPress={msgMenu} />
-        <ChatInput ref={input} onSend={send} />
+        {chatAccess.canChat ? <ChatInput ref={input} onSend={send} /> : <Text style={chatClosedStyle}>{chatAccess.note}</Text>}
         {role !== 'viewer' && (
           <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom - 18, 6) }]}>
             <BarItem icon="log-out-outline" label={role === 'host' ? 'Quitter' : 'Quitter la scène'} onPress={() => (role === 'guest' ? leaveStage() : onClose())} />
@@ -579,3 +589,5 @@ const endStyles = StyleSheet.create({
   btn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: colors.bg, fontWeight: '800', fontSize: 15 },
 });
+
+const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingVertical: 10 };

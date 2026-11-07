@@ -23,12 +23,13 @@ import { AUTO, CHAT0, QUEUE0, REQUESTS0, SLAM_STAGE, STAGE0, TINTS, avatarOf, fm
 import { LyricsPanel } from './LyricsPanel';
 import { useSession } from '../lib/session';
 import { SlamReal } from './SlamReal';
+import type { TalkConfig } from '../live/onair';
 import { melodyFile } from './melodies';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { MAGENTA, QueueDrawer, RequestSheet, SlamActionSheet, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
 
 // Mic d'Or Thérapie (ex-Slam Thérapie) : la scène ouverte en direct (reprise de zembolounge)
-export function SlamTherapie({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SlamTherapie({ open, onClose, config }: { open: boolean; onClose: () => void; config?: TalkConfig | null }) {
   const { height } = useWindowDimensions();
   const y = useRef(new Animated.Value(height)).current;
   const [mounted, setMounted] = useState(open);
@@ -46,7 +47,7 @@ export function SlamTherapie({ open, onClose }: { open: boolean; onClose: () => 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: '#000', transform: [{ translateY: y }] }]}>
       {/* live réel dès qu'on est connecté ; sinon (mode test sans compte) la démonstration */}
-      {user ? <SlamReal onClose={onClose} /> : <SlamLive onClose={onClose} />}
+      {user ? <SlamReal onClose={onClose} config={config ?? undefined} /> : <SlamLive onClose={onClose} />}
     </Animated.View>
   );
 }
