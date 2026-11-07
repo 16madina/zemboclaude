@@ -21,16 +21,29 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { collection, limit, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
 import { colors, goldGradient } from '../theme';
 import { db } from '../lib/firebase';
-import { adminAction, getOverview, getUsers, stopLive, type AdminActionInput, type AdminUser, type Overview } from '../lib/admin';
+import { adminAction, getOverview, getUsers, sendPush, stopLive, type AdminActionInput, type AdminUser, type Overview } from '../lib/admin';
 
 // Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
 
-type Tab = 'home' | 'reports' | 'users' | 'messages';
+type Tab = 'home' | 'push' | 'reports' | 'users' | 'messages';
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
+  { id: 'push', label: 'Notifications', icon: 'notifications' },
   { id: 'reports', label: 'Signalements', icon: 'flag' },
   { id: 'users', label: 'Utilisateurs', icon: 'people' },
-  { id: 'messages', label: 'Messages', icon: 'megaphone' },
+  { id: 'messages', label: 'Message dans l’app', icon: 'megaphone' },
+];
+
+// Modèles de notifications (modifiables avant l'envoi)
+const TEMPLATES: { emoji: string; label: string; title: string; text: string }[] = [
+  { emoji: '👋', label: 'Bienvenue', title: 'Bienvenue sur Zembo 👋', text: 'Ton aventure commence ici : publie, rejoins une Table, lance ton live. On est heureux de t’avoir parmi nous !' },
+  { emoji: '✉️', label: 'Nouveau message', title: 'Tu as reçu un message ✉️', text: 'Quelqu’un t’a écrit sur Zembo. Ouvre l’app pour lui répondre.' },
+  { emoji: '🛡', label: 'Administration', title: 'Message de l’administration', text: 'Information importante de l’équipe Zembo : ' },
+  { emoji: '🎁', label: 'Promotion', title: 'Promo Zembo 🎁', text: 'Aujourd’hui seulement : tes Zems à -30 %. Profites-en vite !' },
+  { emoji: '🚀', label: 'Mise à jour', title: 'Nouvelle mise à jour 🚀', text: 'Zembo s’améliore : nouvelles fonctions et corrections. Mets l’app à jour pour en profiter.' },
+  { emoji: '🔴', label: 'Live ce soir', title: 'Ce soir en live 🔴', text: 'Grand live Zembo ce soir à 21 h. Ne le rate pas !' },
+  { emoji: '🏆', label: 'Jeu', title: 'Le Mot d’Or t’attend 🏆', text: 'Joue, gagne des Zems et grimpe au classement.' },
+  { emoji: '💛', label: 'Tu nous manques', title: 'Tu nous manques 💛', text: 'Ça fait un moment ! Viens voir les nouveaux lives et les nouvelles publications.' },
 ];
 
 const REASON: Record<string, string> = {
@@ -171,6 +184,7 @@ function Body({ onClose }: { onClose: () => void }) {
 
       <View style={{ flex: 1 }}>
         {tab === 'home' && <Home />}
+        {tab === 'push' && <Push />}
         {tab === 'reports' && <Reports onUser={userActions} setSheet={setSheet} />}
         {tab === 'users' && <Users onUser={userActions} />}
         {tab === 'messages' && <Messages />}
@@ -366,7 +380,9 @@ function Users({ onUser }: { onUser: (u: AdminUser) => void }) {
   };
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (list ?? []).filter((u) => !s || u.pseudo.toLowerCase().includes(s) || u.email.toLowerCase().includes(s) || u.name.toLowerCase().includes(s));
+    return (list ?? []).filter(
+      (u) => !s || u.pseudo.toLowerCase().includes(s) || u.email.toLowerCase().includes(s) || u.name.toLowerCase().includes(s) || u.telephone.replace(/\s/g, '').includes(s.replace(/\s/g, '')),
+    );
   }, [list, q]);
   return (
     <View style={{ flex: 1 }}>
@@ -375,7 +391,7 @@ function Users({ onUser }: { onUser: (u: AdminUser) => void }) {
         <TextInput
           value={q}
           onChangeText={setQ}
-          placeholder="Pseudo, nom ou email"
+          placeholder="Pseudo, nom, email ou téléphone"
           placeholderTextColor={colors.textFaint}
           style={styles.searchInput}
           autoCapitalize="none"
@@ -404,7 +420,7 @@ function Users({ onUser }: { onUser: (u: AdminUser) => void }) {
                   {u.name ? <Text style={styles.userSub}>  {u.name}</Text> : null}
                 </Text>
                 <Text style={styles.userSub} numberOfLines={1}>
-                  {u.email || '—'}
+                  {[u.email, u.telephone].filter(Boolean).join(' · ') || '—'}
                 </Text>
                 <Text style={styles.userSub} numberOfLines={1}>
                   {[u.pays, `inscrit le ${date(u.created)}`, `vu ${ago(u.lastSeen)}`].filter(Boolean).join(' · ')}
@@ -420,6 +436,239 @@ function Users({ onUser }: { onUser: (u: AdminUser) => void }) {
         />
       )}
     </View>
+  );
+}
+
+// ── Notifications push ──
+type Target = 'all' | 'country' | 'user';
+type Sent = { id: string; title: string; text: string; country: string; uid: string; people: number; at: number };
+
+function Push() {
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [target, setTarget] = useState<Target>('all');
+  const [country, setCountry] = useState('');
+  const [person, setPerson] = useState<AdminUser | null>(null);
+  const [q, setQ] = useState('');
+  const [title, setTitle] = useState('');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState<Sent[]>([]);
+
+  useEffect(() => {
+    getUsers()
+      .then(setUsers)
+      .catch(() => setUsers([]));
+  }, []);
+  // les dernières notifications envoyées (journal de modération)
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, 'modActions'), orderBy('createdAt', 'desc'), limit(60)),
+        (s) =>
+          setHistory(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown> & { id: string })
+              .filter((x) => x.action === 'push')
+              .slice(0, 12)
+              .map((x) => ({
+                id: x.id,
+                title: String(x.title ?? ''),
+                text: String(x.text ?? ''),
+                country: String(x.country ?? ''),
+                uid: String(x.uid ?? ''),
+                people: Number(x.people ?? 0),
+                at: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : 0,
+              })),
+          ),
+        () => {},
+      ),
+    [],
+  );
+
+  const countries = useMemo(() => [...new Set((users ?? []).map((u) => u.pays).filter(Boolean))].sort(), [users]);
+  const reach = useMemo(() => {
+    const l = users ?? [];
+    if (target === 'user') return person?.push ? 1 : 0;
+    return l.filter((u) => u.push && !u.disabled && (target === 'all' || u.pays === country)).length;
+  }, [users, target, country, person]);
+  const found = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    if (!s) return [];
+    return (users ?? []).filter((u) => u.pseudo.toLowerCase().includes(s) || u.email.toLowerCase().includes(s) || u.name.toLowerCase().includes(s)).slice(0, 6);
+  }, [users, q]);
+
+  const send = () => {
+    if (!text.trim()) return Alert.alert('Notification vide', 'Choisis un modèle ou écris ton message.');
+    if (target === 'country' && !country) return Alert.alert('Pays', 'Choisis un pays.');
+    if (target === 'user' && !person) return Alert.alert('Destinataire', 'Choisis une personne.');
+    const to = target === 'all' ? 'tous les utilisateurs' : target === 'country' ? `les utilisateurs (${country})` : `@${person?.pseudo || person?.email}`;
+    Alert.alert('Envoyer la notification ?', `À ${to} — environ ${reach} personne${reach > 1 ? 's' : ''} avec les notifications activées.`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Envoyer',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            const r = await sendPush({
+              title: title.trim() || 'Zembo',
+              text: text.trim(),
+              uid: target === 'user' ? person?.uid : undefined,
+              country: target === 'country' ? country : undefined,
+            });
+            Alert.alert('Notification envoyée', `Reçue par ${r.people} personne${r.people > 1 ? 's' : ''} (${r.phones} téléphone${r.phones > 1 ? 's' : ''}).`);
+          } catch (e) {
+            Alert.alert('Impossible', e instanceof Error ? e.message : 'Réessaie.');
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sectionTitle}>Envoyer une notification</Text>
+        <Text style={[styles.note, { marginTop: 0 }]}>Elle arrive sur l’écran du téléphone, même quand Zembo est fermé ou en arrière-plan.</Text>
+
+        {/* modèles */}
+        <Text style={styles.label}>MODÈLES</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {TEMPLATES.map((t) => (
+            <Pressable
+              key={t.label}
+              onPress={() => {
+                setTitle(t.title);
+                setText(t.text);
+              }}
+              style={({ pressed }) => [styles.chip, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={{ fontSize: 15 }}>{t.emoji}</Text>
+              <Text style={styles.chipText}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {/* destinataires */}
+        <Text style={styles.label}>DESTINATAIRES</Text>
+        <View style={styles.seg}>
+          {(
+            [
+              ['all', 'Tout le monde'],
+              ['country', 'Un pays'],
+              ['user', 'Une personne'],
+            ] as const
+          ).map(([id, l]) => (
+            <Pressable key={id} onPress={() => setTarget(id)} style={[styles.segItem, target === id && styles.segOn]}>
+              <Text style={[styles.segText, target === id && { color: colors.bg }]}>{l}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {target === 'country' && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 10 }}>
+            {countries.length === 0 && <Text style={styles.note}>Aucun pays renseigné pour l’instant.</Text>}
+            {countries.map((c) => (
+              <Pressable key={c} onPress={() => setCountry(c)} style={[styles.chip, country === c && styles.chipOn]}>
+                <Text style={[styles.chipText, country === c && { color: colors.bg }]}>{c}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+        {target === 'user' &&
+          (person ? (
+            <Pressable onPress={() => setPerson(null)} style={[styles.chip, styles.chipOn, { alignSelf: 'flex-start', marginTop: 10 }]}>
+              <Text style={[styles.chipText, { color: colors.bg }]}>@{person.pseudo || person.email}</Text>
+              <Ionicons name="close" size={14} color={colors.bg} />
+            </Pressable>
+          ) : (
+            <>
+              <TextInput
+                value={q}
+                onChangeText={setQ}
+                placeholder="Chercher un pseudo, un nom, un email"
+                placeholderTextColor={colors.textFaint}
+                style={styles.input}
+                autoCapitalize="none"
+                autoCorrect={false}
+                selectionColor={colors.gold}
+              />
+              {found.map((u) => (
+                <Pressable key={u.uid} onPress={() => setPerson(u)} style={styles.user}>
+                  <Text style={styles.userName}>{u.pseudo ? `@${u.pseudo}` : u.email}</Text>
+                  {!u.push && <Text style={styles.userSub}>  notifications coupées</Text>}
+                </Pressable>
+              ))}
+            </>
+          ))}
+        <Text style={styles.reach}>
+          {users ? `${reach} personne${reach > 1 ? 's' : ''} recevr${reach > 1 ? 'ont' : 'a'} la notification` : 'Calcul des destinataires…'}
+        </Text>
+
+        {/* contenu */}
+        <TextInput value={title} onChangeText={setTitle} placeholder="Titre" placeholderTextColor={colors.textFaint} style={styles.input} maxLength={80} selectionColor={colors.gold} />
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder="Texte de la notification"
+          placeholderTextColor={colors.textFaint}
+          style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]}
+          multiline
+          maxLength={300}
+          selectionColor={colors.gold}
+        />
+
+        {/* aperçu, comme sur l'écran verrouillé */}
+        <Text style={styles.label}>APERÇU</Text>
+        <View style={styles.preview}>
+          <View style={styles.previewIcon}>
+            <Text style={{ color: colors.gold, fontWeight: '900', fontSize: 15 }}>Z</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.previewApp}>ZEMBO</Text>
+              <Text style={styles.previewTime}>maintenant</Text>
+            </View>
+            <Text style={styles.previewTitle} numberOfLines={1}>
+              {title.trim() || 'Zembo'}
+            </Text>
+            <Text style={styles.previewText} numberOfLines={3}>
+              {text.trim() || 'Le texte de ta notification apparaîtra ici.'}
+            </Text>
+          </View>
+        </View>
+
+        <Pressable onPress={send} disabled={busy} style={{ marginTop: 18 }}>
+          <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+            {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Envoyer la notification</Text>}
+          </LinearGradient>
+        </Pressable>
+
+        {/* historique */}
+        {history.length > 0 && (
+          <>
+            <Text style={[styles.label, { marginTop: 26 }]}>DERNIÈRES NOTIFICATIONS</Text>
+            {history.map((h) => (
+              <View key={h.id} style={styles.histRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.userName} numberOfLines={1}>
+                    {h.title}
+                  </Text>
+                  <Text style={styles.userSub} numberOfLines={2}>
+                    {h.text}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.userSub}>{date(h.at)}</Text>
+                  <Text style={styles.badge}>{h.uid ? '1 personne' : h.country ? h.country : 'Tout le monde'}</Text>
+                  <Text style={styles.userSub}>{h.people} reçue{h.people > 1 ? 's' : ''}</Text>
+                </View>
+              </View>
+            ))}
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -633,6 +882,38 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
   },
   switchLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  label: { color: colors.textDim, fontSize: 11, fontWeight: '900', letterSpacing: 1, marginTop: 18, marginBottom: 8 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.3)',
+  },
+  chipOn: { backgroundColor: colors.gold, borderColor: colors.gold },
+  chipText: { color: colors.text, fontSize: 13, fontWeight: '800' },
+  seg: { flexDirection: 'row', gap: 6, padding: 4, borderRadius: 14, backgroundColor: colors.surface },
+  segItem: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: colors.gold },
+  segText: { color: colors.textDim, fontSize: 13, fontWeight: '800' },
+  reach: { color: colors.goldLight, fontSize: 13, fontWeight: '800', marginTop: 12 },
+  preview: {
+    flexDirection: 'row',
+    gap: 10,
+    padding: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  previewIcon: { width: 38, height: 38, borderRadius: 9, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.gold },
+  previewApp: { color: colors.textDim, fontSize: 11.5, fontWeight: '700' },
+  previewTime: { color: colors.textFaint, fontSize: 11 },
+  previewTitle: { color: colors.text, fontSize: 14, fontWeight: '800', marginTop: 2 },
+  previewText: { color: colors.text, fontSize: 13.5, marginTop: 1, lineHeight: 18 },
+  histRow: { flexDirection: 'row', gap: 10, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   cta: { height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
   ctaText: { color: '#1D1405', fontSize: 15.5, fontWeight: '900' },
   fill: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },

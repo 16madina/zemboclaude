@@ -100,7 +100,7 @@ const pseudoOf = async (uid) => {
 async function notify(uids, { title, body, data }) {
   const db = getFirestore();
   const list = [...new Set(uids.filter(Boolean))];
-  if (!list.length) return;
+  if (!list.length) return { people: 0, phones: 0 };
   const refs = list.map((u) => db.doc(`users/${u}`));
   const docs = await db.getAll(...refs);
   const messages = [];
@@ -128,6 +128,7 @@ async function notify(uids, { title, body, data }) {
       console.warn('push', err);
     }
   }
+  return { people: new Set(messages.map((m) => m.uid)).size, phones: messages.length };
 }
 
 /** Ajoute n au compteur d'une publication (et au total de j'aime de son auteur) */
@@ -390,6 +391,7 @@ exports.adminUsers = onCall({ region: REGION }, async (req) => {
         pseudo: f.pseudo || '',
         name: [f.prenom, f.nom].filter(Boolean).join(' ') || u.displayName || '',
         pays: f.pays || '',
+        telephone: f.telephone || u.phoneNumber || '',
         provider: (u.providerData[0] && u.providerData[0].providerId) || 'password',
         created: Date.parse(u.metadata.creationTime) || 0,
         lastSeen: Date.parse(u.metadata.lastRefreshTime || u.metadata.lastSignInTime || '') || 0,
@@ -435,13 +437,19 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       break;
     }
     case 'push': {
+      // notification sur les téléphones : à une personne, à un pays, ou à tout le monde
       if (!text) throw new HttpsError('invalid-argument', 'Message vide.');
-      if (uid) await notify([uid], { title: title || 'Zembo', body: text, data: { kind: 'notice' } });
+      const msg = { title: title || 'Zembo', body: text, data: { kind: 'notice' } };
+      let targets;
+      if (uid) targets = [uid];
       else {
-        const all = (await db.collection('users').select('pushTokens').get()).docs.filter((d) => (d.data().pushTokens || []).length).map((d) => d.id);
-        await notify(all, { title: title || 'Zembo', body: text, data: { kind: 'notice' } });
+        const country = str(a.country, 60);
+        const q = country ? db.collection('users').where('pays', '==', country) : db.collection('users');
+        targets = (await q.select('pushTokens').get()).docs.filter((d) => (d.data().pushTokens || []).length).map((d) => d.id);
       }
-      break;
+      const r = await notify(targets, msg);
+      await logAction(by, 'push', { uid, title: msg.title, text: text.slice(0, 200), country: str(a.country, 60), people: r.people, phones: r.phones });
+      return { ok: true, people: r.people, phones: r.phones };
     }
     case 'broadcast': {
       // message pour tout le monde : affiché dans l'app (annonces) et, si demandé, en notification

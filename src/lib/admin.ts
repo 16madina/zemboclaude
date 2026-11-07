@@ -39,6 +39,7 @@ export type AdminUser = {
   pseudo: string;
   name: string;
   pays: string;
+  telephone: string;
   provider: string;
   created: number;
   lastSeen: number;
@@ -52,13 +53,19 @@ export async function getUsers() {
 
 export type AdminActionInput =
   | { action: 'warn' | 'message'; uid: string; title?: string; text?: string }
-  | { action: 'push'; uid?: string; title?: string; text: string }
+  | { action: 'push'; uid?: string; country?: string; title?: string; text: string }
   | { action: 'broadcast'; title?: string; text: string; push: boolean }
   | { action: 'ban'; uid: string; text?: string }
   | { action: 'unban'; uid: string }
   | { action: 'deletePost'; postId: string }
   | { action: 'deleteComment'; postId: string; cid: string }
   | { action: 'resolve'; reportId: string; decision?: string };
+
+/** Notification push : renvoie combien de personnes (et de téléphones) l'ont reçue */
+export async function sendPush(input: { uid?: string; country?: string; title: string; text: string }) {
+  const r = await call<AdminActionInput, { ok: boolean; people: number; phones: number }>('adminAction')({ action: 'push', ...input });
+  return r.data;
+}
 
 export async function adminAction(input: AdminActionInput) {
   await call<AdminActionInput, { ok: boolean }>('adminAction')(input);
