@@ -128,6 +128,8 @@ async function createProfile(uid: string, d: ProfileData & { email: string }) {
       pays: d.pays,
       telephone: d.telephone.trim(),
       createdAt: serverTimestamp(),
+      // case cochée à l'inscription : conditions d'utilisation + politique de confidentialité
+      termsAcceptedAt: serverTimestamp(),
     });
   });
 }

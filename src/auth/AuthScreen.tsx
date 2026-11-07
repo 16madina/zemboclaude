@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,16 +10,16 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
+  Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { BlurMask, Canvas, LinearGradient as SkLinear, Path, Skia, vec } from '@shopify/react-native-skia';
+import { Canvas, Group, Path } from '@shopify/react-native-skia';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { TEST_MODE, authError, normalizePseudo, useSession } from '../lib/session';
+import { authError, normalizePseudo, useSession } from '../lib/session';
 import { googleAvailable } from '../lib/google';
 import { useAppleAvailable } from '../lib/apple';
 
@@ -41,77 +41,6 @@ const COUNTRIES = [
 
 const tap = () => void Haptics.selectionAsync().catch(() => {});
 const LOGO = require('../../assets/brand/zembo-logo.png');
-
-// ── Motifs dorés dans les coins (arcs à triangles, dessinés pour Zembo) ──
-const GoldCorners = memo(function GoldCorners() {
-  const { width: W, height: H } = useWindowDimensions();
-  const parts = useMemo(() => {
-    // un arc de cercle qui passe par 3 points : le long du bord du haut, près du coin, le long du bord de gauche
-    const band = (p1: [number, number], p2: [number, number], p3: [number, number], thick: number) => {
-      const [ax, ay] = p1;
-      const [bx, by] = p2;
-      const [cx3, cy3] = p3;
-      const d = 2 * (ax * (by - cy3) + bx * (cy3 - ay) + cx3 * (ay - by));
-      const ux = ((ax * ax + ay * ay) * (by - cy3) + (bx * bx + by * by) * (cy3 - ay) + (cx3 * cx3 + cy3 * cy3) * (ay - by)) / d;
-      const uy = ((ax * ax + ay * ay) * (cx3 - bx) + (bx * bx + by * by) * (ax - cx3) + (cx3 * cx3 + cy3 * cy3) * (bx - ax)) / d;
-      const R = Math.hypot(ax - ux, ay - uy);
-      let a0 = Math.atan2(ay - uy, ax - ux);
-      let a1 = Math.atan2(cy3 - uy, cx3 - ux);
-      const am = Math.atan2(by - uy, bx - ux);
-      // on va de a0 à a1 en passant par le point du coin
-      const norm = (a: number) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-      if (norm(am - a0) > norm(a1 - a0)) [a0, a1] = [a1, a0];
-      if (a1 < a0) a1 += 2 * Math.PI;
-      a0 -= 0.12;
-      a1 += 0.12;
-      const pt = (r: number, a: number) => `${ux + r * Math.cos(a)} ${uy + r * Math.sin(a)}`;
-      const N = 60;
-      const at = (k: number) => a0 + ((a1 - a0) * k) / N;
-      const r1 = R - thick;
-      let ring = `M ${pt(R, a0)} `;
-      for (let k = 1; k <= N; k++) ring += `L ${pt(R, at(k))} `;
-      for (let k = N; k >= 0; k--) ring += `L ${pt(r1, at(k))} `;
-      let edge = `M ${pt(r1, a0)} `;
-      for (let k = 1; k <= N; k++) edge += `L ${pt(r1, at(k))} `;
-      const steps = 30;
-      let tri = '';
-      for (let i = 0; i < steps; i++) {
-        const a = a0 + ((a1 - a0) * i) / steps;
-        const da = (a1 - a0) / steps;
-        const lo = r1 + 4;
-        const hi = R - 4;
-        tri += i % 2 ? `M ${pt(hi, a)} L ${pt(lo, a + da / 2)} L ${pt(hi, a + da)} Z ` : `M ${pt(lo, a)} L ${pt(hi, a + da / 2)} L ${pt(lo, a + da)} Z `;
-      }
-      return {
-        ring: Skia.Path.MakeFromSVGString(ring + 'Z')!,
-        edge: Skia.Path.MakeFromSVGString(edge)!,
-        tri: Skia.Path.MakeFromSVGString(tri)!,
-      };
-    };
-    const t = 26;
-    return [
-      band([W * 0.62, -2], [W * 0.1, H * 0.045], [-2, H * 0.2], t),
-      band([W * 0.38, H + 2], [W * 0.9, H * 0.955], [W + 2, H * 0.8], t),
-    ];
-  }, [W, H]);
-  return (
-    <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-      {parts.map((p, i) => (
-        <Path key={`g${i}`} path={p.edge} style="stroke" strokeWidth={6} color="rgba(255,190,70,0.55)">
-          <BlurMask blur={10} style="normal" />
-        </Path>
-      ))}
-      {parts.map((p, i) => (
-        <Path key={`r${i}`} path={p.ring}>
-          <SkLinear start={vec(0, 0)} end={vec(W, H)} colors={['#FFE29A', '#D9A43A', '#9A6A14', '#E9B949']} />
-        </Path>
-      ))}
-      {parts.map((p, i) => (
-        <Path key={`t${i}`} path={p.tri} color="rgba(70,42,6,0.55)" />
-      ))}
-    </Canvas>
-  );
-});
 
 /** Monté une seule fois dans l'app : s'ouvre quand une action demande un compte */
 export function AuthGate() {
@@ -152,6 +81,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [agree, setAgree] = useState(false);
 
   const switchMode = (m: 'login' | 'signup') => {
     tap();
@@ -169,6 +99,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
       if (!prenom.trim() || !nom.trim() || !pseudo.trim() || !email.trim()) return setError('Remplis ton nom, prénom, pseudo et email.');
       if (normalizePseudo(pseudo).length < 3) return setError('Ton pseudo doit avoir au moins 3 caractères.');
       if (password.length < 6) return setError('Le mot de passe doit contenir au moins 6 caractères.');
+      if (!agree) return setError(MUST_AGREE);
     }
     tap();
     setBusy(true);
@@ -223,7 +154,6 @@ function LoginForm({ onClose }: { onClose: () => void }) {
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
-      <GoldCorners />
       <ScrollView
         contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 30, paddingHorizontal: 22 }}
         keyboardShouldPersistTaps="handled"
@@ -356,6 +286,8 @@ function LoginForm({ onClose }: { onClose: () => void }) {
           </Pressable>
         )}
 
+        {mode === 'signup' && <Agree value={agree} onChange={setAgree} />}
+
         {error && (
           <View style={styles.error}>
             <Ionicons name="alert-circle" size={16} color="#F07167" />
@@ -389,29 +321,21 @@ function LoginForm({ onClose }: { onClose: () => void }) {
             <View style={styles.orLine} />
           </View>
         )}
-        {appleOk && (
-          <Pressable onPress={() => social('apple')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
-            {gBusy === 'apple' ? (
-              <ActivityIndicator color="#000" />
-            ) : (
-              <>
-                <Ionicons name="logo-apple" size={21} color="#000" />
-                <Text style={styles.googleText}>Continuer avec Apple</Text>
-              </>
+        {(appleOk || showGoogle) && (
+          <View style={styles.socialRow}>
+            {appleOk && (
+              <Pressable onPress={() => social('apple')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.social, pressed && { opacity: 0.85 }]}>
+                {gBusy === 'apple' ? <ActivityIndicator color="#000" /> : <AppleLogo size={20} />}
+                <Text style={styles.socialText}>Apple</Text>
+              </Pressable>
             )}
-          </Pressable>
-        )}
-        {showGoogle && (
-          <Pressable onPress={() => social('google')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
-            {gBusy === 'google' ? (
-              <ActivityIndicator color="#1F1F1F" />
-            ) : (
-              <>
-                <Ionicons name="logo-google" size={19} color="#4285F4" />
-                <Text style={styles.googleText}>Continuer avec Google</Text>
-              </>
+            {showGoogle && (
+              <Pressable onPress={() => social('google')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.social, pressed && { opacity: 0.85 }]}>
+                {gBusy === 'google' ? <ActivityIndicator color="#1F1F1F" /> : <GoogleLogo size={19} />}
+                <Text style={styles.socialText}>Google</Text>
+              </Pressable>
             )}
-          </Pressable>
+          </View>
         )}
 
         <Pressable onPress={() => switchMode(mode === 'login' ? 'signup' : 'login')} style={{ alignSelf: 'center', marginTop: 18 }} hitSlop={8}>
@@ -420,17 +344,6 @@ function LoginForm({ onClose }: { onClose: () => void }) {
             <Text style={{ color: colors.gold, fontWeight: '900' }}>{mode === 'login' ? "S'inscrire" : 'Se connecter'}</Text>
           </Text>
         </Pressable>
-
-        {TEST_MODE && (
-          <Pressable onPress={() => s.enterGuest()} style={styles.guest} hitSlop={6}>
-            <Ionicons name="flask-outline" size={16} color={colors.gold} />
-            <Text style={styles.guestText}>Entrer sans compte (mode test)</Text>
-          </Pressable>
-        )}
-
-        {mode === 'signup' && (
-          <Text style={styles.legal}>En créant un compte, tu acceptes les règles de la communauté Zembo : respect, bienveillance et zéro harcèlement.</Text>
-        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -449,12 +362,14 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [agree, setAgree] = useState(false);
   const pseudoOk = normalizePseudo(pseudo).length > 2;
 
   const submit = async () => {
     setError(null);
     if (!prenom.trim() || !nom.trim()) return setError('Indique ton prénom et ton nom.');
     if (!pseudoOk) return setError('Ton pseudo doit avoir au moins 3 caractères.');
+    if (!agree) return setError(MUST_AGREE);
     tap();
     setBusy(true);
     try {
@@ -476,7 +391,6 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
-      <GoldCorners />
       <ScrollView
         contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 30, paddingHorizontal: 22 }}
         keyboardShouldPersistTaps="handled"
@@ -539,6 +453,8 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
           autoComplete="tel"
         />
 
+        <Agree value={agree} onChange={setAgree} />
+
         {error && (
           <View style={styles.error}>
             <Ionicons name="alert-circle" size={16} color="#F07167" />
@@ -558,9 +474,75 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
             )}
           </LinearGradient>
         </Pressable>
-        <Text style={styles.legal}>En créant un compte, tu acceptes les règles de la communauté Zembo : respect, bienveillance et zéro harcèlement.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+const TERMS_URL = 'https://zemboapp.com/terms';
+const PRIVACY_URL = 'https://zemboapp.com/privacy';
+const MUST_AGREE = 'Coche la case pour accepter les conditions d’utilisation et la politique de confidentialité.';
+
+/** Obligatoire avant de créer un compte : conditions d'utilisation + politique de confidentialité */
+function Agree({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  const open = (url: string) => () => void Linking.openURL(url).catch(() => {});
+  return (
+    <Pressable
+      onPress={() => {
+        tap();
+        onChange(!value);
+      }}
+      style={styles.agree}
+      hitSlop={6}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: value }}
+    >
+      <View style={[styles.box, value && styles.boxOn]}>{value && <Ionicons name="checkmark" size={15} color="#1D1405" />}</View>
+      <Text style={styles.agreeText}>
+        J’accepte les{' '}
+        <Text style={styles.agreeLink} onPress={open(TERMS_URL)}>
+          conditions d’utilisation
+        </Text>{' '}
+        et la{' '}
+        <Text style={styles.agreeLink} onPress={open(PRIVACY_URL)}>
+          politique de confidentialité
+        </Text>{' '}
+        de Zembo.
+      </Text>
+    </Pressable>
+  );
+}
+
+// Logo « G » officiel de Google (4 couleurs), dessiné sur une grille de 48
+const G_PATHS: [string, string][] = [
+  ['#EA4335', 'M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z'],
+  ['#4285F4', 'M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z'],
+  ['#FBBC05', 'M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z'],
+  ['#34A853', 'M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z'],
+];
+function GoogleLogo({ size }: { size: number }) {
+  return (
+    <Canvas style={{ width: size, height: size }}>
+      <Group transform={[{ scale: size / 48 }]}>
+        {G_PATHS.map(([c, d]) => (
+          <Path key={c} path={d} color={c} />
+        ))}
+      </Group>
+    </Canvas>
+  );
+}
+
+// Logo Apple (pomme), dessiné sur une grille de 384 × 512
+const APPLE_PATH =
+  'M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z';
+function AppleLogo({ size }: { size: number }) {
+  const k = size / 512;
+  return (
+    <Canvas style={{ width: size * 0.75, height: size }}>
+      <Group transform={[{ scale: k }]}>
+        <Path path={APPLE_PATH} color="#000" />
+      </Group>
+    </Canvas>
   );
 }
 
@@ -705,17 +687,32 @@ const styles = StyleSheet.create({
   orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 },
   orLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.18)' },
   orText: { color: colors.textDim, fontSize: 12.5, fontWeight: '700' },
-  google: {
-    marginTop: 14,
+  socialRow: { flexDirection: 'row', gap: 12, marginTop: 14 },
+  social: {
+    flex: 1,
     height: 52,
     borderRadius: 26,
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: 9,
   },
-  googleText: { color: '#1F1F1F', fontSize: 15.5, fontWeight: '800' },
+  socialText: { color: '#1F1F1F', fontSize: 15.5, fontWeight: '800' },
+  agree: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, marginTop: 18 },
+  box: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: 'rgba(212,175,55,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  boxOn: { backgroundColor: colors.gold, borderColor: colors.gold },
+  agreeText: { flex: 1, color: colors.textDim, fontSize: 13, lineHeight: 19 },
+  agreeLink: { color: colors.goldLight, fontWeight: '800', textDecorationLine: 'underline' },
   googleMail: {
     flexDirection: 'row',
     alignItems: 'center',
