@@ -112,6 +112,21 @@ async function filterField(ref, field, data, where) {
   return r.text;
 }
 
+// ── Anti-spam : nombre d'actions par compte dans une fenêtre de temps (rate/{clé}, tenu par le serveur) ──
+/** Compte une action ; renvoie faux au-delà de `max` dans les `secs` dernières secondes */
+async function withinRate(key, max, secs) {
+  const db = getFirestore();
+  const ref = db.doc(`rate/${key}`);
+  const now = Date.now();
+  return db.runTransaction(async (tx) => {
+    const d = (await tx.get(ref)).data() || {};
+    const fresh = d.since && now - d.since < secs * 1000;
+    const n = (fresh ? d.n || 0 : 0) + 1;
+    tx.set(ref, { n, since: fresh ? d.since : now, expireAt: new Date(now + secs * 1000 + 86_400_000) });
+    return n <= max;
+  });
+}
+
 const STRIKES = 3;
 async function strike(uid, sample, where) {
   const db = getFirestore();
@@ -203,7 +218,7 @@ async function bumpPost(postId, field, n) {
   if (!snap.exists) return;
   await ref.update({ [field]: FieldValue.increment(n) });
   if (field === 'likes') {
-    await db.doc(`profiles/${snap.data().uid}`).set({ likes: FieldValue.increment(n) }, { merge: true });
+    await bumpProfile(snap.data().uid, 'likes', n);
   }
 }
 
@@ -217,7 +232,8 @@ async function ownerOf(postId, notMe) {
 exports.likeAdded = onDocumentCreated(on('posts/{postId}/likes/{uid}'), async (e) => {
   await bumpPost(e.params.postId, 'likes', 1);
   const owner = await ownerOf(e.params.postId, e.params.uid);
-  if (owner) {
+  // aimer / ne plus aimer en boucle n'envoie qu'une notification par jour
+  if (owner && (await withinRate(`${e.params.uid}_like_${e.params.postId}`, 1, 86_400))) {
     const who = await pseudoOf(e.params.uid);
     await notify([owner], { title: 'Zembo', body: `@${who} a aimé ta publication ❤️`, data: { kind: 'like', postId: e.params.postId } });
   }
@@ -226,6 +242,11 @@ exports.likeRemoved = onDocumentDeleted(on('posts/{postId}/likes/{uid}'), (e) =>
 exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), async (e) => {
   await bumpPost(e.params.postId, 'comments', 1);
   const c = e.data?.data() || {};
+  // anti-spam : 10 commentaires par minute au plus
+  if (c.uid && !(await withinRate(`${c.uid}_comment`, 10, 60))) {
+    await e.data.ref.delete();
+    return;
+  }
   const clean = await filterField(e.data.ref, 'text', c, 'Commentaire');
   const owner = await ownerOf(e.params.postId, c.uid);
   if (owner) {
@@ -239,14 +260,17 @@ exports.saveRemoved = onDocumentDeleted(on('users/{uid}/saved/{postId}'), (e) =>
 
 /** Abonnement : users/{uid}/followers/{fid} = fid suit uid */
 async function bumpFollow(uid, fid, n) {
-  const db = getFirestore();
-  await Promise.all([
-    db.doc(`profiles/${uid}`).set({ followers: FieldValue.increment(n) }, { merge: true }),
-    db.doc(`profiles/${fid}`).set({ following: FieldValue.increment(n) }, { merge: true }),
-  ]);
+  await Promise.all([bumpProfile(uid, 'followers', n), bumpProfile(fid, 'following', n)]);
+}
+/** Compteur d'une fiche publique (une baisse ne recrée pas la fiche d'un compte supprimé) */
+function bumpProfile(uid, field, n) {
+  const ref = getFirestore().doc(`profiles/${uid}`);
+  return n > 0 ? ref.set({ [field]: FieldValue.increment(n) }, { merge: true }) : ref.update({ [field]: FieldValue.increment(n) }).catch(() => {});
 }
 exports.followAdded = onDocumentCreated(on('users/{uid}/followers/{fid}'), async (e) => {
   await bumpFollow(e.params.uid, e.params.fid, 1);
+  // s'abonner / se désabonner en boucle n'envoie qu'une notification par jour
+  if (!(await withinRate(`${e.params.fid}_follow_${e.params.uid}`, 1, 86_400))) return;
   const who = await pseudoOf(e.params.fid);
   await notify([e.params.uid], { title: 'Nouvel abonné', body: `@${who} te suit maintenant`, data: { kind: 'follow', uid: e.params.fid } });
 });
@@ -281,7 +305,7 @@ exports.postRemoved = onDocumentDeleted(on('posts/{postId}'), async (e) => {
   await db.recursiveDelete(db.doc(`posts/${e.params.postId}`));
   await bumpTags(data?.hashtags, -1);
   if (data?.uid && data.likes > 0) {
-    await db.doc(`profiles/${data.uid}`).set({ likes: FieldValue.increment(-data.likes) }, { merge: true });
+    await bumpProfile(data.uid, 'likes', -data.likes);
   }
 });
 
@@ -319,6 +343,7 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
   const host = room.slice(room.indexOf('-') + 1);
   if (!host || host === e.params.uid) return;
   const r = e.data?.data() || {};
+  if (!(await withinRate(`${e.params.uid}_request_${room}`, 3, 600))) return;
   const isTable = room.startsWith('table-');
   await notify([host], {
     title: isTable ? 'Demande pour ta table' : 'Demande pour monter sur scène',
@@ -330,7 +355,25 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
 /** Message dans le chat d'un live : revérifié par le filtre d'insultes */
 exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (e) => {
   const m = e.data?.data() || {};
+  // anti-spam : 12 messages en 20 secondes au plus
+  if (m.uid && !(await withinRate(`${m.uid}_chat`, 12, 20))) {
+    await e.data.ref.delete();
+    return;
+  }
   await filterField(e.data.ref, 'text', m, 'Chat de live');
+});
+
+/** Signalements : 10 par heure au plus (au-delà, classés comme abus) */
+exports.reportAdded = onDocumentCreated(on('reports/{rid}'), async (e) => {
+  const r = e.data?.data() || {};
+  if (!r.by || r.by === 'zembo-auto') return;
+  if (!(await withinRate(`${r.by}_report`, 10, 3600))) await e.data.ref.update({ status: 'spam' });
+});
+
+/** Lancers sur la Table : 20 par minute au plus */
+exports.throwAdded = onDocumentCreated(on('lives/{room}/throws/{id}'), async (e) => {
+  const t = e.data?.data() || {};
+  if (t.uid && !(await withinRate(`${t.uid}_throw`, 20, 60))) await e.data.ref.delete();
 });
 
 /** Nouveau compte : pseudo ou nom injurieux → signalement pour l'administration */
@@ -364,6 +407,70 @@ exports.liveEnded = onDocumentDeleted(on('onAir/{room}'), async (e) => {
 
 /** Compte supprimé : on efface aussi sa fiche publique */
 exports.userRemoved = onDocumentDeleted(on('users/{uid}'), (e) => getFirestore().doc(`profiles/${e.params.uid}`).delete());
+
+// ── Suppression de compte (exigée par l'App Store et Google Play) ──
+// Quand le compte Firebase est supprimé (depuis l'app), toutes ses données partent :
+// publications et leurs fichiers, commentaires, j'aime, abonnements dans les deux sens, blocages,
+// pseudo, profil Zembo Meet, live en cours. Les signalements sont gardés pour la modération.
+const functionsV1 = require('firebase-functions/v1');
+const { getStorage } = require('firebase-admin/storage');
+
+async function wipeAccount(uid) {
+  const db = getFirestore();
+  const del = (ref) => ref.delete().catch(() => {});
+  const me = db.doc(`users/${uid}`);
+  const user = (await me.get()).data() || {};
+
+  // abonnements dans les deux sens (les compteurs suivent avec followRemoved)
+  const [followers, following, likes, blocked, blockedBy] = await Promise.all(
+    ['followers', 'following', 'likes', 'blocked', 'blockedBy'].map((c) => me.collection(c).get()),
+  );
+  await Promise.all([
+    ...following.docs.map((d) => del(db.doc(`users/${d.id}/followers/${uid}`))),
+    ...followers.docs.map((d) => del(db.doc(`users/${d.id}/following/${uid}`))),
+    // ses j'aime sur les publications des autres
+    ...likes.docs.map((d) => del(db.doc(`posts/${d.id}/likes/${uid}`))),
+    // blocages : on retire les deux côtés
+    ...blocked.docs.map((d) => del(db.doc(`users/${d.id}/blockedBy/${uid}`))),
+    ...blockedBy.docs.map((d) => del(db.doc(`users/${d.id}/blocked/${uid}`))),
+  ]);
+
+  // ses commentaires chez les autres
+  const comments = await db.collectionGroup('comments').where('uid', '==', uid).get().catch((err) => {
+    console.warn('comments', err.message);
+    return { docs: [] };
+  });
+  await Promise.all(comments.docs.map((d) => del(d.ref)));
+
+  // ses publications (postRemoved efface leurs j'aime et commentaires) et leurs fichiers
+  const posts = await db.collection('posts').where('uid', '==', uid).get();
+  await Promise.all(posts.docs.map((d) => del(d.ref)));
+  await getStorage()
+    .bucket()
+    .deleteFiles({ prefix: `posts/${uid}/` })
+    .catch((err) => console.warn('storage', err.message));
+
+  // son live en cours
+  await Promise.all(Object.keys(FORMAT_LABEL).map((f) => del(db.doc(`onAir/${f}-${uid}`))));
+
+  // pseudo, Zembo Meet, compteurs
+  const world = (await db.doc(`worldProfiles/${uid}`).get()).data() || {};
+  await Promise.all([
+    user.pseudo ? del(db.doc(`usernames/${user.pseudo}`)) : null,
+    world.username ? del(db.doc(`worldUsernames/${world.username}`)) : null,
+    del(db.doc(`worldProfiles/${uid}`)),
+    del(db.doc(`modStrikes/${uid}`)),
+  ]);
+  // la fiche et tout ce qu'elle contient (j'aime, enregistrements, avis…), puis la fiche publique
+  await db.recursiveDelete(me);
+  await del(db.doc(`profiles/${uid}`));
+}
+
+exports.accountDeleted = functionsV1
+  .region(REGION)
+  .runWith({ timeoutSeconds: 300, memory: '512MB' })
+  .auth.user()
+  .onDelete((user) => wipeAccount(user.uid));
 
 // ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
 // On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,

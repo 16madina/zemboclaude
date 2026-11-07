@@ -31,7 +31,7 @@ export function useAppleAvailable() {
   return ok;
 }
 
-export type AppleResult = { idToken: string; rawNonce: string; prenom: string; nom: string };
+export type AppleResult = { idToken: string; rawNonce: string; prenom: string; nom: string; authorizationCode: string | null };
 
 /** Ouvre la fenêtre Apple. Renvoie null si la personne a annulé. */
 export async function appleSignIn(): Promise<AppleResult | null> {
@@ -48,7 +48,7 @@ export async function appleSignIn(): Promise<AppleResult | null> {
     });
     if (!c.identityToken) throw Object.assign(new Error('apple'), { code: 'apple/no-token' });
     // Apple ne donne le nom qu'à la toute première connexion
-    return { idToken: c.identityToken, rawNonce, prenom: c.fullName?.givenName ?? '', nom: c.fullName?.familyName ?? '' };
+    return { idToken: c.identityToken, rawNonce, prenom: c.fullName?.givenName ?? '', nom: c.fullName?.familyName ?? '', authorizationCode: c.authorizationCode };
   } catch (e) {
     if ((e as { code?: string })?.code === 'ERR_REQUEST_CANCELED') return null;
     throw e;

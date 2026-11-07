@@ -22,21 +22,41 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email == 'lazoneclient@gmail.com' && request.auth.token.email_verified == true;
     }
     function bannedFrom(room) { return exists(/databases/$(database)/documents/lives/$(room)/bans/$(request.auth.uid)); }
+    // mon pseudo Zembo (personne ne peut écrire sous le pseudo de quelqu'un d'autre)
+    function myPseudo() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseudo; }
+    function pseudoIsMine() { return request.resource.data.pseudo == myPseudo(); }
+    // pseudo valide, et pas un nom de l'équipe Zembo
+    function pseudoOk(name) {
+      return name is string && name.matches('^[a-z0-9._]{3,20}$')
+        && !name.matches('.*(zembo|admin|modera|support|officiel|official|staff).*');
+    }
+    // fichier envoyé par moi dans le stockage de Zembo (pas une image prise ailleurs)
+    function myFile(url) {
+      return url is string
+        && url.matches('https://firebasestorage[.]googleapis[.]com/v0/b/zembo-claude[.]firebasestorage[.]app/o/posts%2F' + request.auth.uid + '%2F.*');
+    }
 
     // Fiche du compte Zembo
     // (contient email et téléphone : lisible seulement par soi-même ; la partie publique est dans /profiles)
     match /users/{uid} {
       allow read: if isMe(uid) || isAdmin();
+      // création : seulement les champs prévus, et le pseudo doit être réservé à mon nom dans /usernames
       allow create: if isMe(uid)
         && request.resource.data.keys().hasAll(['nom', 'prenom', 'pseudo', 'email'])
-        && request.resource.data.pseudo is string
-        && request.resource.data.pseudo.size() >= 3
-        && request.resource.data.pseudo.size() <= 20;
-      // le pseudo ne peut pas être changé directement (il est réservé dans /usernames)
-      allow update: if isMe(uid) && request.resource.data.pseudo == resource.data.pseudo
-        // la suspension et les avertissements sont posés par l'administration seulement
-        && request.resource.data.get('banned', false) == resource.data.get('banned', false)
-        && request.resource.data.get('warnings', 0) == resource.data.get('warnings', 0);
+        && request.resource.data.keys().hasOnly(['nom', 'prenom', 'pseudo', 'email', 'pays', 'telephone', 'createdAt', 'termsAcceptedAt'])
+        && pseudoOk(request.resource.data.pseudo)
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.pseudo)).data.uid == request.auth.uid
+        && request.resource.data.nom is string && request.resource.data.nom.size() <= 40
+        && request.resource.data.prenom is string && request.resource.data.prenom.size() <= 40
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.get('telephone', '') is string && request.resource.data.get('telephone', '').size() <= 30
+        && request.resource.data.get('pays', '') is string && request.resource.data.get('pays', '').size() <= 60;
+      // modification : le pseudo (réservé dans /usernames), la suspension et les avertissements ne bougent pas
+      allow update: if isMe(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushTokens', 'nom', 'prenom', 'pays', 'telephone'])
+        && (!('pushTokens' in request.resource.data) || (request.resource.data.pushTokens is list && request.resource.data.pushTokens.size() <= 10))
+        && request.resource.data.nom is string && request.resource.data.nom.size() <= 40
+        && request.resource.data.prenom is string && request.resource.data.prenom.size() <= 40;
       // messages et avertissements de Zembo : je les lis, et je peux seulement les marquer comme lus
       match /notices/{nid} {
         allow read: if isMe(uid);
@@ -98,7 +118,13 @@ service cloud.firestore {
     match /usernames/{name} {
       allow get: if true;
       allow list: if false;
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      // un seul pseudo par compte : celui écrit dans ma fiche, créée en même temps (pas de pseudos mis de côté)
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && pseudoOk(name)
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseudo == name;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
       allow update: if false;
     }
@@ -164,6 +190,7 @@ service cloud.firestore {
         allow read: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
         allow create: if isMe(uid)
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt', 'slot'])
+          && pseudoIsMine()
           && (!('slot' in request.resource.data) || request.resource.data.slot is map)
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
           && request.resource.data.createdAt == request.time
@@ -189,6 +216,7 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'to', 'kind', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
+          && pseudoIsMine()
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
           && request.resource.data.to is string && request.resource.data.to.size() <= 128
           && request.resource.data.kind in ['hammer', 'donkey', 'tomato', 'egg', 'rose', 'clap', 'heart', 'crown']
@@ -219,11 +247,13 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && room == request.resource.data.format + '-' + request.auth.uid
+        && (request.resource.data.pseudo == '' || pseudoIsMine())
         && liveFields()
         && !('viewers' in request.resource.data);
       allow update: if isMe(resource.data.uid)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.format == resource.data.format
+        && (request.resource.data.pseudo == resource.data.pseudo || pseudoIsMine())
         && liveFields()
         && (!('viewers' in request.resource.data) || request.resource.data.viewers == resource.data.get('viewers', 0));
       allow delete: if isMe(resource.data.uid);
@@ -235,6 +265,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'filtered', 'createdAt'])
           && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
+          && pseudoIsMine()
           && !blockedBy(hostOf(room))
           && !bannedFrom(room)
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
@@ -263,8 +294,11 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.kind in ['video', 'photo']
-        && request.resource.data.url is string
-        && request.resource.data.url.matches('https://firebasestorage.googleapis.com/.*')
+        // la vidéo / photo et sa miniature sont mes propres fichiers dans le stockage de Zembo
+        && myFile(request.resource.data.url)
+        && (request.resource.data.get('thumb', null) == null || myFile(request.resource.data.thumb))
+        && pseudoIsMine()
+        && request.resource.data.get('name', '') is string && request.resource.data.get('name', '').size() <= 80
         && request.resource.data.caption is string
         && request.resource.data.caption.size() <= 300
         && request.resource.data.hashtags is list
@@ -274,10 +308,8 @@ service cloud.firestore {
         && request.resource.data.comments == 0
         && request.resource.data.shares == 0
         && request.resource.data.saves == 0;
-      allow update: if isMe(resource.data.uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption', 'hashtags'])
-        && request.resource.data.caption is string
-        && request.resource.data.caption.size() <= 300;
+      // pas de modification après publication (la légende a été vérifiée par le filtre d'insultes)
+      allow update: if false;
       allow delete: if isMe(resource.data.uid);
 
       // posts/{id}/likes/{uid} : uid aime la publication
@@ -293,6 +325,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'name', 'text', 'filtered', 'createdAt'])
           && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
+          && pseudoIsMine()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80
           && !blockedBy(get(/databases/$(database)/documents/posts/$(id)).data.uid)
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1

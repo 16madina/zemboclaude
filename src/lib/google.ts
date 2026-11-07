@@ -37,3 +37,11 @@ export async function googleSignOut() {
   if (!lib) return;
   await lib.GoogleSignin.signOut().catch(() => {});
 }
+
+/** À la suppression du compte : Zembo n'a plus accès au compte Google */
+export async function googleRevoke() {
+  const l = load();
+  if (!l) return;
+  await l.GoogleSignin.revokeAccess().catch(() => {});
+  await l.GoogleSignin.signOut().catch(() => {});
+}

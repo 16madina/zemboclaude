@@ -14,6 +14,7 @@ import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
 import { Sheet } from '../table/TableSheets';
 import { useSession } from '../lib/session';
+import { useDeleteAccount } from '../components/DeleteAccount';
 import { deletePost, useUserPosts } from '../post/posts';
 import { useMyLikedPosts, useMySavedPosts, useStats } from '../post/social';
 
@@ -60,7 +61,7 @@ function SignedOut() {
       <Text style={styles.outSub}>Inscris-toi pour publier, lancer tes lives et retrouver tes abonnés.</Text>
       <Pressable onPress={() => requireAuth('')} style={{ alignSelf: 'stretch', marginTop: 24 }}>
         <LinearGradient colors={goldGradient} style={styles.outBtn}>
-          <Text style={styles.outBtnText}>Se connecter ou s'inscrire</Text>
+          <Text style={styles.outBtnText}>Se connecter ou s’inscrire</Text>
         </LinearGradient>
       </Pressable>
     </View>
@@ -81,7 +82,8 @@ function ProfileView({
   name: string;
   handle: string;
 }) {
-  const { signOut, deleteAccount } = useSession();
+  const { signOut } = useSession();
+  const removal = useDeleteAccount();
   const safety = useSafety();
   const [adminOpen, setAdminOpen] = useState(false);
   const insets = useSafeAreaInsets();
@@ -307,30 +309,15 @@ function ProfileView({
           style={styles.menuRow}
           onPress={() => {
             setMenu(false);
-            // suppression du compte depuis l'app : exigée par l'App Store
-            Alert.alert('Supprimer mon compte', 'Ton compte Zembo, ton profil Zembo Meet et tes données seront supprimés définitivement.', [
-              { text: 'Annuler', style: 'cancel' },
-              {
-                text: 'Supprimer',
-                style: 'destructive',
-                onPress: () =>
-                  deleteAccount().catch((e) => {
-                    const code = (e as { code?: string })?.code;
-                    Alert.alert(
-                      'Suppression impossible',
-                      code === 'auth/requires-recent-login'
-                        ? 'Pour des raisons de sécurité, déconnecte-toi, reconnecte-toi, puis réessaie.'
-                        : 'Une erreur est survenue. Réessaie.',
-                    );
-                  }),
-              },
-            ]);
+            // suppression du compte depuis l'app : exigée par l'App Store et Google Play
+            setTimeout(removal.start, 350);
           }}
         >
           <Ionicons name="trash-outline" size={22} color="#F07167" />
           <Text style={[styles.menuText, { color: '#F07167' }]}>Supprimer mon compte</Text>
         </Pressable>
       </Sheet>
+      {removal.modal}
     </View>
   );
 }

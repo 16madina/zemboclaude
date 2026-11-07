@@ -2,9 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  revokeAccessToken,
   signInWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -12,9 +15,9 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { deleteDoc, doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
-import { googleIdToken, googleSignOut } from './google';
+import { googleIdToken, googleRevoke, googleSignOut } from './google';
 import { appleSignIn } from './apple';
 import { forgetPushToken } from './push';
 import { badName } from './moderation';
@@ -60,7 +63,10 @@ type Ctx = {
   completeProfile: (d: ProfileData) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
-  deleteAccount: () => Promise<void>;
+  /** Supprime le compte : confirme d'abord l'identité (Apple, Google, ou le mot de passe donné) */
+  deleteAccount: (password?: string) => Promise<void>;
+  /** Comment le compte se connecte : 'apple.com', 'google.com' ou 'password' */
+  provider: string | null;
   /** Ouvre l'écran de connexion si besoin, puis lance `then` une fois connecté */
   requireAuth: (reason: string, then?: () => void) => void;
   authPrompt: { reason: string } | null;
@@ -122,7 +128,9 @@ export function authError(e: unknown): string {
 
 /** Pseudo, prénom et nom : pas d'insultes */
 function checkNames(d: { pseudo: string; prenom: string; nom: string }) {
-  if (badName(normalizePseudo(d.pseudo))) throw new Error('pseudo-interdit');
+  const pseudo = normalizePseudo(d.pseudo);
+  // les noms de l'équipe Zembo sont réservés (comme dans les règles Firebase)
+  if (badName(pseudo) || /zembo|admin|modera|support|officiel|official|staff/.test(pseudo)) throw new Error('pseudo-interdit');
   if (badName(d.prenom) || badName(d.nom)) throw new Error('nom-interdit');
 }
 
@@ -247,24 +255,31 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Suppression complète du compte (exigée par l'App Store)
-  const deleteAccount = useCallback(async () => {
+  const deleteAccount = useCallback(async (password?: string) => {
     const u = auth.currentUser;
     if (!u) return;
-    // Firebase n'accepte la suppression que si la connexion date de moins de 5 minutes :
-    // on le vérifie avant d'effacer quoi que ce soit.
-    const last = Date.parse(u.metadata.lastSignInTime ?? '');
-    if (!last || Date.now() - last > 4.5 * 60 * 1000) throw Object.assign(new Error('recent'), { code: 'auth/requires-recent-login' });
-    const snap = await getDoc(doc(db, 'users', u.uid));
-    const pseudo = snap.exists() ? (snap.data().pseudo as string) : null;
-    const world = await getDoc(doc(db, 'worldProfiles', u.uid));
-    const worldName = world.exists() ? (world.data().username as string | undefined) : undefined;
-    // les données d'abord (il faut encore être connecté pour les effacer), puis le compte
-    await Promise.allSettled([
-      deleteDoc(doc(db, 'worldProfiles', u.uid)),
-      worldName ? deleteDoc(doc(db, 'worldUsernames', worldName)) : Promise.resolve(),
-      pseudo ? deleteDoc(doc(db, 'usernames', pseudo)) : Promise.resolve(),
-    ]);
-    await deleteDoc(doc(db, 'users', u.uid)).catch(() => {});
+    const provider = u.providerData[0]?.providerId ?? 'password';
+    const recent = Date.now() - Date.parse(u.metadata.lastSignInTime ?? '') < 4.5 * 60 * 1000;
+    // Firebase n'accepte la suppression qu'après une connexion récente : on confirme l'identité ici même
+    if (provider === 'apple.com') {
+      // Apple exige aussi qu'on lui retire l'accès (révocation) : il faut un code tout frais
+      const r = await appleSignIn();
+      if (!r) throw Object.assign(new Error('cancel'), { code: 'cancel' });
+      await reauthenticateWithCredential(u, new OAuthProvider('apple.com').credential({ idToken: r.idToken, rawNonce: r.rawNonce }));
+      if (r.authorizationCode) await revokeAccessToken(auth, r.authorizationCode).catch((e) => console.warn('apple revoke', e));
+    } else if (provider === 'google.com') {
+      if (!recent) {
+        const idToken = await googleIdToken();
+        if (!idToken) throw Object.assign(new Error('cancel'), { code: 'cancel' });
+        await reauthenticateWithCredential(u, GoogleAuthProvider.credential(idToken));
+      }
+      await googleRevoke();
+    } else if (!recent) {
+      if (!password) throw Object.assign(new Error('recent'), { code: 'auth/requires-recent-login' });
+      await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email ?? '', password));
+    }
+    // le serveur efface ensuite toutes les données du compte (publications, fichiers, commentaires…)
+    await forgetPushToken(u.uid).catch(() => {});
     await deleteUser(u);
   }, []);
 
@@ -296,7 +311,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     needsProfileRef.current = needsProfile;
   }, [needsProfile]);
   const value = useMemo<Ctx>(
-    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
+    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, provider: user ? (user.providerData[0]?.providerId ?? 'password') : null, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
     [user, shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
   );
   return <SessionCtx.Provider value={value}>{children}</SessionCtx.Provider>;
