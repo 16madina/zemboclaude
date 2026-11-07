@@ -308,13 +308,21 @@ exports.liveBanned = onDocumentCreated({ ...on('lives/{room}/bans/{uid}'), secre
   kickFromRoom(e.params.room, e.params.uid, roomService()),
 );
 
-// Modérateurs Zembo (peuvent arrêter un live à distance). Plus tard : une liste gérée depuis la console de modération.
-const ADMINS = ['BgoBWzMg8JMhBeM0p4ovVvYa0PF2'];
+// ── Administration Zembo ──
+// L'administrateur est reconnu à son adresse email (vérifiée : connexion Google ou email confirmé).
+const ADMIN_EMAILS = ['lazoneclient@gmail.com'];
+const isAdminReq = (req) =>
+  !!req.auth && req.auth.token.email_verified === true && ADMIN_EMAILS.includes(String(req.auth.token.email || '').toLowerCase());
+function needAdmin(req) {
+  if (!isAdminReq(req)) throw new HttpsError('permission-denied', 'Réservé à l’administration Zembo.');
+  return req.auth.uid;
+}
+const logAction = (by, action, extra) =>
+  getFirestore().collection('modActions').add({ by, action, ...extra, createdAt: FieldValue.serverTimestamp() });
 
 /** Zembo arrête un live : tout le monde est déconnecté, le live disparaît, l'hôte voit un message */
 exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
-  const uid = req.auth?.uid;
-  if (!uid || !ADMINS.includes(uid)) throw new HttpsError('permission-denied', 'Réservé à la modération Zembo.');
+  const uid = needAdmin(req);
   const room = String(req.data?.room ?? '');
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
   const reason = String(req.data?.reason ?? '').slice(0, 200);
@@ -322,7 +330,175 @@ exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVE
   await db.doc(`lives/${room}`).set({ stopped: FieldValue.serverTimestamp(), stopReason: reason, stoppedBy: uid }, { merge: true });
   await roomService().deleteRoom(room).catch(() => {});
   await db.doc(`onAir/${room}`).delete().catch(() => {});
-  await db.collection('modActions').add({ by: uid, action: 'stop_live', room, reason, createdAt: FieldValue.serverTimestamp() });
+  await logAction(uid, 'stop_live', { room, reason });
+  return { ok: true };
+});
+
+const { getAuth } = require('firebase-admin/auth');
+
+/** Tableau de bord : les chiffres de Zembo */
+exports.adminOverview = onCall({ region: REGION }, async (req) => {
+  needAdmin(req);
+  const db = getFirestore();
+  const count = async (q) => (await q.count().get()).data().count;
+  const week = Date.now() - 7 * 86400_000;
+  let accounts = 0;
+  let active7 = 0;
+  let new7 = 0;
+  let disabled = 0;
+  let token;
+  do {
+    const r = await getAuth().listUsers(1000, token);
+    for (const u of r.users) {
+      accounts += 1;
+      if (u.disabled) disabled += 1;
+      const last = Date.parse(u.metadata.lastRefreshTime || u.metadata.lastSignInTime || '') || 0;
+      if (last > week) active7 += 1;
+      if ((Date.parse(u.metadata.creationTime) || 0) > week) new7 += 1;
+    }
+    token = r.pageToken;
+  } while (token);
+  const [profiles, posts, openReports, lives] = await Promise.all([
+    count(db.collection('users')),
+    count(db.collection('posts')),
+    count(db.collection('reports').where('status', '==', 'open')),
+    count(db.collection('onAir')),
+  ]);
+  const withPush = (await db.collection('users').select('pushTokens').get()).docs.filter((d) => (d.data().pushTokens || []).length > 0).length;
+  return { accounts, active7, new7, disabled, profiles, posts, openReports, lives, withPush };
+});
+
+/** Tous les comptes (du plus récent au plus ancien), avec leur fiche Zembo */
+exports.adminUsers = onCall({ region: REGION }, async (req) => {
+  needAdmin(req);
+  const db = getFirestore();
+  const all = [];
+  let token;
+  do {
+    const r = await getAuth().listUsers(1000, token);
+    all.push(...r.users);
+    token = r.pageToken;
+  } while (token && all.length < 5000);
+  const docs = all.length ? await db.getAll(...all.map((u) => db.doc(`users/${u.uid}`))) : [];
+  const fiche = new Map(docs.map((d) => [d.id, d.exists ? d.data() : null]));
+  return all
+    .map((u) => {
+      const f = fiche.get(u.uid) || {};
+      return {
+        uid: u.uid,
+        email: u.email || '',
+        pseudo: f.pseudo || '',
+        name: [f.prenom, f.nom].filter(Boolean).join(' ') || u.displayName || '',
+        pays: f.pays || '',
+        provider: (u.providerData[0] && u.providerData[0].providerId) || 'password',
+        created: Date.parse(u.metadata.creationTime) || 0,
+        lastSeen: Date.parse(u.metadata.lastRefreshTime || u.metadata.lastSignInTime || '') || 0,
+        disabled: !!u.disabled,
+        push: (f.pushTokens || []).length > 0,
+        warnings: f.warnings || 0,
+      };
+    })
+    .sort((a, b) => b.created - a.created);
+});
+
+/** Un message de Zembo dans l'app (avertissement ou simple message), et une notification */
+async function sendNotice(uid, kind, title, text, by) {
+  await getFirestore()
+    .collection(`users/${uid}/notices`)
+    .add({ kind, title, text, read: false, by, createdAt: FieldValue.serverTimestamp() });
+  await notify([uid], { title, body: text.slice(0, 140), data: { kind: 'notice' } });
+}
+
+/** Actions de l'administration (avertir, suspendre, supprimer un contenu, annoncer…) */
+exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
+  const by = needAdmin(req);
+  const a = req.data || {};
+  const db = getFirestore();
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const uid = str(a.uid, 128);
+  const text = str(a.text, 1000);
+  const title = str(a.title, 80);
+  const needUid = () => {
+    if (!uid) throw new HttpsError('invalid-argument', 'Compte manquant.');
+  };
+  switch (a.action) {
+    case 'warn': {
+      needUid();
+      await sendNotice(uid, 'warning', title || 'Avertissement de la modération', text || 'Ton comportement ne respecte pas les règles de la communauté Zembo.', by);
+      await db.doc(`users/${uid}`).set({ warnings: FieldValue.increment(1) }, { merge: true });
+      break;
+    }
+    case 'message': {
+      needUid();
+      if (!text) throw new HttpsError('invalid-argument', 'Message vide.');
+      await sendNotice(uid, 'message', title || 'Message de Zembo', text, by);
+      break;
+    }
+    case 'push': {
+      if (!text) throw new HttpsError('invalid-argument', 'Message vide.');
+      if (uid) await notify([uid], { title: title || 'Zembo', body: text, data: { kind: 'notice' } });
+      else {
+        const all = (await db.collection('users').select('pushTokens').get()).docs.filter((d) => (d.data().pushTokens || []).length).map((d) => d.id);
+        await notify(all, { title: title || 'Zembo', body: text, data: { kind: 'notice' } });
+      }
+      break;
+    }
+    case 'broadcast': {
+      // message pour tout le monde : affiché dans l'app (annonces) et, si demandé, en notification
+      if (!text) throw new HttpsError('invalid-argument', 'Message vide.');
+      await db.collection('announcements').add({ title: title || 'Zembo', text, by, createdAt: FieldValue.serverTimestamp() });
+      if (a.push) {
+        const all = (await db.collection('users').select('pushTokens').get()).docs.filter((d) => (d.data().pushTokens || []).length).map((d) => d.id);
+        await notify(all, { title: title || 'Zembo', body: text.slice(0, 140), data: { kind: 'notice' } });
+      }
+      break;
+    }
+    case 'ban': {
+      // suspension : le compte ne peut plus se connecter, ses sessions sont coupées, ses lives arrêtés
+      needUid();
+      if (uid === by) throw new HttpsError('invalid-argument', 'Tu ne peux pas suspendre ton propre compte.');
+      await getAuth().updateUser(uid, { disabled: true });
+      await getAuth().revokeRefreshTokens(uid);
+      await db.doc(`users/${uid}`).set({ banned: true, bannedAt: FieldValue.serverTimestamp(), banReason: text }, { merge: true });
+      const svc = roomService();
+      await Promise.all(
+        LIVE_FORMATS.map(async (f) => {
+          const room = `${f}-${uid}`;
+          await svc.deleteRoom(room).catch(() => {});
+          await db.doc(`onAir/${room}`).delete().catch(() => {});
+        }),
+      );
+      break;
+    }
+    case 'unban': {
+      needUid();
+      await getAuth().updateUser(uid, { disabled: false });
+      await db.doc(`users/${uid}`).set({ banned: false }, { merge: true });
+      break;
+    }
+    case 'deletePost': {
+      const postId = str(a.postId, 200);
+      if (!postId) throw new HttpsError('invalid-argument', 'Publication manquante.');
+      await db.doc(`posts/${postId}`).delete();
+      break;
+    }
+    case 'deleteComment': {
+      const postId = str(a.postId, 200);
+      const cid = str(a.cid, 200);
+      if (!postId || !cid) throw new HttpsError('invalid-argument', 'Commentaire manquant.');
+      await db.doc(`posts/${postId}/comments/${cid}`).delete();
+      break;
+    }
+    case 'resolve': {
+      const id = str(a.reportId, 200);
+      if (!id) throw new HttpsError('invalid-argument', 'Signalement manquant.');
+      await db.doc(`reports/${id}`).update({ status: 'resolved', decision: str(a.decision, 60) || 'classé', resolvedBy: by, resolvedAt: FieldValue.serverTimestamp() });
+      break;
+    }
+    default:
+      throw new HttpsError('invalid-argument', 'Action inconnue.');
+  }
+  await logAction(by, a.action, { uid, title, text: text.slice(0, 200), postId: a.postId || '', reportId: a.reportId || '' });
   return { ok: true };
 });
 

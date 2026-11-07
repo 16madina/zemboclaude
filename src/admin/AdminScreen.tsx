@@ -1,0 +1,644 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { collection, limit, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
+import { colors, goldGradient } from '../theme';
+import { db } from '../lib/firebase';
+import { adminAction, getOverview, getUsers, stopLive, type AdminActionInput, type AdminUser, type Overview } from '../lib/admin';
+
+// Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
+
+type Tab = 'home' | 'reports' | 'users' | 'messages';
+const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
+  { id: 'reports', label: 'Signalements', icon: 'flag' },
+  { id: 'users', label: 'Utilisateurs', icon: 'people' },
+  { id: 'messages', label: 'Messages', icon: 'megaphone' },
+];
+
+const REASON: Record<string, string> = {
+  harassment: '😡 Harcèlement',
+  hate: '🚫 Haine',
+  nudity: '🔞 Nudité',
+  violence: '⚠️ Violence',
+  minor: '🧒🏾 Mineur en danger',
+  spam: '📢 Spam',
+  other: '💬 Autre',
+};
+const TYPE: Record<string, string> = { user: 'Compte', post: 'Publication', comment: 'Commentaire', message: 'Message de live', live: 'Live' };
+
+type Report = {
+  id: string;
+  type: string;
+  targetUid: string;
+  ref: string;
+  text: string;
+  reason: string;
+  details: string;
+  status: string;
+  createdAt: number;
+};
+
+const date = (ms: number) => (ms ? new Date(ms).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—');
+const ago = (ms: number) => {
+  if (!ms) return 'jamais';
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 60) return `il y a ${Math.max(1, m)} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `il y a ${h} h`;
+  return `il y a ${Math.round(h / 24)} j`;
+};
+
+/** Lance une action et affiche le résultat */
+async function run(input: AdminActionInput, done: string) {
+  try {
+    await adminAction(input);
+    Alert.alert('C’est fait', done);
+    return true;
+  } catch (e) {
+    Alert.alert('Impossible', e instanceof Error ? e.message : 'Réessaie.');
+    return false;
+  }
+}
+
+export function AdminScreen({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <SafeAreaProvider>{open && <Body onClose={onClose} />}</SafeAreaProvider>
+    </Modal>
+  );
+}
+
+type Sheet = { title: string; items: { label: string; danger?: boolean; onPress: () => void }[] } | null;
+type Compose = { title: string; sub?: string; withTitle?: boolean; placeholder: string; send: (title: string, text: string) => Promise<boolean> } | null;
+
+function Body({ onClose }: { onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const [tab, setTab] = useState<Tab>('home');
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [compose, setCompose] = useState<Compose>(null);
+
+  // actions sur un compte (depuis les signalements ou la liste des utilisateurs)
+  const userActions = useCallback((u: { uid: string; pseudo: string; disabled?: boolean }) => {
+    const who = u.pseudo ? `@${u.pseudo}` : 'ce compte';
+    setSheet({
+      title: who,
+      items: [
+        {
+          label: '⚠️ Envoyer un avertissement',
+          onPress: () =>
+            setCompose({
+              title: `Avertir ${who}`,
+              sub: 'Il le verra dans l’app à sa prochaine ouverture, et en notification.',
+              placeholder: 'Ex. : Les insultes ne sont pas tolérées sur Zembo. Au prochain écart, ton compte sera suspendu.',
+              send: (_t, text) => run({ action: 'warn', uid: u.uid, text }, `${who} a reçu l’avertissement.`),
+            }),
+        },
+        {
+          label: '✉️ Envoyer un message dans l’app',
+          onPress: () =>
+            setCompose({
+              title: `Message à ${who}`,
+              withTitle: true,
+              placeholder: 'Ton message…',
+              send: (title, text) => run({ action: 'message', uid: u.uid, title, text }, `Message envoyé à ${who}.`),
+            }),
+        },
+        {
+          label: '🔔 Envoyer une notification',
+          onPress: () =>
+            setCompose({
+              title: `Notification à ${who}`,
+              withTitle: true,
+              placeholder: 'Le texte de la notification…',
+              send: (title, text) => run({ action: 'push', uid: u.uid, title, text }, `Notification envoyée à ${who}.`),
+            }),
+        },
+        u.disabled
+          ? { label: '✅ Réactiver le compte', onPress: () => void run({ action: 'unban', uid: u.uid }, `${who} peut de nouveau se connecter.`) }
+          : {
+              label: '⛔ Suspendre le compte',
+              danger: true,
+              onPress: () =>
+                setCompose({
+                  title: `Suspendre ${who}`,
+                  sub: 'Le compte est déconnecté tout de suite, ne peut plus se connecter, et ses lives sont arrêtés.',
+                  placeholder: 'Raison (gardée dans le journal de modération)',
+                  send: (_t, text) => run({ action: 'ban', uid: u.uid, text }, `${who} est suspendu.`),
+                }),
+            },
+      ],
+    });
+  }, []);
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      <View style={styles.head}>
+        <Pressable onPress={onClose} hitSlop={10} style={styles.close}>
+          <Ionicons name="close" size={24} color={colors.text} />
+        </Pressable>
+        <Text style={styles.title}>Administration</Text>
+        <View style={styles.close} />
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={{ flexGrow: 0 }}>
+        {TABS.map((t) => {
+          const on = t.id === tab;
+          return (
+            <Pressable key={t.id} onPress={() => setTab(t.id)} style={[styles.tab, on && styles.tabOn]}>
+              <Ionicons name={t.icon} size={15} color={on ? colors.bg : colors.goldLight} />
+              <Text style={[styles.tabText, on && { color: colors.bg }]}>{t.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <View style={{ flex: 1 }}>
+        {tab === 'home' && <Home />}
+        {tab === 'reports' && <Reports onUser={userActions} setSheet={setSheet} />}
+        {tab === 'users' && <Users onUser={userActions} />}
+        {tab === 'messages' && <Messages />}
+      </View>
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
+      <ComposeSheet compose={compose} onClose={() => setCompose(null)} />
+    </View>
+  );
+}
+
+// ── Vue d'ensemble ──
+function Home() {
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  const fetchIt = useCallback(
+    () =>
+      getOverview()
+        .then((d) => {
+          setData(d);
+          setError(null);
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Erreur'))
+        .finally(() => setBusy(false)),
+    [],
+  );
+  useEffect(() => {
+    void fetchIt();
+  }, [fetchIt]);
+  const load = () => {
+    setBusy(true);
+    void fetchIt();
+  };
+  const cards: [string, number | undefined, string][] = [
+    ['Comptes créés', data?.accounts, 'people'],
+    ['Actifs cette semaine', data?.active7, 'pulse'],
+    ['Nouveaux cette semaine', data?.new7, 'person-add'],
+    ['Profils Zembo complets', data?.profiles, 'id-card'],
+    ['Publications', data?.posts, 'images'],
+    ['Lives en cours', data?.lives, 'radio'],
+    ['Signalements à traiter', data?.openReports, 'flag'],
+    ['Comptes suspendus', data?.disabled, 'ban'],
+    ['Téléphones avec notifications', data?.withPush, 'notifications'],
+  ];
+  return (
+    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={busy} onRefresh={load} tintColor={colors.gold} />}>
+      {error && <Text style={styles.error}>{error}</Text>}
+      <View style={styles.grid}>
+        {cards.map(([label, n, icon]) => (
+          <View key={label} style={styles.card}>
+            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={18} color={colors.gold} />
+            <Text style={styles.cardNum}>{n ?? (busy ? '…' : '—')}</Text>
+            <Text style={styles.cardLabel}>{label}</Text>
+          </View>
+        ))}
+      </View>
+      <Text style={styles.note}>
+        « Comptes créés » compte toutes les personnes inscrites. Le nombre exact de téléchargements se trouve dans App Store Connect et la Google Play Console
+        (certaines personnes téléchargent sans créer de compte).
+      </Text>
+    </ScrollView>
+  );
+}
+
+// ── Signalements ──
+function Reports({ onUser, setSheet }: { onUser: (u: { uid: string; pseudo: string }) => void; setSheet: (s: Sheet) => void }) {
+  const [items, setItems] = useState<Report[] | null>(null);
+  const [showDone, setShowDone] = useState(false);
+  const [pseudos, setPseudos] = useState<Record<string, string>>({});
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, 'reports'), orderBy('createdAt', 'desc'), limit(200)),
+        (s) =>
+          setItems(
+            s.docs.map((d) => {
+              const x = d.data();
+              return {
+                id: d.id,
+                type: x.type,
+                targetUid: x.targetUid ?? '',
+                ref: x.ref ?? '',
+                text: x.text ?? '',
+                reason: x.reason,
+                details: x.details ?? '',
+                status: x.status ?? 'open',
+                createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : 0,
+              };
+            }),
+          ),
+        () => setItems([]),
+      ),
+    [],
+  );
+  // les pseudos des comptes signalés
+  useEffect(() => {
+    if (!items?.some((r) => r.targetUid && !(r.targetUid in pseudos))) return;
+    getUsers()
+      .then((list) => setPseudos(Object.fromEntries(list.map((u) => [u.uid, u.pseudo || u.email]))))
+      .catch(() => {});
+  }, [items, pseudos]);
+
+  const shown = (items ?? []).filter((r) => (showDone ? r.status !== 'open' : r.status === 'open'));
+  // nombre de signalements par compte : pour repérer les récidivistes
+  const perTarget = useMemo(() => {
+    const m: Record<string, number> = {};
+    (items ?? []).forEach((r) => r.targetUid && (m[r.targetUid] = (m[r.targetUid] ?? 0) + 1));
+    return m;
+  }, [items]);
+
+  const act = (r: Report) => {
+    const who = pseudos[r.targetUid] || '';
+    const list: { label: string; danger?: boolean; onPress: () => void }[] = [];
+    if (r.type === 'post' && r.ref && !r.ref.startsWith('demo'))
+      list.push({ label: '🗑 Supprimer la publication', danger: true, onPress: () => void run({ action: 'deletePost', postId: r.ref }, 'Publication supprimée.') });
+    if (r.type === 'comment' && r.ref.includes('/')) {
+      const [postId, cid] = r.ref.split('/');
+      list.push({ label: '🗑 Supprimer le commentaire', danger: true, onPress: () => void run({ action: 'deleteComment', postId, cid }, 'Commentaire supprimé.') });
+    }
+    if (r.type === 'live' && r.ref && !r.ref.startsWith('demo'))
+      list.push({
+        label: '⏹ Arrêter le live',
+        danger: true,
+        onPress: () =>
+          stopLive(r.ref, 'Arrêté après un signalement')
+            .then(() => Alert.alert('Live arrêté', 'Le live a été arrêté pour tout le monde.'))
+            .catch(() => Alert.alert('Impossible', 'Le live est peut-être déjà terminé.')),
+      });
+    if (r.targetUid) list.push({ label: `👤 Agir sur ${who ? `@${who}` : 'le compte'}…`, onPress: () => setTimeout(() => onUser({ uid: r.targetUid, pseudo: who }), 350) });
+    if (r.status === 'open') list.push({ label: '✓ Classer (traité)', onPress: () => void run({ action: 'resolve', reportId: r.id }, 'Signalement classé.') });
+    setSheet({ title: `${TYPE[r.type] ?? r.type} · ${REASON[r.reason] ?? r.reason}`, items: list });
+  };
+
+  if (!items) return <ActivityIndicator color={colors.gold} style={{ marginTop: 40 }} />;
+  return (
+    <FlatList
+      data={shown}
+      keyExtractor={(r) => r.id}
+      contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+      ListHeaderComponent={
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>{showDone ? 'Signalements traités' : `${shown.length} à traiter`}</Text>
+          <Pressable onPress={() => setShowDone((v) => !v)} hitSlop={8}>
+            <Text style={styles.link}>{showDone ? 'Voir à traiter' : 'Voir les traités'}</Text>
+          </Pressable>
+        </View>
+      }
+      ListEmptyComponent={<Text style={styles.empty}>{showDone ? 'Aucun signalement traité.' : 'Aucun signalement à traiter 🎉'}</Text>}
+      renderItem={({ item: r }) => (
+        <Pressable onPress={() => act(r)} style={styles.report}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.reportReason}>{REASON[r.reason] ?? r.reason}</Text>
+            <Text style={styles.reportDate}>{date(r.createdAt)}</Text>
+          </View>
+          <Text style={styles.reportType}>
+            {TYPE[r.type] ?? r.type}
+            {r.targetUid ? ` · @${pseudos[r.targetUid] || '…'}` : ' · exemple'}
+            {r.targetUid && perTarget[r.targetUid] > 1 ? `  ·  ${perTarget[r.targetUid]} signalements` : ''}
+          </Text>
+          {!!r.text && <Text style={styles.quote}>« {r.text} »</Text>}
+          {!!r.details && <Text style={styles.details}>Détails : {r.details}</Text>}
+          <Text style={styles.tapHint}>Toucher pour agir</Text>
+        </Pressable>
+      )}
+    />
+  );
+}
+
+// ── Utilisateurs ──
+function Users({ onUser }: { onUser: (u: AdminUser) => void }) {
+  const [list, setList] = useState<AdminUser[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fetchIt = useCallback(
+    () =>
+      getUsers()
+        .then((l) => {
+          setList(l);
+          setError(null);
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Erreur'))
+        .finally(() => setBusy(false)),
+    [],
+  );
+  useEffect(() => {
+    void fetchIt();
+  }, [fetchIt]);
+  const load = () => {
+    setBusy(true);
+    void fetchIt();
+  };
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (list ?? []).filter((u) => !s || u.pseudo.toLowerCase().includes(s) || u.email.toLowerCase().includes(s) || u.name.toLowerCase().includes(s));
+  }, [list, q]);
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={styles.search}>
+        <Ionicons name="search" size={17} color={colors.textDim} />
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Pseudo, nom ou email"
+          placeholderTextColor={colors.textFaint}
+          style={styles.searchInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          selectionColor={colors.gold}
+        />
+      </View>
+      {error && <Text style={styles.error}>{error}</Text>}
+      {!list && !error ? (
+        <ActivityIndicator color={colors.gold} style={{ marginTop: 40 }} />
+      ) : (
+        <FlatList
+          data={shown}
+          keyExtractor={(u) => u.uid}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 60 }}
+          refreshControl={<RefreshControl refreshing={busy} onRefresh={load} tintColor={colors.gold} />}
+          ListHeaderComponent={<Text style={styles.sectionTitle}>{shown.length} compte{shown.length > 1 ? 's' : ''}</Text>}
+          renderItem={({ item: u }) => (
+            <Pressable onPress={() => onUser(u)} style={styles.user}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{(u.pseudo || u.email || '?').slice(0, 1).toUpperCase()}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.userName} numberOfLines={1}>
+                  {u.pseudo ? `@${u.pseudo}` : 'Sans profil'}
+                  {u.name ? <Text style={styles.userSub}>  {u.name}</Text> : null}
+                </Text>
+                <Text style={styles.userSub} numberOfLines={1}>
+                  {u.email || '—'}
+                </Text>
+                <Text style={styles.userSub} numberOfLines={1}>
+                  {[u.pays, `inscrit le ${date(u.created)}`, `vu ${ago(u.lastSeen)}`].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                {u.disabled && <Text style={[styles.badge, styles.badgeRed]}>Suspendu</Text>}
+                {u.warnings > 0 && <Text style={styles.badge}>⚠️ {u.warnings}</Text>}
+                {u.push && <Ionicons name="notifications" size={14} color={colors.gold} />}
+              </View>
+            </Pressable>
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+// ── Message à tout le monde ──
+function Messages() {
+  const [title, setTitle] = useState('');
+  const [text, setText] = useState('');
+  const [push, setPush] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const send = () => {
+    if (!text.trim()) return Alert.alert('Message vide', 'Écris ton message.');
+    Alert.alert('Envoyer à tous les utilisateurs ?', push ? 'Le message s’affichera dans l’app et en notification.' : 'Le message s’affichera dans l’app.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Envoyer',
+        onPress: async () => {
+          setBusy(true);
+          const ok = await run({ action: 'broadcast', title: title.trim(), text: text.trim(), push }, 'Message envoyé à tout le monde.');
+          setBusy(false);
+          if (ok) {
+            setTitle('');
+            setText('');
+          }
+        },
+      },
+    ]);
+  };
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sectionTitle}>Message à tous les utilisateurs</Text>
+        <Text style={styles.note}>Il s’affiche dans l’app à la prochaine ouverture (une seule fois par personne). Tu peux aussi l’envoyer en notification.</Text>
+        <TextInput value={title} onChangeText={setTitle} placeholder="Titre (ex. : Nouveauté sur Zembo 🎉)" placeholderTextColor={colors.textFaint} style={styles.input} maxLength={80} selectionColor={colors.gold} />
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder="Ton message…"
+          placeholderTextColor={colors.textFaint}
+          style={[styles.input, { minHeight: 120, textAlignVertical: 'top' }]}
+          multiline
+          maxLength={1000}
+          selectionColor={colors.gold}
+        />
+        <View style={[styles.rowBetween, { marginTop: 14 }]}>
+          <Text style={styles.switchLabel}>Aussi en notification push</Text>
+          <Switch value={push} onValueChange={setPush} trackColor={{ true: colors.gold, false: colors.surface2 }} thumbColor="#fff" />
+        </View>
+        <Pressable onPress={send} disabled={busy} style={{ marginTop: 20 }}>
+          <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+            {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Envoyer à tout le monde</Text>}
+          </LinearGradient>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+// ── petites fenêtres ──
+function ActionSheet({ sheet, onClose }: { sheet: Sheet; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={!!sheet} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.fill} onPress={onClose} />
+      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+        <View style={styles.grabber} />
+        <Text style={styles.sheetTitle}>{sheet?.title}</Text>
+        {sheet?.items.map((i) => (
+          <Pressable
+            key={i.label}
+            style={styles.sheetRow}
+            onPress={() => {
+              onClose();
+              setTimeout(i.onPress, 350);
+            }}
+          >
+            <Text style={[styles.sheetText, i.danger && { color: '#F7A49B' }]}>{i.label}</Text>
+          </Pressable>
+        ))}
+        {!sheet?.items.length && <Text style={styles.empty}>Rien à faire ici.</Text>}
+      </View>
+    </Modal>
+  );
+}
+
+function ComposeSheet({ compose, onClose }: { compose: Compose; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const [title, setTitle] = useState('');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [shownFor, setShownFor] = useState<Compose>(null);
+  if (compose !== shownFor) {
+    setShownFor(compose);
+    setTitle('');
+    setText('');
+  }
+  const send = async () => {
+    if (!compose) return;
+    setBusy(true);
+    const ok = await compose.send(title.trim(), text.trim());
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <Modal visible={!!compose} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable style={styles.fill} onPress={onClose} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }]}>
+          <View style={styles.grabber} />
+          <Text style={styles.sheetTitle}>{compose?.title}</Text>
+          {!!compose?.sub && <Text style={styles.note}>{compose.sub}</Text>}
+          {compose?.withTitle && (
+            <TextInput value={title} onChangeText={setTitle} placeholder="Titre (facultatif)" placeholderTextColor={colors.textFaint} style={styles.input} maxLength={80} selectionColor={colors.gold} />
+          )}
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder={compose?.placeholder}
+            placeholderTextColor={colors.textFaint}
+            style={[styles.input, { minHeight: 100, textAlignVertical: 'top' }]}
+            multiline
+            maxLength={1000}
+            selectionColor={colors.gold}
+          />
+          <Pressable onPress={send} disabled={busy} style={{ marginTop: 14 }}>
+            <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+              {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Envoyer</Text>}
+            </LinearGradient>
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0B0805' },
+  head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8 },
+  close: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, color: colors.gold, fontSize: 18, fontWeight: '900', textAlign: 'center', letterSpacing: 0.5 },
+  tabs: { paddingHorizontal: 14, gap: 8, paddingBottom: 10 },
+  tab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.4)',
+  },
+  tabOn: { backgroundColor: colors.gold, borderColor: colors.gold },
+  tabText: { color: colors.goldLight, fontSize: 13, fontWeight: '800' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  card: {
+    width: '48%',
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.18)',
+  },
+  cardNum: { color: colors.text, fontSize: 26, fontWeight: '900', marginTop: 8 },
+  cardLabel: { color: colors.textDim, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  note: { color: colors.textDim, fontSize: 12.5, lineHeight: 18, marginTop: 14 },
+  error: { color: '#F7A49B', fontSize: 13, textAlign: 'center', margin: 12 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '900', marginBottom: 10 },
+  link: { color: colors.goldLight, fontSize: 13, fontWeight: '800', marginBottom: 10 },
+  empty: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginTop: 30 },
+  report: {
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(240,113,103,0.25)',
+    marginBottom: 10,
+  },
+  reportReason: { color: colors.text, fontSize: 14.5, fontWeight: '900' },
+  reportDate: { color: colors.textFaint, fontSize: 12 },
+  reportType: { color: colors.goldLight, fontSize: 12.5, fontWeight: '700', marginTop: 4 },
+  quote: { color: colors.text, fontSize: 13.5, marginTop: 8, fontStyle: 'italic' },
+  details: { color: colors.textDim, fontSize: 12.5, marginTop: 6 },
+  tapHint: { color: colors.textFaint, fontSize: 11, marginTop: 8 },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, color: colors.text, fontSize: 14.5 },
+  user: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: colors.goldLight, fontWeight: '900', fontSize: 16 },
+  userName: { color: colors.text, fontSize: 14.5, fontWeight: '800' },
+  userSub: { color: colors.textDim, fontSize: 12, fontWeight: '500', marginTop: 1 },
+  badge: { color: colors.goldLight, fontSize: 11, fontWeight: '800' },
+  badgeRed: { color: '#F7A49B' },
+  input: {
+    marginTop: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.25)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: colors.text,
+    fontSize: 14.5,
+  },
+  switchLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  cta: { height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { color: '#1D1405', fontSize: 15.5, fontWeight: '900' },
+  fill: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 18 },
+  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.textFaint, marginTop: 8, marginBottom: 8 },
+  sheetTitle: { color: colors.gold, fontSize: 15, fontWeight: '900', marginVertical: 8 },
+  sheetRow: { paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  sheetText: { color: colors.text, fontSize: 15, fontWeight: '700' },
+});

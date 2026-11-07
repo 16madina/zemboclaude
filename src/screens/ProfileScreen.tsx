@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useSafety } from '../lib/safety';
+import { isAdmin } from '../lib/admin';
+import { AdminScreen } from '../admin/AdminScreen';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -81,6 +83,7 @@ function ProfileView({
 }) {
   const { signOut, deleteAccount } = useSession();
   const safety = useSafety();
+  const [adminOpen, setAdminOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('posts');
@@ -253,6 +256,7 @@ function ProfileView({
       )}
 
       <VideoViewer posts={list} start={viewer} onClose={() => setViewer(null)} />
+      <AdminScreen open={adminOpen} onClose={() => setAdminOpen(false)} />
       <Sheet visible={menu} onClose={() => setMenu(false)} title="PARAMÈTRES">
         {[
           ['person-circle-outline', 'Compte'],
@@ -267,6 +271,18 @@ function ProfileView({
             <Text style={styles.menuText}>{label}</Text>
           </Pressable>
         ))}
+        {isAdmin() && (
+          <Pressable
+            style={styles.menuRow}
+            onPress={() => {
+              setMenu(false);
+              setTimeout(() => setAdminOpen(true), 380);
+            }}
+          >
+            <Ionicons name="shield-checkmark" size={22} color={colors.gold} />
+            <Text style={[styles.menuText, { color: colors.gold }]}>Administration</Text>
+          </Pressable>
+        )}
         <Pressable
           style={styles.menuRow}
           onPress={() => {

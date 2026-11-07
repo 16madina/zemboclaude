@@ -28,6 +28,8 @@ export type ZemboProfile = {
   email: string;
   pays: string;
   telephone: string;
+  /** suspendu par l'administration */
+  banned?: boolean;
 };
 
 // MODE TEST : permet d'entrer dans l'app sans compte, pour essayer.
@@ -98,6 +100,8 @@ export function authError(e: unknown): string {
     case 'auth/wrong-password':
     case 'auth/user-not-found':
       return 'Email ou mot de passe incorrect.';
+    case 'auth/user-disabled':
+      return 'Ce compte a été suspendu par la modération Zembo.';
     case 'auth/too-many-requests':
       return 'Trop de tentatives. Réessaie dans quelques minutes.';
     case 'auth/network-request-failed':

@@ -1,15 +1,65 @@
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app, auth } from './firebase';
 
-// Modération Zembo : les comptes qui peuvent arrêter un live à distance.
-// (Le serveur vérifie aussi : modifier cette liste dans l'app ne donne aucun pouvoir.)
-const ADMINS = ['BgoBWzMg8JMhBeM0p4ovVvYa0PF2'];
+// Administration Zembo : le compte administrateur est reconnu à son adresse email (vérifiée).
+// Le serveur et les règles Firebase vérifient aussi : modifier l'app ne donne aucun pouvoir.
+const ADMIN_EMAILS = ['lazoneclient@gmail.com'];
 
-export const isAdmin = () => !!auth.currentUser && ADMINS.includes(auth.currentUser.uid);
+export const isAdmin = () => {
+  const u = auth.currentUser;
+  return !!u && u.emailVerified && ADMIN_EMAILS.includes((u.email ?? '').toLowerCase());
+};
 
 const functions = getFunctions(app, 'europe-west1');
+const call = <I, O>(name: string) => httpsCallable<I, O>(functions, name);
 
-/** Arrête un live pour tout le monde (réservé à la modération) */
+/** Arrête un live pour tout le monde */
 export async function stopLive(room: string, reason: string) {
-  await httpsCallable<{ room: string; reason: string }, { ok: boolean }>(functions, 'adminStopLive')({ room, reason });
+  await call<{ room: string; reason: string }, { ok: boolean }>('adminStopLive')({ room, reason });
+}
+
+export type Overview = {
+  accounts: number;
+  active7: number;
+  new7: number;
+  disabled: number;
+  profiles: number;
+  posts: number;
+  openReports: number;
+  lives: number;
+  withPush: number;
+};
+export async function getOverview() {
+  return (await call<object, Overview>('adminOverview')({})).data;
+}
+
+export type AdminUser = {
+  uid: string;
+  email: string;
+  pseudo: string;
+  name: string;
+  pays: string;
+  provider: string;
+  created: number;
+  lastSeen: number;
+  disabled: boolean;
+  push: boolean;
+  warnings: number;
+};
+export async function getUsers() {
+  return (await call<object, AdminUser[]>('adminUsers')({})).data;
+}
+
+export type AdminActionInput =
+  | { action: 'warn' | 'message'; uid: string; title?: string; text?: string }
+  | { action: 'push'; uid?: string; title?: string; text: string }
+  | { action: 'broadcast'; title?: string; text: string; push: boolean }
+  | { action: 'ban'; uid: string; text?: string }
+  | { action: 'unban'; uid: string }
+  | { action: 'deletePost'; postId: string }
+  | { action: 'deleteComment'; postId: string; cid: string }
+  | { action: 'resolve'; reportId: string; decision?: string };
+
+export async function adminAction(input: AdminActionInput) {
+  await call<AdminActionInput, { ok: boolean }>('adminAction')(input);
 }

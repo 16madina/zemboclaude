@@ -17,19 +17,32 @@ service cloud.firestore {
     // l'hôte d'un live : sa salle s'appelle « format-identifiant »
     function hostOf(room) { return room.split('-')[1]; }
     // exclu(e) de ce live par l'hôte (jusqu'à la fin du live)
+    // administration Zembo : reconnue à son adresse email vérifiée
+    function isAdmin() {
+      return signedIn() && request.auth.token.email == 'lazoneclient@gmail.com' && request.auth.token.email_verified == true;
+    }
     function bannedFrom(room) { return exists(/databases/$(database)/documents/lives/$(room)/bans/$(request.auth.uid)); }
 
     // Fiche du compte Zembo
     // (contient email et téléphone : lisible seulement par soi-même ; la partie publique est dans /profiles)
     match /users/{uid} {
-      allow read: if isMe(uid);
+      allow read: if isMe(uid) || isAdmin();
       allow create: if isMe(uid)
         && request.resource.data.keys().hasAll(['nom', 'prenom', 'pseudo', 'email'])
         && request.resource.data.pseudo is string
         && request.resource.data.pseudo.size() >= 3
         && request.resource.data.pseudo.size() <= 20;
       // le pseudo ne peut pas être changé directement (il est réservé dans /usernames)
-      allow update: if isMe(uid) && request.resource.data.pseudo == resource.data.pseudo;
+      allow update: if isMe(uid) && request.resource.data.pseudo == resource.data.pseudo
+        // la suspension et les avertissements sont posés par l'administration seulement
+        && request.resource.data.get('banned', false) == resource.data.get('banned', false)
+        && request.resource.data.get('warnings', 0) == resource.data.get('warnings', 0);
+      // messages et avertissements de Zembo : je les lis, et je peux seulement les marquer comme lus
+      match /notices/{nid} {
+        allow read: if isMe(uid);
+        allow update: if isMe(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create, delete: if false;
+      }
       allow delete: if isMe(uid);
 
       // users/{uid}/followers/{fid} : fid suit uid (posé par fid)
@@ -298,7 +311,8 @@ service cloud.firestore {
 
     // Signalements (profil, publication, commentaire, message, live) : envoyés à la modération Zembo
     match /reports/{rid} {
-      allow read, update, delete: if false;
+      allow read: if isAdmin();
+      allow update, delete: if false;
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['by', 'type', 'targetUid', 'ref', 'text', 'reason', 'details', 'createdAt', 'status'])
         && request.resource.data.by == request.auth.uid
@@ -310,6 +324,17 @@ service cloud.firestore {
         && request.resource.data.details is string && request.resource.data.details.size() <= 500
         && request.resource.data.status == 'open'
         && request.resource.data.createdAt == request.time;
+    }
+
+    // annonces de Zembo à tout le monde (écrites par l'administration, côté serveur)
+    match /announcements/{aid} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+    // journal de modération
+    match /modActions/{mid} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
   }
 }

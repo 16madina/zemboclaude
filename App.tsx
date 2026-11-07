@@ -16,6 +16,7 @@ import type { TableConfig } from './src/table/data';
 import { WorldProvider } from './src/world/store';
 import { SessionProvider, useSession } from './src/lib/session';
 import { SafetyProvider } from './src/lib/safety';
+import { NoticeGate } from './src/lib/notices';
 import { AuthGate } from './src/auth/AuthScreen';
 import { WorldRoom } from './src/world/WorldRoom';
 import { TalkShowPicker } from './src/talk/TalkShowPicker';
@@ -38,6 +39,7 @@ export default function App() {
           <WorldProvider>
             <Main />
             <AuthGate />
+            <NoticeGate />
           </WorldProvider>
         </SafetyProvider>
       </SessionProvider>
