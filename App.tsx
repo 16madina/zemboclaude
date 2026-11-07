@@ -25,6 +25,7 @@ import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
+import { usePush, type PushData } from './src/lib/push';
 import type { MediaKind } from './src/post/posts';
 
 
@@ -42,7 +43,7 @@ export default function App() {
 }
 
 function Main() {
-  const { requireAuth } = useSession();
+  const { requireAuth, user, profile } = useSession();
   // les sons (musiques, sons repris) jouent aussi quand l'iPhone est en mode silencieux
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -58,6 +59,13 @@ function Main() {
   const [gameOpen, setGameOpen] = useState(false);
   const [motOpen, setMotOpen] = useState(false);
   const [publish, setPublish] = useState<MediaKind | null>(null);
+
+  // notifications push : on range l'adresse du téléphone, et une alerte touchée ouvre le bon onglet
+  const openPush = useCallback((d: PushData) => {
+    if (d.kind === 'follow' || d.kind === 'like' || d.kind === 'comment') setTab('profile');
+    else if (d.kind === 'live') setTab('home');
+  }, []);
+  usePush(user && profile ? user.uid : null, openPush);
   const [homeTop, setHomeTop] = useState(0);
   // animation d'ouverture : l'accueil attend qu'elle soit finie pour lancer ses vidéos
   const [splash, setSplash] = useState(true);

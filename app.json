@@ -22,7 +22,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.zembo.app"
+      "package": "com.zembo.app",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -68,7 +69,14 @@
           "iosUrlScheme": "com.googleusercontent.apps.599076829604-q3p2bjthnbufrdi71dmendggbeouot21"
         }
       ],
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#D4AF37"
+        }
+      ]
     ],
     "backgroundColor": "#050403",
     "splash": {

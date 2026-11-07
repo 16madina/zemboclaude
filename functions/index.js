@@ -79,6 +79,47 @@ const { onDocumentCreated, onDocumentDeleted } = require('firebase-functions/v2/
 const REGION = 'europe-west1'; // la base Firestore est en Europe (eur3)
 const on = (path) => ({ document: path, region: REGION });
 
+// ── Notifications push (service Expo) : users/{uid}.pushTokens = adresses des téléphones ──
+
+const pseudoOf = async (uid) => {
+  const d = await getFirestore().doc(`users/${uid}`).get();
+  return (d.exists && d.data().pseudo) || 'Quelqu’un';
+};
+
+/** Envoie une alerte à une liste de comptes ; oublie les téléphones qui ont désinstallé l'app */
+async function notify(uids, { title, body, data }) {
+  const db = getFirestore();
+  const list = [...new Set(uids.filter(Boolean))];
+  if (!list.length) return;
+  const refs = list.map((u) => db.doc(`users/${u}`));
+  const docs = await db.getAll(...refs);
+  const messages = [];
+  for (const d of docs) {
+    for (const to of (d.exists && d.data().pushTokens) || []) {
+      messages.push({ to, title, body, data, sound: 'default', channelId: 'default', uid: d.id });
+    }
+  }
+  for (let i = 0; i < messages.length; i += 100) {
+    const batch = messages.slice(i, i + 100);
+    try {
+      const res = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(batch.map(({ uid, ...m }) => m)),
+      });
+      const json = await res.json();
+      (json.data || []).forEach((t, k) => {
+        if (t.status === 'error' && t.details && t.details.error === 'DeviceNotRegistered') {
+          const m = batch[k];
+          db.doc(`users/${m.uid}`).update({ pushTokens: FieldValue.arrayRemove(m.to) }).catch(() => {});
+        }
+      });
+    } catch (err) {
+      console.warn('push', err);
+    }
+  }
+}
+
 /** Ajoute n au compteur d'une publication (et au total de j'aime de son auteur) */
 async function bumpPost(postId, field, n) {
   const db = getFirestore();
@@ -91,9 +132,31 @@ async function bumpPost(postId, field, n) {
   }
 }
 
-exports.likeAdded = onDocumentCreated(on('posts/{postId}/likes/{uid}'), (e) => bumpPost(e.params.postId, 'likes', 1));
+/** L'auteur d'une publication (sauf si c'est la personne elle-même) */
+async function ownerOf(postId, notMe) {
+  const p = await getFirestore().doc(`posts/${postId}`).get();
+  const owner = p.exists ? p.data().uid : null;
+  return owner && owner !== notMe ? owner : null;
+}
+
+exports.likeAdded = onDocumentCreated(on('posts/{postId}/likes/{uid}'), async (e) => {
+  await bumpPost(e.params.postId, 'likes', 1);
+  const owner = await ownerOf(e.params.postId, e.params.uid);
+  if (owner) {
+    const who = await pseudoOf(e.params.uid);
+    await notify([owner], { title: 'Zembo', body: `@${who} a aimé ta publication ❤️`, data: { kind: 'like', postId: e.params.postId } });
+  }
+});
 exports.likeRemoved = onDocumentDeleted(on('posts/{postId}/likes/{uid}'), (e) => bumpPost(e.params.postId, 'likes', -1));
-exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), (e) => bumpPost(e.params.postId, 'comments', 1));
+exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), async (e) => {
+  await bumpPost(e.params.postId, 'comments', 1);
+  const c = e.data?.data() || {};
+  const owner = await ownerOf(e.params.postId, c.uid);
+  if (owner) {
+    const text = String(c.text || '').slice(0, 90);
+    await notify([owner], { title: `@${c.pseudo || 'Quelqu’un'} a commenté`, body: text, data: { kind: 'comment', postId: e.params.postId } });
+  }
+});
 exports.commentRemoved = onDocumentDeleted(on('posts/{postId}/comments/{cid}'), (e) => bumpPost(e.params.postId, 'comments', -1));
 exports.saveAdded = onDocumentCreated(on('users/{uid}/saved/{postId}'), (e) => bumpPost(e.params.postId, 'saves', 1));
 exports.saveRemoved = onDocumentDeleted(on('users/{uid}/saved/{postId}'), (e) => bumpPost(e.params.postId, 'saves', -1));
@@ -106,7 +169,11 @@ async function bumpFollow(uid, fid, n) {
     db.doc(`profiles/${fid}`).set({ following: FieldValue.increment(n) }, { merge: true }),
   ]);
 }
-exports.followAdded = onDocumentCreated(on('users/{uid}/followers/{fid}'), (e) => bumpFollow(e.params.uid, e.params.fid, 1));
+exports.followAdded = onDocumentCreated(on('users/{uid}/followers/{fid}'), async (e) => {
+  await bumpFollow(e.params.uid, e.params.fid, 1);
+  const who = await pseudoOf(e.params.fid);
+  await notify([e.params.uid], { title: 'Nouvel abonné', body: `@${who} te suit maintenant`, data: { kind: 'follow', uid: e.params.fid } });
+});
 exports.followRemoved = onDocumentDeleted(on('users/{uid}/followers/{fid}'), (e) => bumpFollow(e.params.uid, e.params.fid, -1));
 
 // ── Hashtags : hashtags/{tag} = nombre de publications qui l'utilisent ──
@@ -149,6 +216,35 @@ async function bumpViewers(room, n) {
 }
 exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, 1));
 exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, -1));
+
+const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or' };
+
+/** Un live commence : ses abonnés sont prévenus */
+exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
+  const l = e.data?.data() || {};
+  if (!l.uid) return;
+  const fans = await getFirestore().collection(`users/${l.uid}/followers`).limit(1000).get();
+  const label = FORMAT_LABEL[l.format] || 'Live';
+  const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
+  await notify(
+    fans.docs.map((d) => d.id),
+    { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room } },
+  );
+});
+
+/** Quelqu'un demande à monter sur scène : l'hôte est prévenu (la salle se termine par son identifiant) */
+exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), async (e) => {
+  const room = e.params.room;
+  const host = room.slice(room.indexOf('-') + 1);
+  if (!host || host === e.params.uid) return;
+  const r = e.data?.data() || {};
+  const isTable = room.startsWith('table-');
+  await notify([host], {
+    title: isTable ? 'Demande pour ta table' : 'Demande pour monter sur scène',
+    body: `@${r.pseudo || 'Quelqu’un'} veut ${isTable ? 's’asseoir à ta table' : 'monter sur scène'}`,
+    data: { kind: 'request', room },
+  });
+});
 
 /** Live terminé : on efface son chat et sa liste de spectateurs */
 // (seulement les sous-collections : si l'hôte relance aussitôt, son nouveau live reste en place)

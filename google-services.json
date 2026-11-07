@@ -1,0 +1,63 @@
+{
+  "project_info": {
+    "project_number": "599076829604",
+    "project_id": "zembo-claude",
+    "storage_bucket": "zembo-claude.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:599076829604:android:7ac549ce713cf41d7da931",
+        "android_client_info": {
+          "package_name": "com.zembo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "599076829604-iappekcbsck7qqhp0f366fmb48g9qov3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.zembo.app",
+            "certificate_hash": "6c8fc7d78bfb5a370ea253e6b00e129d3e853572"
+          }
+        },
+        {
+          "client_id": "599076829604-pfjnsj0ibt03u7dqok20crek5d4f2v1g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.zembo.app",
+            "certificate_hash": "8e1087ab21aeb15193e266fbf33a53af9ce2db82"
+          }
+        },
+        {
+          "client_id": "599076829604-67j3ralhsjqrflcaldq7lq8772fant7p.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCe05Q1TLeMAJ4gKbmEUZrTtELeqlDbflE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "599076829604-67j3ralhsjqrflcaldq7lq8772fant7p.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "599076829604-q3p2bjthnbufrdi71dmendggbeouot21.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.zembo.app",
+                "app_store_id": "6757723435"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

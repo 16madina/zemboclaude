@@ -16,6 +16,7 @@ import { deleteDoc, doc, getDoc, onSnapshot, runTransaction, serverTimestamp } f
 import { auth, db } from './firebase';
 import { googleIdToken, googleSignOut } from './google';
 import { appleSignIn } from './apple';
+import { forgetPushToken } from './push';
 
 // Compte Zembo (Firebase Auth) + fiche utilisateur (Firestore : users/{uid})
 
@@ -217,7 +218,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     guestRef.current = false;
     setGuest(false);
-    if (auth.currentUser) await fbSignOut(auth);
+    if (auth.currentUser) {
+      await forgetPushToken(auth.currentUser.uid);
+      await fbSignOut(auth);
+    }
     await googleSignOut();
   }, []);
 
