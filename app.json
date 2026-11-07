@@ -60,6 +60,10 @@
             "extraProguardRules": "-keep class livekit.org.webrtc.** { *; }\n-keep class livekit.org.jni_zero.** { *; }\n-dontwarn livekit.org.jni_zero.**\n-dontwarn livekit.org.webrtc.**"
           }
         }
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        { "iosUrlScheme": "com.googleusercontent.apps.599076829604-q3p2bjthnbufrdi71dmendggbeouot21" }
       ]
     ],
     "backgroundColor": "#050403",

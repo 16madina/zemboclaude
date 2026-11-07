@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as fbSignOut,
@@ -11,6 +13,7 @@ import {
 } from 'firebase/auth';
 import { deleteDoc, doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { googleIdToken, googleSignOut } from './google';
 
 // Compte Zembo (Firebase Auth) + fiche utilisateur (Firestore : users/{uid})
 
@@ -31,6 +34,8 @@ export const TEST_MODE = true;
 const GUEST_PROFILE: ZemboProfile = { uid: 'invite', nom: 'Test', prenom: 'Invité', pseudo: 'invite', email: '', pays: '', telephone: '' };
 
 export type SignUpData = Omit<ZemboProfile, 'uid'> & { password: string };
+/** Ce qu'on demande après une connexion Google (l'email vient de Google) */
+export type ProfileData = Omit<ZemboProfile, 'uid' | 'email'>;
 
 type Ctx = {
   user: User | null;
@@ -38,6 +43,11 @@ type Ctx = {
   loading: boolean;
   signUp: (d: SignUpData) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Connexion avec Google. Renvoie false si la personne a fermé la fenêtre Google. */
+  signInGoogle: () => Promise<boolean>;
+  /** Connecté (avec Google) mais pas encore de fiche Zembo : il faut choisir un pseudo */
+  needsProfile: boolean;
+  completeProfile: (d: ProfileData) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -64,6 +74,10 @@ export function authError(e: unknown): string {
   const code = (e as { code?: string })?.code ?? '';
   const msg = (e as { message?: string })?.message ?? '';
   if (msg === 'pseudo-pris') return 'Ce pseudo est déjà pris. Choisis-en un autre.';
+  if (code === 'google/unavailable') return 'Mets Zembo à jour pour te connecter avec Google.';
+  if (code === 'google/no-token' || code === 'DEVELOPER_ERROR' || code === '10') return 'La connexion Google ne marche pas encore sur cette version. Utilise ton email.';
+  if (code === 'IN_PROGRESS') return 'La connexion Google est déjà en cours.';
+  if (code === 'PLAY_SERVICES_NOT_AVAILABLE') return 'Les services Google Play sont absents ou à mettre à jour sur ce téléphone.';
   switch (code) {
     case 'auth/email-already-in-use':
       return 'Cet email est déjà utilisé. Connecte-toi plutôt.';
@@ -81,11 +95,32 @@ export function authError(e: unknown): string {
       return 'Pas de connexion internet.';
     case 'auth/requires-recent-login':
       return 'Pour des raisons de sécurité, reconnecte-toi puis réessaie.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Un compte Zembo existe déjà avec cet email. Connecte-toi avec ton mot de passe.';
     case 'auth/missing-email':
       return 'Indique ton adresse email.';
     default:
       return "Une erreur est survenue. Réessaie.";
   }
+}
+
+/** Réserve le pseudo et crée la fiche users/{uid} (d'un seul coup, pour qu'aucun pseudo ne soit pris deux fois) */
+async function createProfile(uid: string, d: ProfileData & { email: string }) {
+  const pseudo = normalizePseudo(d.pseudo);
+  await runTransaction(db, async (tx) => {
+    const nameRef = doc(db, 'usernames', pseudo);
+    if ((await tx.get(nameRef)).exists()) throw new Error('pseudo-pris');
+    tx.set(nameRef, { uid });
+    tx.set(doc(db, 'users', uid), {
+      nom: d.nom.trim(),
+      prenom: d.prenom.trim(),
+      pseudo,
+      email: d.email.trim(),
+      pays: d.pays,
+      telephone: d.telephone.trim(),
+      createdAt: serverTimestamp(),
+    });
+  });
 }
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
@@ -96,6 +131,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const after = useRef<(() => void) | null>(null);
   const [guest, setGuest] = useState(false);
   const guestRef = useRef(false);
+  const needsProfileRef = useRef(false);
 
   useEffect(
     () =>
@@ -130,20 +166,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
     const cred = await createUserWithEmailAndPassword(auth, d.email.trim(), d.password);
     try {
-      await runTransaction(db, async (tx) => {
-        const nameRef = doc(db, 'usernames', pseudo);
-        if ((await tx.get(nameRef)).exists()) throw new Error('pseudo-pris');
-        tx.set(nameRef, { uid: cred.user.uid });
-        tx.set(doc(db, 'users', cred.user.uid), {
-          nom: d.nom.trim(),
-          prenom: d.prenom.trim(),
-          pseudo,
-          email: d.email.trim(),
-          pays: d.pays,
-          telephone: d.telephone.trim(),
-          createdAt: serverTimestamp(),
-        });
-      });
+      await createProfile(cred.user.uid, d);
       await updateProfile(cred.user, { displayName: `${d.prenom.trim()} ${d.nom.trim()}` });
     } catch (e) {
       // le pseudo a été pris entre-temps : on annule le compte créé
@@ -156,10 +179,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await signInWithEmailAndPassword(auth, email.trim(), password);
   }, []);
 
+  const signInGoogle = useCallback(async () => {
+    const idToken = await googleIdToken();
+    if (!idToken) return false;
+    await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+    return true;
+  }, []);
+
+  const completeProfile = useCallback(async (d: ProfileData) => {
+    const u = auth.currentUser;
+    if (!u) return;
+    const pseudo = normalizePseudo(d.pseudo);
+    const taken = await getDoc(doc(db, 'usernames', pseudo));
+    if (taken.exists()) throw new Error('pseudo-pris');
+    await createProfile(u.uid, { ...d, email: u.email ?? '' });
+    await updateProfile(u, { displayName: `${d.prenom.trim()} ${d.nom.trim()}` }).catch(() => {});
+  }, []);
+
   const signOut = useCallback(async () => {
     guestRef.current = false;
     setGuest(false);
     if (auth.currentUser) await fbSignOut(auth);
+    await googleSignOut();
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -189,7 +230,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const requireAuth = useCallback((reason: string, then?: () => void) => {
-    if (auth.currentUser || guestRef.current) {
+    if ((auth.currentUser && !needsProfileRef.current) || guestRef.current) {
       then?.();
       return;
     }
@@ -211,9 +252,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [closeAuth]);
 
   const shownProfile = user ? profile : guest ? GUEST_PROFILE : null;
+  const needsProfile = !!user && !loading && !profile;
+  useEffect(() => {
+    needsProfileRef.current = needsProfile;
+  }, [needsProfile]);
   const value = useMemo<Ctx>(
-    () => ({ user, profile: shownProfile, loading, signUp, signIn, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
-    [user, shownProfile, loading, signUp, signIn, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
+    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
+    [user, shownProfile, loading, signUp, signIn, signInGoogle, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
   );
   return <SessionCtx.Provider value={value}>{children}</SessionCtx.Provider>;
 }

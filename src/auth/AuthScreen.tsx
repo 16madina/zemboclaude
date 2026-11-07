@@ -20,6 +20,7 @@ import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { TEST_MODE, authError, normalizePseudo, useSession } from '../lib/session';
+import { googleAvailable } from '../lib/google';
 
 // Écran Connexion / Inscription du compte Zembo (repris de zembolounge : login.tsx et signup.tsx)
 
@@ -113,11 +114,11 @@ const GoldCorners = memo(function GoldCorners() {
 
 /** Monté une seule fois dans l'app : s'ouvre quand une action demande un compte */
 export function AuthGate() {
-  const { authPrompt, closeAuth, user } = useSession();
-  // fermeture automatique dès que la connexion réussit
+  const { authPrompt, closeAuth, user, profile } = useSession();
+  // fermeture automatique dès que la connexion réussit (et que la fiche Zembo existe)
   useEffect(() => {
-    if (authPrompt && user) closeAuth(true);
-  }, [authPrompt, user, closeAuth]);
+    if (authPrompt && user && profile) closeAuth(true);
+  }, [authPrompt, user, profile, closeAuth]);
   return (
     <Modal visible={!!authPrompt} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => closeAuth(false)}>
       <SafeAreaProvider>{authPrompt && <AuthBody reason={authPrompt.reason} onClose={() => closeAuth(false)} />}</SafeAreaProvider>
@@ -126,8 +127,16 @@ export function AuthGate() {
 }
 
 function AuthBody({ onClose }: { reason: string; onClose: () => void }) {
+  const s = useSession();
+  // connecté avec Google pour la première fois : il reste à choisir un pseudo
+  if (s.needsProfile) return <CompleteProfile onClose={onClose} />;
+  return <LoginForm onClose={onClose} />;
+}
+
+function LoginForm({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const s = useSession();
+  const [gBusy, setGBusy] = useState(false);
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [nom, setNom] = useState('');
   const [prenom, setPrenom] = useState('');
@@ -192,6 +201,21 @@ function AuthBody({ onClose }: { reason: string; onClose: () => void }) {
   };
 
   const pseudoOk = normalizePseudo(pseudo).length > 2;
+
+  const google = async () => {
+    setError(null);
+    setInfo(null);
+    tap();
+    setGBusy(true);
+    try {
+      await s.signInGoogle();
+      // déjà inscrit : l'écran se ferme ; nouveau : on passe au choix du pseudo
+    } catch (e) {
+      setError(authError(e));
+    } finally {
+      setGBusy(false);
+    }
+  };
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -355,6 +379,26 @@ function AuthBody({ onClose }: { reason: string; onClose: () => void }) {
           </LinearGradient>
         </Pressable>
 
+        {googleAvailable() && (
+          <>
+            <View style={styles.orRow}>
+              <View style={styles.orLine} />
+              <Text style={styles.orText}>ou</Text>
+              <View style={styles.orLine} />
+            </View>
+            <Pressable onPress={google} disabled={gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
+              {gBusy ? (
+                <ActivityIndicator color="#1F1F1F" />
+              ) : (
+                <>
+                  <Ionicons name="logo-google" size={19} color="#4285F4" />
+                  <Text style={styles.googleText}>Continuer avec Google</Text>
+                </>
+              )}
+            </Pressable>
+          </>
+        )}
+
         <Pressable onPress={() => switchMode(mode === 'login' ? 'signup' : 'login')} style={{ alignSelf: 'center', marginTop: 18 }} hitSlop={8}>
           <Text style={styles.switch}>
             {mode === 'login' ? 'Pas encore de compte ? ' : 'Déjà un compte ? '}
@@ -372,6 +416,133 @@ function AuthBody({ onClose }: { reason: string; onClose: () => void }) {
         {mode === 'signup' && (
           <Text style={styles.legal}>En créant un compte, tu acceptes les règles de la communauté Zembo : respect, bienveillance et zéro harcèlement.</Text>
         )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+/** Après une première connexion Google : prénom, nom (repris de Google), pseudo et pays */
+function CompleteProfile({ onClose }: { onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const s = useSession();
+  const [first, ...rest] = (s.user?.displayName ?? '').trim().split(/\s+/);
+  const [prenom, setPrenom] = useState(first ?? '');
+  const [nom, setNom] = useState(rest.join(' '));
+  const [pseudo, setPseudo] = useState(normalizePseudo((s.user?.email ?? '').split('@')[0] ?? ''));
+  const [country, setCountry] = useState(COUNTRIES[0]);
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pseudoOk = normalizePseudo(pseudo).length > 2;
+
+  const submit = async () => {
+    setError(null);
+    if (!prenom.trim() || !nom.trim()) return setError('Indique ton prénom et ton nom.');
+    if (!pseudoOk) return setError('Ton pseudo doit avoir au moins 3 caractères.');
+    tap();
+    setBusy(true);
+    try {
+      await s.completeProfile({ nom, prenom, pseudo, pays: country.name, telephone: phone.trim() ? `${country.dial} ${phone.trim()}` : '' });
+      // l'écran se ferme tout seul dès que la fiche existe
+    } catch (e) {
+      setError(authError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // fermer sans finir : on déconnecte, pour ne pas rester à moitié inscrit
+  const cancel = () => {
+    void s.signOut();
+    onClose();
+  };
+
+  return (
+    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
+      <GoldCorners />
+      <ScrollView
+        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 30, paddingHorizontal: 22 }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Pressable onPress={cancel} hitSlop={12} style={styles.close}>
+          <Ionicons name="close" size={26} color={colors.text} />
+        </Pressable>
+        <Image source={LOGO} style={styles.logo} contentFit="contain" accessibilityLabel="Zembo" />
+        <Text style={styles.title}>Dernière étape</Text>
+        <Text style={styles.sub}>Choisis ton pseudo : c’est ton nom public sur Zembo.</Text>
+        {!!s.user?.email && (
+          <View style={styles.googleMail}>
+            <Ionicons name="logo-google" size={14} color={colors.goldLight} />
+            <Text style={styles.googleMailText}>{s.user.email}</Text>
+          </View>
+        )}
+
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Field style={{ flex: 1 }} label="Prénom" icon="person-outline" value={prenom} onChange={setPrenom} placeholder="Deena" autoComplete="given-name" />
+          <Field style={{ flex: 1 }} label="Nom" icon="person-outline" value={nom} onChange={setNom} placeholder="Diallo" autoComplete="family-name" />
+        </View>
+        <Field
+          label="Pseudo"
+          icon="at"
+          value={pseudo}
+          onChange={(v) => setPseudo(normalizePseudo(v))}
+          placeholder="deena"
+          noCaps
+          hint={pseudo ? (pseudoOk ? '✓ Ton identifiant public sur Zembo' : 'Au moins 3 caractères') : undefined}
+          hintOk={pseudoOk}
+        />
+        <Text style={styles.label}>PAYS</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {COUNTRIES.map((c) => {
+            const on = c.name === country.name;
+            return (
+              <Pressable
+                key={c.name + c.dial}
+                onPress={() => {
+                  tap();
+                  setCountry(c);
+                }}
+                style={[styles.country, on && styles.countryOn]}
+              >
+                <Text style={{ fontSize: 16 }}>{c.flag}</Text>
+                <Text style={[styles.countryText, on && { color: colors.gold }]}>{c.name}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        <Field
+          label="Téléphone (facultatif)"
+          icon="call-outline"
+          prefix={country.dial}
+          value={phone}
+          onChange={setPhone}
+          placeholder="(514) 123-4567"
+          keyboard="phone-pad"
+          autoComplete="tel"
+        />
+
+        {error && (
+          <View style={styles.error}>
+            <Ionicons name="alert-circle" size={16} color="#F07167" />
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        )}
+
+        <Pressable onPress={submit} disabled={busy} style={({ pressed }) => [{ marginTop: 20, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+          <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+            {busy ? (
+              <ActivityIndicator color="#1D1405" />
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={styles.ctaText}>Entrer sur Zembo</Text>
+                <Ionicons name="arrow-forward" size={19} color="#1D1405" />
+              </View>
+            )}
+          </LinearGradient>
+        </Pressable>
+        <Text style={styles.legal}>En créant un compte, tu acceptes les règles de la communauté Zembo : respect, bienveillance et zéro harcèlement.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -515,6 +686,32 @@ const styles = StyleSheet.create({
   cta: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', shadowColor: colors.gold, shadowOpacity: 0.45, shadowRadius: 14 },
   ctaText: { color: '#1D1405', fontSize: 16, fontWeight: '900' },
   switch: { color: colors.textDim, fontSize: 14 },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 },
+  orLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.18)' },
+  orText: { color: colors.textDim, fontSize: 12.5, fontWeight: '700' },
+  google: {
+    marginTop: 14,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleText: { color: '#1F1F1F', fontSize: 15.5, fontWeight: '800' },
+  googleMail: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    alignSelf: 'center',
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(212,175,55,0.1)',
+  },
+  googleMailText: { color: colors.goldLight, fontSize: 12.5, fontWeight: '700' },
   guest: {
     flexDirection: 'row',
     alignItems: 'center',
