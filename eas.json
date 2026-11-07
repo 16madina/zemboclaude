@@ -27,7 +27,11 @@
       }
     },
     "production": {
-      "channel": "production"
+      "channel": "production",
+      "android": {
+        "buildType": "app-bundle",
+        "gradleCommand": ":app:bundleRelease --no-parallel --max-workers=2"
+      }
     }
   },
   "submit": {

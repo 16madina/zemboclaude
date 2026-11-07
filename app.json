@@ -2,7 +2,7 @@
   "expo": {
     "name": "Zembo",
     "slug": "madinadiallo",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -12,7 +12,8 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
-      "usesAppleSignIn": true
+      "usesAppleSignIn": true,
+      "buildNumber": "8"
     },
     "android": {
       "adaptiveIcon": {
@@ -26,7 +27,8 @@
       "googleServicesFile": "./google-services.json",
       "blockedPermissions": [
         "com.google.android.gms.permission.AD_ID"
-      ]
+      ],
+      "versionCode": 1000
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -79,18 +81,21 @@
           "icon": "./assets/android-icon-monochrome.png",
           "color": "#D4AF37"
         }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash/zembo-splash-first.jpg",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000",
+          "imageWidth": 240
+        }
       ]
     ],
     "backgroundColor": "#050403",
-    "splash": {
-      "image": "./assets/splash/zembo-splash-first.jpg",
-      "resizeMode": "contain",
-      "backgroundColor": "#000000"
-    },
     "owner": "missdee",
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://u.expo.dev/7417e5cc-9668-4402-8bc3-23b72bee1b5a"
     },
