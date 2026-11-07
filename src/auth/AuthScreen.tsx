@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
   Linking,
+  LayoutAnimation,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
@@ -82,12 +83,25 @@ function LoginForm({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [agree, setAgree] = useState(false);
+  // Apple et Google d'abord ; le formulaire email ne s'ouvre que si on le choisit
+  const [emailOpen, setEmailOpen] = useState(false);
+  const hasSocial = appleOk || showGoogle;
+  const formOpen = emailOpen || !hasSocial;
 
   const switchMode = (m: 'login' | 'signup') => {
     tap();
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setMode(m);
+    setEmailOpen(false);
     setError(null);
     setInfo(null);
+  };
+
+  const openEmail = () => {
+    tap();
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setEmailOpen(true);
+    setError(null);
   };
 
   const submit = async () => {
@@ -155,7 +169,11 @@ function LoginForm({ onClose }: { onClose: () => void }) {
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 30, paddingHorizontal: 22 }}
+        contentContainerStyle={{
+          paddingTop: insets.top + 8,
+          paddingBottom: insets.bottom + 30,
+          paddingHorizontal: 22,
+        }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -191,137 +209,8 @@ function LoginForm({ onClose }: { onClose: () => void }) {
           ))}
         </View>
 
-        {mode === 'signup' && (
-          <>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Field
-                style={{ flex: 1 }}
-                label="Prénom"
-                icon="person-outline"
-                value={prenom}
-                onChange={setPrenom}
-                placeholder="Deena"
-                autoComplete="given-name"
-              />
-              <Field style={{ flex: 1 }} label="Nom" icon="person-outline" value={nom} onChange={setNom} placeholder="Diallo" autoComplete="family-name" />
-            </View>
-            <Field
-              label="Pseudo"
-              icon="at"
-              value={pseudo}
-              onChange={(v) => setPseudo(normalizePseudo(v))}
-              placeholder="deena"
-              noCaps
-              hint={pseudo ? (pseudoOk ? '✓ Ton identifiant public sur Zembo' : 'Au moins 3 caractères') : undefined}
-              hintOk={pseudoOk}
-            />
-          </>
-        )}
-
-        <Field
-          label="Email"
-          icon="mail-outline"
-          value={email}
-          onChange={setEmail}
-          placeholder="deena@email.com"
-          keyboard="email-address"
-          noCaps
-          autoComplete="email"
-        />
-
-        {mode === 'signup' && (
-          <>
-            <Text style={styles.label}>PAYS</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {COUNTRIES.map((c) => {
-                const on = c.name === country.name;
-                return (
-                  <Pressable
-                    key={c.name + c.dial}
-                    onPress={() => {
-                      tap();
-                      setCountry(c);
-                    }}
-                    style={[styles.country, on && styles.countryOn]}
-                  >
-                    <Text style={{ fontSize: 16 }}>{c.flag}</Text>
-                    <Text style={[styles.countryText, on && { color: colors.gold }]}>{c.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            <Field
-              label="Téléphone (facultatif)"
-              icon="call-outline"
-              prefix={country.dial}
-              value={phone}
-              onChange={setPhone}
-              placeholder="(514) 123-4567"
-              keyboard="phone-pad"
-              autoComplete="tel"
-            />
-          </>
-        )}
-
-        <Field
-          label="Mot de passe"
-          icon="lock-closed-outline"
-          value={password}
-          onChange={setPassword}
-          placeholder="••••••••"
-          secure={!show}
-          noCaps
-          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-          right={
-            <Pressable onPress={() => setShow((v) => !v)} hitSlop={10}>
-              <Ionicons name={show ? 'eye-off-outline' : 'eye-outline'} size={19} color={colors.textDim} />
-            </Pressable>
-          }
-          hint={mode === 'signup' ? '6 caractères minimum' : undefined}
-        />
-
-        {mode === 'login' && (
-          <Pressable onPress={forgot} style={{ alignSelf: 'flex-end', marginTop: 8 }} hitSlop={8}>
-            <Text style={styles.forgot}>Mot de passe oublié ?</Text>
-          </Pressable>
-        )}
-
-        {mode === 'signup' && <Agree value={agree} onChange={setAgree} />}
-
-        {error && (
-          <View style={styles.error}>
-            <Ionicons name="alert-circle" size={16} color="#F07167" />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        )}
-        {info && (
-          <View style={[styles.error, styles.info]}>
-            <Ionicons name="mail" size={16} color="#58D68D" />
-            <Text style={[styles.errorText, { color: '#9BE7B8' }]}>{info}</Text>
-          </View>
-        )}
-
-        <Pressable onPress={submit} disabled={busy} style={({ pressed }) => [{ marginTop: 20, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
-          <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
-            {busy ? (
-              <ActivityIndicator color="#1D1405" />
-            ) : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={styles.ctaText}>{mode === 'login' ? 'Se connecter' : 'Créer mon compte'}</Text>
-                <Ionicons name="arrow-forward" size={19} color="#1D1405" />
-              </View>
-            )}
-          </LinearGradient>
-        </Pressable>
-
-        {(showGoogle || appleOk) && (
-          <View style={styles.orRow}>
-            <View style={styles.orLine} />
-            <Text style={styles.orText}>ou</Text>
-            <View style={styles.orLine} />
-          </View>
-        )}
-        {(appleOk || showGoogle) && (
+        {/* Apple et Google en premier (connexion comme inscription) */}
+        {hasSocial && (
           <View style={styles.socialRow}>
             {appleOk && (
               <Pressable onPress={() => social('apple')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.social, pressed && { opacity: 0.85 }]}>
@@ -336,6 +225,169 @@ function LoginForm({ onClose }: { onClose: () => void }) {
               </Pressable>
             )}
           </View>
+        )}
+
+        {hasSocial && (
+          <View style={styles.orRow}>
+            <View style={styles.orLine} />
+            <Text style={styles.orText}>ou</Text>
+            <View style={styles.orLine} />
+          </View>
+        )}
+
+        {!formOpen && (
+          <>
+            <Pressable onPress={openEmail} style={({ pressed }) => [styles.emailBtn, pressed && { opacity: 0.8 }]}>
+              <Ionicons name="mail-outline" size={19} color={colors.goldLight} />
+              <Text style={styles.emailBtnText}>Continuer avec l’email</Text>
+            </Pressable>
+            {error && (
+              <View style={styles.error}>
+                <Ionicons name="alert-circle" size={16} color="#F07167" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            )}
+            {info && (
+              <View style={[styles.error, styles.info]}>
+                <Ionicons name="mail" size={16} color="#58D68D" />
+                <Text style={[styles.errorText, { color: '#9BE7B8' }]}>{info}</Text>
+              </View>
+            )}
+          </>
+        )}
+
+        {/* le formulaire email se déroule quand on le choisit */}
+        {formOpen && (
+          <>
+            {mode === 'signup' && (
+              <>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <Field
+                    style={{ flex: 1 }}
+                    label="Prénom"
+                    icon="person-outline"
+                    value={prenom}
+                    onChange={setPrenom}
+                    placeholder="Deena"
+                    autoComplete="given-name"
+                  />
+                  <Field style={{ flex: 1 }} label="Nom" icon="person-outline" value={nom} onChange={setNom} placeholder="Diallo" autoComplete="family-name" />
+                </View>
+                <Field
+                  label="Pseudo"
+                  icon="at"
+                  value={pseudo}
+                  onChange={(v) => setPseudo(normalizePseudo(v))}
+                  placeholder="deena"
+                  noCaps
+                  hint={pseudo ? (pseudoOk ? '✓ Ton identifiant public sur Zembo' : 'Au moins 3 caractères') : undefined}
+                  hintOk={pseudoOk}
+                />
+              </>
+            )}
+
+            <Field
+              label="Email"
+              icon="mail-outline"
+              value={email}
+              onChange={setEmail}
+              placeholder="deena@email.com"
+              keyboard="email-address"
+              noCaps
+              autoComplete="email"
+            />
+
+            {mode === 'signup' && (
+              <>
+                <Text style={styles.label}>PAYS</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  {COUNTRIES.map((c) => {
+                    const on = c.name === country.name;
+                    return (
+                      <Pressable
+                        key={c.name + c.dial}
+                        onPress={() => {
+                          tap();
+                          setCountry(c);
+                        }}
+                        style={[styles.country, on && styles.countryOn]}
+                      >
+                        <Text style={{ fontSize: 16 }}>{c.flag}</Text>
+                        <Text style={[styles.countryText, on && { color: colors.gold }]}>{c.name}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Field
+                  label="Téléphone (facultatif)"
+                  icon="call-outline"
+                  prefix={country.dial}
+                  value={phone}
+                  onChange={setPhone}
+                  placeholder="(514) 123-4567"
+                  keyboard="phone-pad"
+                  autoComplete="tel"
+                />
+              </>
+            )}
+
+            <Field
+              label="Mot de passe"
+              icon="lock-closed-outline"
+              value={password}
+              onChange={setPassword}
+              placeholder="••••••••"
+              secure={!show}
+              noCaps
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              right={
+                <Pressable onPress={() => setShow((v) => !v)} hitSlop={10}>
+                  <Ionicons name={show ? 'eye-off-outline' : 'eye-outline'} size={19} color={colors.textDim} />
+                </Pressable>
+              }
+              hint={mode === 'signup' ? '6 caractères minimum' : undefined}
+            />
+
+            {mode === 'login' && (
+              <Pressable onPress={forgot} style={{ alignSelf: 'flex-end', marginTop: 8 }} hitSlop={8}>
+                <Text style={styles.forgot}>Mot de passe oublié ?</Text>
+              </Pressable>
+            )}
+
+            {mode === 'signup' && <Agree value={agree} onChange={setAgree} />}
+
+            {error && (
+              <View style={styles.error}>
+                <Ionicons name="alert-circle" size={16} color="#F07167" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            )}
+            {info && (
+              <View style={[styles.error, styles.info]}>
+                <Ionicons name="mail" size={16} color="#58D68D" />
+                <Text style={[styles.errorText, { color: '#9BE7B8' }]}>{info}</Text>
+              </View>
+            )}
+
+            <Pressable onPress={submit} disabled={busy} style={({ pressed }) => [{ marginTop: 20, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+              <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+                {busy ? (
+                  <ActivityIndicator color="#1D1405" />
+                ) : (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={styles.ctaText}>{mode === 'login' ? 'Se connecter' : 'Créer mon compte'}</Text>
+                    <Ionicons name="arrow-forward" size={19} color="#1D1405" />
+                  </View>
+                )}
+              </LinearGradient>
+            </Pressable>
+          </>
         )}
 
         <Pressable onPress={() => switchMode(mode === 'login' ? 'signup' : 'login')} style={{ alignSelf: 'center', marginTop: 18 }} hitSlop={8}>
@@ -373,7 +425,13 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
     tap();
     setBusy(true);
     try {
-      await s.completeProfile({ nom, prenom, pseudo, pays: country.name, telephone: phone.trim() ? `${country.dial} ${phone.trim()}` : '' });
+      await s.completeProfile({
+        nom,
+        prenom,
+        pseudo,
+        pays: country.name,
+        telephone: phone.trim() ? `${country.dial} ${phone.trim()}` : '',
+      });
       // l'écran se ferme tout seul dès que la fiche existe
     } catch (e) {
       setError(authError(e));
@@ -392,7 +450,11 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 30, paddingHorizontal: 22 }}
+        contentContainerStyle={{
+          paddingTop: insets.top + 8,
+          paddingBottom: insets.bottom + 30,
+          paddingHorizontal: 22,
+        }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -621,10 +683,33 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
   logo: { alignSelf: 'center', width: 280, height: 86, marginTop: 6 },
-  title: { color: colors.text, fontSize: 27, fontWeight: '900', textAlign: 'center', marginTop: 10 },
-  sub: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginTop: 5 },
-  reason: { marginTop: 16, padding: 12, borderRadius: 14, backgroundColor: 'rgba(212,175,55,0.1)', borderWidth: 1, borderColor: 'rgba(212,175,55,0.35)' },
-  reasonText: { color: colors.goldLight, fontSize: 13.5, fontWeight: '700', textAlign: 'center' },
+  title: {
+    color: colors.text,
+    fontSize: 27,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  sub: {
+    color: colors.textDim,
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  reason: {
+    marginTop: 16,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(212,175,55,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.35)',
+  },
+  reasonText: {
+    color: colors.goldLight,
+    fontSize: 13.5,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   seg: {
     flexDirection: 'row',
     gap: 4,
@@ -635,10 +720,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.08)',
   },
-  segItem: { height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  segItem: {
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   segOn: { color: '#1D1405', fontSize: 14, fontWeight: '900' },
   segOff: { color: colors.textDim, fontSize: 14, fontWeight: '700' },
-  label: { color: colors.textDim, fontSize: 11, fontWeight: '800', letterSpacing: 0.9, marginTop: 16, marginBottom: 7 },
+  label: {
+    color: colors.textDim,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    marginTop: 16,
+    marginBottom: 7,
+  },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -650,7 +747,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(212,175,55,0.2)',
     backgroundColor: 'rgba(255,255,255,0.04)',
   },
-  fieldFocus: { borderColor: 'rgba(212,175,55,0.7)', backgroundColor: 'rgba(212,175,55,0.06)' },
+  fieldFocus: {
+    borderColor: 'rgba(212,175,55,0.7)',
+    backgroundColor: 'rgba(212,175,55,0.06)',
+  },
   prefix: { color: colors.gold, fontSize: 15, fontWeight: '800' },
   input: { flex: 1, color: colors.text, fontSize: 15.5, paddingVertical: 0 },
   hint: { color: colors.textFaint, fontSize: 11.5, marginTop: 6 },
@@ -665,7 +765,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.12)',
     backgroundColor: 'rgba(255,255,255,0.04)',
   },
-  countryOn: { borderColor: colors.gold, backgroundColor: 'rgba(212,175,55,0.12)' },
+  countryOn: {
+    borderColor: colors.gold,
+    backgroundColor: 'rgba(212,175,55,0.12)',
+  },
   countryText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   forgot: { color: colors.gold, fontSize: 13, fontWeight: '700' },
   error: {
@@ -679,15 +782,48 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(240,113,103,0.35)',
   },
-  info: { backgroundColor: 'rgba(88,214,141,0.08)', borderColor: 'rgba(88,214,141,0.35)' },
-  errorText: { flex: 1, color: '#F7A49B', fontSize: 13, fontWeight: '600', lineHeight: 18 },
-  cta: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', shadowColor: colors.gold, shadowOpacity: 0.45, shadowRadius: 14 },
+  info: {
+    backgroundColor: 'rgba(88,214,141,0.08)',
+    borderColor: 'rgba(88,214,141,0.35)',
+  },
+  errorText: {
+    flex: 1,
+    color: '#F7A49B',
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  cta: {
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: colors.gold,
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+  },
   ctaText: { color: '#1D1405', fontSize: 16, fontWeight: '900' },
   switch: { color: colors.textDim, fontSize: 14 },
   orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 },
-  orLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.18)' },
+  orLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
   orText: { color: colors.textDim, fontSize: 12.5, fontWeight: '700' },
-  socialRow: { flexDirection: 'row', gap: 12, marginTop: 14 },
+  socialRow: { flexDirection: 'row', gap: 12, marginTop: 22 },
+  emailBtn: {
+    marginTop: 14,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1.2,
+    borderColor: 'rgba(212,175,55,0.6)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  emailBtnText: { color: colors.text, fontSize: 15.5, fontWeight: '800' },
   social: {
     flex: 1,
     height: 52,
@@ -699,7 +835,12 @@ const styles = StyleSheet.create({
     gap: 9,
   },
   socialText: { color: '#1F1F1F', fontSize: 15.5, fontWeight: '800' },
-  agree: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, marginTop: 18 },
+  agree: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 11,
+    marginTop: 18,
+  },
   box: {
     width: 22,
     height: 22,
@@ -712,7 +853,11 @@ const styles = StyleSheet.create({
   },
   boxOn: { backgroundColor: colors.gold, borderColor: colors.gold },
   agreeText: { flex: 1, color: colors.textDim, fontSize: 13, lineHeight: 19 },
-  agreeLink: { color: colors.goldLight, fontWeight: '800', textDecorationLine: 'underline' },
+  agreeLink: {
+    color: colors.goldLight,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
+  },
   googleMail: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -724,7 +869,11 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: 'rgba(212,175,55,0.1)',
   },
-  googleMailText: { color: colors.goldLight, fontSize: 12.5, fontWeight: '700' },
+  googleMailText: {
+    color: colors.goldLight,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
   guest: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -738,5 +887,11 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(212,175,55,0.55)',
   },
   guestText: { color: colors.text, fontSize: 13.5, fontWeight: '800' },
-  legal: { color: colors.textFaint, fontSize: 11.5, textAlign: 'center', marginTop: 18, lineHeight: 16 },
+  legal: {
+    color: colors.textFaint,
+    fontSize: 11.5,
+    textAlign: 'center',
+    marginTop: 18,
+    lineHeight: 16,
+  },
 });
