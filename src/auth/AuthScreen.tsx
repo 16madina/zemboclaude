@@ -21,6 +21,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { TEST_MODE, authError, normalizePseudo, useSession } from '../lib/session';
 import { googleAvailable } from '../lib/google';
+import { useAppleAvailable } from '../lib/apple';
 
 // Écran Connexion / Inscription du compte Zembo (repris de zembolounge : login.tsx et signup.tsx)
 
@@ -136,7 +137,9 @@ function AuthBody({ onClose }: { reason: string; onClose: () => void }) {
 function LoginForm({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const s = useSession();
-  const [gBusy, setGBusy] = useState(false);
+  const [gBusy, setGBusy] = useState<'google' | 'apple' | null>(null);
+  const appleOk = useAppleAvailable();
+  const showGoogle = googleAvailable();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [nom, setNom] = useState('');
   const [prenom, setPrenom] = useState('');
@@ -202,18 +205,18 @@ function LoginForm({ onClose }: { onClose: () => void }) {
 
   const pseudoOk = normalizePseudo(pseudo).length > 2;
 
-  const google = async () => {
+  // Google ou Apple : déjà inscrit, l'écran se ferme ; nouveau, on passe au choix du pseudo
+  const social = async (which: 'google' | 'apple') => {
     setError(null);
     setInfo(null);
     tap();
-    setGBusy(true);
+    setGBusy(which);
     try {
-      await s.signInGoogle();
-      // déjà inscrit : l'écran se ferme ; nouveau : on passe au choix du pseudo
+      await (which === 'google' ? s.signInGoogle() : s.signInApple());
     } catch (e) {
       setError(authError(e));
     } finally {
-      setGBusy(false);
+      setGBusy(null);
     }
   };
 
@@ -379,24 +382,36 @@ function LoginForm({ onClose }: { onClose: () => void }) {
           </LinearGradient>
         </Pressable>
 
-        {googleAvailable() && (
-          <>
-            <View style={styles.orRow}>
-              <View style={styles.orLine} />
-              <Text style={styles.orText}>ou</Text>
-              <View style={styles.orLine} />
-            </View>
-            <Pressable onPress={google} disabled={gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
-              {gBusy ? (
-                <ActivityIndicator color="#1F1F1F" />
-              ) : (
-                <>
-                  <Ionicons name="logo-google" size={19} color="#4285F4" />
-                  <Text style={styles.googleText}>Continuer avec Google</Text>
-                </>
-              )}
-            </Pressable>
-          </>
+        {(showGoogle || appleOk) && (
+          <View style={styles.orRow}>
+            <View style={styles.orLine} />
+            <Text style={styles.orText}>ou</Text>
+            <View style={styles.orLine} />
+          </View>
+        )}
+        {appleOk && (
+          <Pressable onPress={() => social('apple')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
+            {gBusy === 'apple' ? (
+              <ActivityIndicator color="#000" />
+            ) : (
+              <>
+                <Ionicons name="logo-apple" size={21} color="#000" />
+                <Text style={styles.googleText}>Continuer avec Apple</Text>
+              </>
+            )}
+          </Pressable>
+        )}
+        {showGoogle && (
+          <Pressable onPress={() => social('google')} disabled={!!gBusy || busy} style={({ pressed }) => [styles.google, pressed && { opacity: 0.85 }]}>
+            {gBusy === 'google' ? (
+              <ActivityIndicator color="#1F1F1F" />
+            ) : (
+              <>
+                <Ionicons name="logo-google" size={19} color="#4285F4" />
+                <Text style={styles.googleText}>Continuer avec Google</Text>
+              </>
+            )}
+          </Pressable>
         )}
 
         <Pressable onPress={() => switchMode(mode === 'login' ? 'signup' : 'login')} style={{ alignSelf: 'center', marginTop: 18 }} hitSlop={8}>
@@ -425,9 +440,10 @@ function LoginForm({ onClose }: { onClose: () => void }) {
 function CompleteProfile({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const s = useSession();
+  // prénom et nom : ceux donnés par Apple, sinon ceux du compte Google
   const [first, ...rest] = (s.user?.displayName ?? '').trim().split(/\s+/);
-  const [prenom, setPrenom] = useState(first ?? '');
-  const [nom, setNom] = useState(rest.join(' '));
+  const [prenom, setPrenom] = useState(s.nameHint?.prenom || first || '');
+  const [nom, setNom] = useState(s.nameHint?.nom || rest.join(' '));
   const [pseudo, setPseudo] = useState(normalizePseudo((s.user?.email ?? '').split('@')[0] ?? ''));
   const [country, setCountry] = useState(COUNTRIES[0]);
   const [phone, setPhone] = useState('');
@@ -474,7 +490,7 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
         <Text style={styles.sub}>Choisis ton pseudo : c’est ton nom public sur Zembo.</Text>
         {!!s.user?.email && (
           <View style={styles.googleMail}>
-            <Ionicons name="logo-google" size={14} color={colors.goldLight} />
+            <Ionicons name={s.user.providerData.some((p) => p.providerId === 'apple.com') ? 'logo-apple' : 'logo-google'} size={14} color={colors.goldLight} />
             <Text style={styles.googleMailText}>{s.user.email}</Text>
           </View>
         )}

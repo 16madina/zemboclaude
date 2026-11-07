@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   GoogleAuthProvider,
+  OAuthProvider,
   onAuthStateChanged,
   signInWithCredential,
   sendPasswordResetEmail,
@@ -14,6 +15,7 @@ import {
 import { deleteDoc, doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { googleIdToken, googleSignOut } from './google';
+import { appleSignIn } from './apple';
 
 // Compte Zembo (Firebase Auth) + fiche utilisateur (Firestore : users/{uid})
 
@@ -45,6 +47,10 @@ type Ctx = {
   signIn: (email: string, password: string) => Promise<void>;
   /** Connexion avec Google. Renvoie false si la personne a fermé la fenêtre Google. */
   signInGoogle: () => Promise<boolean>;
+  /** Connexion avec Apple (iPhone). Renvoie false si la personne a fermé la fenêtre Apple. */
+  signInApple: () => Promise<boolean>;
+  /** Prénom et nom donnés par Apple à la première connexion (pour préremplir le profil) */
+  nameHint: { prenom: string; nom: string } | null;
   /** Connecté (avec Google) mais pas encore de fiche Zembo : il faut choisir un pseudo */
   needsProfile: boolean;
   completeProfile: (d: ProfileData) => Promise<void>;
@@ -76,6 +82,8 @@ export function authError(e: unknown): string {
   if (msg === 'pseudo-pris') return 'Ce pseudo est déjà pris. Choisis-en un autre.';
   if (code === 'google/unavailable') return 'Mets Zembo à jour pour te connecter avec Google.';
   if (code === 'google/no-token' || code === 'DEVELOPER_ERROR' || code === '10') return 'La connexion Google ne marche pas encore sur cette version. Utilise ton email.';
+  if (code === 'apple/unavailable') return 'Mets Zembo à jour pour te connecter avec Apple.';
+  if (code === 'apple/no-token' || code === 'ERR_REQUEST_FAILED' || code === 'ERR_REQUEST_UNKNOWN') return 'La connexion Apple n’a pas abouti. Réessaie ou utilise ton email.';
   if (code === 'IN_PROGRESS') return 'La connexion Google est déjà en cours.';
   if (code === 'PLAY_SERVICES_NOT_AVAILABLE') return 'Les services Google Play sont absents ou à mettre à jour sur ce téléphone.';
   switch (code) {
@@ -131,6 +139,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const after = useRef<(() => void) | null>(null);
   const [guest, setGuest] = useState(false);
   const guestRef = useRef(false);
+  const [nameHint, setNameHint] = useState<{ prenom: string; nom: string } | null>(null);
   const needsProfileRef = useRef(false);
 
   useEffect(
@@ -183,6 +192,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const idToken = await googleIdToken();
     if (!idToken) return false;
     await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+    return true;
+  }, []);
+
+  const signInApple = useCallback(async () => {
+    const r = await appleSignIn();
+    if (!r) return false;
+    if (r.prenom || r.nom) setNameHint({ prenom: r.prenom, nom: r.nom });
+    const cred = new OAuthProvider('apple.com').credential({ idToken: r.idToken, rawNonce: r.rawNonce });
+    await signInWithCredential(auth, cred);
     return true;
   }, []);
 
@@ -257,8 +275,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     needsProfileRef.current = needsProfile;
   }, [needsProfile]);
   const value = useMemo<Ctx>(
-    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
-    [user, shownProfile, loading, signUp, signIn, signInGoogle, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
+    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
+    [user, shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
   );
   return <SessionCtx.Provider value={value}>{children}</SessionCtx.Provider>;
 }

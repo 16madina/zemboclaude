@@ -11,7 +11,8 @@
       "bundleIdentifier": "com.zembo.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -63,8 +64,11 @@
       ],
       [
         "@react-native-google-signin/google-signin",
-        { "iosUrlScheme": "com.googleusercontent.apps.599076829604-q3p2bjthnbufrdi71dmendggbeouot21" }
-      ]
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.599076829604-q3p2bjthnbufrdi71dmendggbeouot21"
+        }
+      ],
+      "expo-apple-authentication"
     ],
     "backgroundColor": "#050403",
     "splash": {
