@@ -43,6 +43,17 @@ export type MediaStatus = 'off' | 'connecting' | 'on' | 'error';
  * - `publish` : ta caméra est diffusée (tu es sur scène) ;
  * - `mic` : ton micro est ouvert (coupé pendant le chrono, par exemple).
  */
+// La session audio du téléphone est partagée : on ne la coupe que quand plus aucun live ne s'en sert
+let audioUsers = 0;
+async function audioOn() {
+  audioUsers += 1;
+  if (audioUsers === 1) await rn!.AudioSession.startAudioSession();
+}
+function audioOff() {
+  audioUsers = Math.max(0, audioUsers - 1);
+  if (audioUsers === 0) void rn!.AudioSession.stopAudioSession();
+}
+
 export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean }) {
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +68,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     const r = new LKRoom({ adaptiveStream: true, dynacast: true });
     roomRef.current = r;
     let alive = true;
+    let audio = false;
     const events = [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -74,7 +86,8 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     setStatus('connecting');
     setError(null);
     (async () => {
-      await rn!.AudioSession.startAudioSession();
+      audio = true;
+      await audioOn();
       const getToken = httpsCallable<{ room: string; name?: string }, TokenReply>(functions, 'livekitToken');
       const { data } = await getToken({ room, name: opts.name });
       if (!alive) return;
@@ -86,7 +99,11 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
         });
       }
       await r.connect(data.url, data.token, { autoSubscribe: !videoOnly });
-      if (!alive) return;
+      // on est sorti du live pendant la connexion : on raccroche tout de suite (sinon le son continue)
+      if (!alive) {
+        void r.disconnect();
+        return;
+      }
       if (videoOnly) {
         r.remoteParticipants.forEach((p) =>
           p.trackPublications.forEach((pub) => {
@@ -105,11 +122,11 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
       events.forEach((e) => r.off(e, refresh));
       void r.disconnect();
       roomRef.current = null;
-      void rn!.AudioSession.stopAudioSession();
+      if (audio) audioOff();
       setStatus('off');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, signedIn]);
+  }, [room, signedIn, opts.audio]);
 
   // caméra et micro suivent ta place : sur scène ou non, chrono en cours ou non
   // (quand l'hôte fait monter quelqu'un, le serveur lui donne le droit d'envoyer : on réessaie alors)

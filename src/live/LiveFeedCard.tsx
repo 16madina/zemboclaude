@@ -27,6 +27,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   height,
   isActive,
   near,
+  muted,
   onOpen,
 }: {
   live: OnAirLive;
@@ -34,12 +35,14 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   isActive: boolean;
   /** la carte est juste avant ou après celle à l'écran : on prépare déjà le live (sans le son) */
   near?: boolean;
+  /** on revient d'un live : la carte reste muette jusqu'au prochain glissement */
+  muted?: boolean;
   onOpen: (l: OnAirLive) => void;
 }) {
   // aperçu de la caméra seulement quand la carte est à l'écran (et pour les membres connectés)
   const preview = isActive && mediaAvailable && !!auth.currentUser && !live.demo;
   // le son du live aussi, comme sur TikTok
-  const media = useLiveMedia(preview ? live.room : null, { publish: false, mic: false });
+  const media = useLiveMedia(preview ? live.room : null, { publish: false, mic: false, audio: !muted });
   const cams = media.cameras();
   const main = cams.find((c) => c.id === live.uid) ?? cams[0] ?? null;
 
@@ -65,7 +68,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
         <CameraFeed trackRef={main.track} style={StyleSheet.absoluteFill} />
       ) : live.demo && (isActive || near) ? (
         // live d'exemple : on voit ce qui s'y passe, en direct (préparé dès la carte voisine, sans l'image d'attente)
-        <DemoPreview live={live} muted={!isActive} />
+        <DemoPreview live={live} muted={!isActive || muted} />
       ) : live.cover ? (
         // live d'exemple pas encore à l'écran : son illustration
         <Image source={live.cover} style={StyleSheet.absoluteFill} contentFit="cover" />

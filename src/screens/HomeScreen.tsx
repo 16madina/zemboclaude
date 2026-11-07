@@ -84,6 +84,8 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   // l'univers des lives : on entre dans un live, puis on glisse vers le haut pour passer au suivant
   const swipeList = useMemo(() => lives.map((p) => p.onAir!).filter(Boolean), [lives]);
   const [swipeAt, setSwipeAt] = useState<number | null>(null);
+  // en sortant d'un live, sa carte dans le fil ne reprend pas le son (jusqu'au prochain glissement)
+  const [hushed, setHushed] = useState(false);
   const openRealLive = useCallback(
     (l: OnAirLive) => {
       const i = Math.max(0, swipeList.findIndex((x) => x.room === l.room));
@@ -119,12 +121,15 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
 
   const changeTab = (t: FeedTab) => {
     setTab(t);
+    setHushed(false);
     setActive(0);
   };
 
   const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (!height) return;
-    setActive(Math.round(e.nativeEvent.contentOffset.y / height));
+    const i = Math.round(e.nativeEvent.contentOffset.y / height);
+    if (i !== active) setHushed(false);
+    setActive(i);
   };
 
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
@@ -143,7 +148,14 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
           keyExtractor={(p) => `${tab}-${p.id}`}
           renderItem={({ item, index }) =>
             item.onAir ? (
-              <LiveFeedCard live={item.onAir} height={height} isActive={playing && index === active} near={playing && Math.abs(index - active) === 1} onOpen={openRealLive} />
+              <LiveFeedCard
+                live={item.onAir}
+                height={height}
+                isActive={playing && index === active}
+                near={playing && Math.abs(index - active) === 1}
+                muted={hushed}
+                onOpen={openRealLive}
+              />
             ) : (
             <VideoPost
               post={item}
@@ -172,8 +184,21 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
 
       <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
       <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
-      <LiveScreen post={live} onClose={() => setLive(null)} />
-      <LiveSwiper lives={swipeList} start={swipeAt} onClose={() => setSwipeAt(null)} />
+      <LiveScreen
+        post={live}
+        onClose={() => {
+          setHushed(true);
+          setLive(null);
+        }}
+      />
+      <LiveSwiper
+        lives={swipeList}
+        start={swipeAt}
+        onClose={() => {
+          setHushed(true);
+          setSwipeAt(null);
+        }}
+      />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
     </View>
     </PostActionsHost>
