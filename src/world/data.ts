@@ -1,132 +1,18 @@
-// Zembo Meet : données et règles reprises de zembolounge (src/lib/world-*.ts)
+// Zembo Meet : types, listes et petits outils partagés par les écrans.
+// Les profils sont de vrais membres (worldProfiles/{uid}) : il n'y a plus de profils d'exemple.
+
+import type { DocumentData, Timestamp } from 'firebase/firestore';
+import { badName } from '../lib/moderation';
 
 export const DECOR = require('../../assets/world/hello-decor.jpg');
 export const GLOBE = require('../../assets/world/globe.png');
-// Portraits verticaux (Elena : repo zembolounge ; les autres : Unsplash, licence gratuite)
-const ELENA = require('../../assets/world/elena.jpg');
-const MOUSSA = require('../../assets/world/moussa.jpg');
-const AWA = require('../../assets/world/awa-dakar.jpg');
-const CHLOE = require('../../assets/world/chloe.jpg');
-const KENJI = require('../../assets/world/kenji.jpg');
-
-const moment = (id: number) => `https://assets.mixkit.co/videos/${id}/${id}-thumb-720-0.jpg`;
-
-export type WorldPerson = {
-  id: string;
-  name: string;
-  age: number;
-  flag: string;
-  city: string;
-  country: string;
-  distanceKm: string;
-  intent: string;
-  quote: string;
-  interests: string[];
-  sunday: string;
-  redFlag: string;
-  travel: string;
-  photo: number | string; // image locale (require) ou URL
-  moments: string[]; // autres photos de la galerie
-};
-
-export const PEOPLE: WorldPerson[] = [
-  {
-    id: 'elena',
-    name: 'Elena',
-    age: 27,
-    flag: '🇬🇷',
-    city: 'Santorin',
-    country: 'Grèce',
-    distanceKm: '7 523',
-    intent: '💜 Rencontre sérieuse',
-    quote: 'Bonne énergie, belles discussions et grands projets.',
-    interests: ['✈️ Voyage', '🍴 Cuisine', '🏋 Fitness', '📷 Photographie', '🧭 Découverte'],
-    sunday: 'Plage, bon repas et coucher de soleil',
-    redFlag: 'Le manque de communication',
-    travel: 'Le Japon',
-    photo: ELENA,
-    moments: [moment(34564), moment(1232)],
-  },
-  {
-    id: 'moussa',
-    name: 'Moussa',
-    age: 34,
-    flag: '🇨🇮',
-    city: 'Abidjan',
-    country: "Côte d'Ivoire",
-    distanceKm: '8 140',
-    intent: '👥 Amitié',
-    quote: 'Je crois aux vraies conversations, pas aux petits jeux.',
-    interests: ['🎧 Musique', '⚽ Foot', '🍽 Maquis', '🧑‍💻 Tech', '🌍 Voyage'],
-    sunday: "Plage + musique jusqu'au coucher du soleil",
-    redFlag: 'Le mensonge, même petit',
-    travel: 'Zanzibar, sans hésiter',
-    photo: MOUSSA,
-    moments: [moment(39767), moment(34421)],
-  },
-  {
-    id: 'chloe',
-    name: 'Chloé',
-    age: 28,
-    flag: '🇫🇷',
-    city: 'Paris',
-    country: 'France',
-    distanceKm: '5 512',
-    intent: '💬 Discussion',
-    quote: 'Curieuse de tout, surtout des gens.',
-    interests: ['📚 Lecture', '🎬 Cinéma', '☕ Cafés', '🚲 Vélo', '🖼 Expos'],
-    sunday: 'Brunch tardif et marché aux livres',
-    redFlag: "Ceux qui n'écoutent jamais",
-    travel: 'Un train de nuit vers Lisbonne',
-    photo: CHLOE,
-    moments: [moment(1234), moment(34565)],
-  },
-  {
-    id: 'awa',
-    name: 'Awa',
-    age: 26,
-    flag: '🇸🇳',
-    city: 'Dakar',
-    country: 'Sénégal',
-    distanceKm: '6 380',
-    intent: '❤️ Rencontre sérieuse',
-    quote: "La douceur, l'humour et la famille avant tout.",
-    interests: ['🌊 Océan', '🍲 Cuisine', '💃 Danse', '🎨 Art', '🧭 Découverte'],
-    sunday: 'Thiéboudienne en famille puis Corniche',
-    redFlag: 'Le manque de respect envers sa mère',
-    travel: 'Bali, pour apprendre à surfer',
-    photo: AWA,
-    moments: [moment(34563), moment(39770)],
-  },
-  {
-    id: 'kenji',
-    name: 'Kenji',
-    age: 30,
-    flag: '🇯🇵',
-    city: 'Tokyo',
-    country: 'Japon',
-    distanceKm: '10 402',
-    intent: '♾ Peu importe',
-    quote: 'Un bon ramen et une longue marche, ça suffit à mon bonheur.',
-    interests: ['🍜 Ramen', '📷 Photographie', '🎮 Jeux', '🚉 Trains', '🏯 Histoire'],
-    sunday: 'Café de quartier puis vélo au bord de la rivière',
-    redFlag: "L'impatience",
-    travel: 'La Patagonie',
-    photo: KENJI,
-    moments: [moment(34404), moment(34487)],
-  },
-];
-
-export const findPerson = (id: string) => PEOPLE.find((p) => p.id === id);
-export const thumbOf = (p: WorldPerson) => (typeof p.photo === 'string' ? p.photo.replace('/900?', '/200?') : p.photo);
-
-/** Ces profils répondent Hello en retour (Hello mutuel). */
-export const MUTUAL_IDS = ['elena', 'moussa', 'awa'];
 
 /** Profil de découverte Zembo Meet (séparé du compte Zembo). */
 export type WorldProfile = {
   username: string;
   completed: boolean;
+  /** en pause : le profil n'apparaît plus dans Découvrir (les connexions restent) */
+  paused: boolean;
   photos: string[];
   age: string;
   bio: string;
@@ -145,6 +31,7 @@ export type WorldProfile = {
 export const EMPTY_PROFILE: WorldProfile = {
   username: '',
   completed: false,
+  paused: false,
   photos: [],
   age: '',
   bio: '',
@@ -154,14 +41,103 @@ export const EMPTY_PROFILE: WorldProfile = {
   gender: '',
   orientation: '',
   showAge: true,
-  country: 'Canada',
+  country: '',
   city: '',
   languages: [],
   intentions: [],
 };
 
+/** Une personne telle qu'on l'affiche dans Zembo Meet */
+export type WorldPerson = {
+  id: string; // identifiant du compte
+  name: string; // pseudo Zembo Meet
+  age: number | null; // null si la personne cache son âge
+  flag: string;
+  city: string;
+  country: string;
+  region: Region | '';
+  gender: WorldProfile['gender'];
+  intent: string; // première intention, avec son icône
+  intentions: string[];
+  quote: string; // bio
+  interests: string[]; // langues parlées
+  languages: string[];
+  sunday: string;
+  redFlag: string;
+  travel: string;
+  photo: string;
+  moments: string[]; // autres photos
+  online: boolean;
+  activeAt: number;
+};
+
+/** Photo envoyée dans le stockage de Zembo (les anciennes photos restées sur le téléphone ne comptent pas) */
+export const isOnlinePhoto = (u: unknown): u is string => typeof u === 'string' && u.startsWith('https://firebasestorage.googleapis.com/');
+
+const ms = (t: unknown) => (t as Timestamp | undefined)?.toMillis?.() ?? 0;
+
+export function personOf(id: string, d: DocumentData): WorldPerson {
+  const photos = (Array.isArray(d.photos) ? d.photos : []).filter(isOnlinePhoto);
+  const intentions: string[] = Array.isArray(d.intentions) ? d.intentions : [];
+  const first = INTENTIONS.find((i) => i.key === intentions[0]);
+  const c = countryOf(String(d.country ?? ''));
+  const activeAt = ms(d.activeAt);
+  const languages: string[] = Array.isArray(d.languages) ? d.languages : [];
+  return {
+    id,
+    name: String(d.username ?? ''),
+    age: d.showAge === false ? null : ageNumber(String(d.age ?? '')),
+    flag: c?.flag ?? '🌍',
+    city: String(d.city ?? ''),
+    country: String(d.country ?? ''),
+    region: c?.region ?? '',
+    gender: (d.gender ?? '') as WorldProfile['gender'],
+    intent: first ? `${first.icon} ${first.label}` : '',
+    intentions,
+    quote: String(d.bio ?? ''),
+    interests: languages.map((l) => `🗣 ${l}`),
+    languages,
+    sunday: String(d.answerSunday ?? ''),
+    redFlag: String(d.answerRedFlag ?? ''),
+    travel: String(d.answerEscape ?? ''),
+    photo: photos[0] ?? '',
+    moments: photos.slice(1),
+    online: Date.now() - activeAt < 5 * 60_000,
+    activeAt,
+  };
+}
+
+/** « En ligne », « Vu·e il y a 2 h »… */
+export function presence(p: WorldPerson) {
+  if (p.online) return 'En ligne';
+  if (!p.activeAt) return '';
+  return `Actif·ve ${timeAgo(p.activeAt)}`;
+}
+
+export function timeAgo(t: number) {
+  if (!t) return "à l'instant";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+  if (s < 86400 * 30) return `il y a ${Math.floor(s / 86400)} j`;
+  return 'il y a longtemps';
+}
+
+/** Heure courte pour la liste des conversations */
+export function shortTime(t: number) {
+  if (!t) return '';
+  const d = new Date(t);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const days = Math.floor((now.getTime() - t) / 86400000);
+  if (days < 1) return 'Hier';
+  if (days < 7) return ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'][d.getDay()];
+  return `${d.getDate()}/${d.getMonth() + 1}`;
+}
+
 // pseudos réservés (la disponibilité réelle est vérifiée dans la base)
-export const TAKEN_USERNAMES = ['admin', 'zembo', 'worldroom', 'support', 'moderation'];
+const RESERVED = /(zembo|admin|modera|support|officiel|official|staff|worldroom)/;
 
 export function normalizeUsername(v: string) {
   return v
@@ -170,12 +146,14 @@ export function normalizeUsername(v: string) {
     .slice(0, 20);
 }
 
-export type UsernameState = 'empty' | 'short' | 'taken' | 'ok';
+export type UsernameState = 'empty' | 'short' | 'taken' | 'bad' | 'ok';
 export function checkUsername(v: string): UsernameState {
   const u = normalizeUsername(v);
   if (!u) return 'empty';
   if (u.length < 3) return 'short';
-  return TAKEN_USERNAMES.includes(u) ? 'taken' : 'ok';
+  if (RESERVED.test(u)) return 'taken';
+  if (badName(u)) return 'bad';
+  return 'ok';
 }
 
 export function ageNumber(age: string): number | null {
@@ -184,21 +162,59 @@ export function ageNumber(age: string): number | null {
 }
 
 export const ORIENTATIONS = ['Hétérosexuel·le', 'Homosexuel·le', 'Bisexuel·le', 'Pansexuel·le', 'Autre', 'Préfère ne pas dire'];
-export const COUNTRIES = [
-  'Canada',
-  'France',
-  'Belgique',
-  'Suisse',
-  'Sénégal',
-  "Côte d'Ivoire",
-  'Cameroun',
-  'Maroc',
-  'États-Unis',
-  'Royaume-Uni',
-  'Espagne',
-  'Brésil',
+
+export type Region = 'Afrique' | 'Europe' | 'Amériques' | 'Asie' | 'Moyen-Orient' | 'Océanie';
+export const REGIONS: Region[] = ['Afrique', 'Europe', 'Amériques', 'Asie', 'Moyen-Orient', 'Océanie'];
+
+export const COUNTRY_LIST: { name: string; flag: string; region: Region }[] = [
+  { name: 'Sénégal', flag: '🇸🇳', region: 'Afrique' },
+  { name: "Côte d'Ivoire", flag: '🇨🇮', region: 'Afrique' },
+  { name: 'Guinée', flag: '🇬🇳', region: 'Afrique' },
+  { name: 'Mali', flag: '🇲🇱', region: 'Afrique' },
+  { name: 'Cameroun', flag: '🇨🇲', region: 'Afrique' },
+  { name: 'Burkina Faso', flag: '🇧🇫', region: 'Afrique' },
+  { name: 'Bénin', flag: '🇧🇯', region: 'Afrique' },
+  { name: 'Togo', flag: '🇹🇬', region: 'Afrique' },
+  { name: 'Niger', flag: '🇳🇪', region: 'Afrique' },
+  { name: 'Gabon', flag: '🇬🇦', region: 'Afrique' },
+  { name: 'Congo', flag: '🇨🇬', region: 'Afrique' },
+  { name: 'RD Congo', flag: '🇨🇩', region: 'Afrique' },
+  { name: 'Mauritanie', flag: '🇲🇷', region: 'Afrique' },
+  { name: 'Madagascar', flag: '🇲🇬', region: 'Afrique' },
+  { name: 'Maroc', flag: '🇲🇦', region: 'Afrique' },
+  { name: 'Algérie', flag: '🇩🇿', region: 'Afrique' },
+  { name: 'Tunisie', flag: '🇹🇳', region: 'Afrique' },
+  { name: 'Nigeria', flag: '🇳🇬', region: 'Afrique' },
+  { name: 'Ghana', flag: '🇬🇭', region: 'Afrique' },
+  { name: 'Afrique du Sud', flag: '🇿🇦', region: 'Afrique' },
+  { name: 'France', flag: '🇫🇷', region: 'Europe' },
+  { name: 'Belgique', flag: '🇧🇪', region: 'Europe' },
+  { name: 'Suisse', flag: '🇨🇭', region: 'Europe' },
+  { name: 'Luxembourg', flag: '🇱🇺', region: 'Europe' },
+  { name: 'Royaume-Uni', flag: '🇬🇧', region: 'Europe' },
+  { name: 'Allemagne', flag: '🇩🇪', region: 'Europe' },
+  { name: 'Espagne', flag: '🇪🇸', region: 'Europe' },
+  { name: 'Italie', flag: '🇮🇹', region: 'Europe' },
+  { name: 'Portugal', flag: '🇵🇹', region: 'Europe' },
+  { name: 'Grèce', flag: '🇬🇷', region: 'Europe' },
+  { name: 'Canada', flag: '🇨🇦', region: 'Amériques' },
+  { name: 'États-Unis', flag: '🇺🇸', region: 'Amériques' },
+  { name: 'Haïti', flag: '🇭🇹', region: 'Amériques' },
+  { name: 'Brésil', flag: '🇧🇷', region: 'Amériques' },
+  { name: 'Mexique', flag: '🇲🇽', region: 'Amériques' },
+  { name: 'Guadeloupe', flag: '🇬🇵', region: 'Amériques' },
+  { name: 'Martinique', flag: '🇲🇶', region: 'Amériques' },
+  { name: 'Liban', flag: '🇱🇧', region: 'Moyen-Orient' },
+  { name: 'Émirats arabes unis', flag: '🇦🇪', region: 'Moyen-Orient' },
+  { name: 'Japon', flag: '🇯🇵', region: 'Asie' },
+  { name: 'Chine', flag: '🇨🇳', region: 'Asie' },
+  { name: 'Inde', flag: '🇮🇳', region: 'Asie' },
+  { name: 'Australie', flag: '🇦🇺', region: 'Océanie' },
 ];
-export const LANGUAGES = ['Français', 'English', 'Español', 'Português', 'Wolof', 'Arabe', 'Deutsch'];
+export const COUNTRIES = COUNTRY_LIST.map((c) => c.name);
+export const countryOf = (name: string) => COUNTRY_LIST.find((c) => c.name === name);
+
+export const LANGUAGES = ['Français', 'English', 'Español', 'Português', 'Wolof', 'Arabe', 'Deutsch', 'Lingala', 'Bambara', 'Peul'];
 export const INTENTIONS = [
   { key: 'amitie', icon: '👥', label: 'Amitié' },
   { key: 'discussion', icon: '💬', label: 'Discussion' },
@@ -206,58 +222,89 @@ export const INTENTIONS = [
   { key: 'legere', icon: '⚡', label: 'Rencontre sans prise de tête' },
   { key: 'peu-importe', icon: '♾', label: 'Peu importe' },
 ];
-export const intentionLabels = (keys: string[]) =>
-  keys.map((k) => INTENTIONS.find((i) => i.key === k)?.label).filter(Boolean) as string[];
+export const intentionLabels = (keys: string[]) => keys.map((k) => INTENTIONS.find((i) => i.key === k)?.label).filter(Boolean) as string[];
 
 export const ICEBREAKERS = [
   '💬 Quel endroit dans le monde rêves-tu de visiter ?',
   "💬 C'est quoi ton plus beau souvenir de voyage ?",
   '💬 Une passion que peu de gens connaissent chez toi ?',
-  "💬 Si tu partais demain, tu emmènerais quoi ?",
+  '💬 Si tu partais demain, tu emmènerais quoi ?',
   '💬 Ton rêve le plus fou, tu le dirais tout haut ?',
+  '💬 Le plat de chez toi que tout le monde devrait goûter ?',
+  '💬 La chanson que tu écoutes en boucle en ce moment ?',
 ];
 export const randomIcebreaker = (not?: string) => {
   const pool = ICEBREAKERS.filter((q) => q !== not);
   return pool[Math.floor(Math.random() * pool.length)];
 };
 
-export const PREVIEWS: Record<string, { last: string; time: string; unread: number }> = {
-  moussa: { last: 'Trop cool cette rencontre !', time: '09:42', unread: 2 },
-  elena: { last: 'Hâte de te reparler 😊', time: 'Hier', unread: 1 },
-  awa: { last: 'Tu fais quoi ce week-end ?', time: 'Lun', unread: 0 },
-  chloe: { last: "Ravie d'avoir discuté !", time: 'Mar', unread: 0 },
-  kenji: { last: 'こんにちは 👋', time: 'Mer', unread: 0 },
+// ── Filtres de Découvrir ──
+export type Filters = {
+  gender: 'tous' | 'femme' | 'homme' | 'autre';
+  age: 'tous' | '18-24' | '25-35' | '36-45' | '46+';
+  zone: 'monde' | 'pays' | Region;
+  language: 'toutes' | string;
+  intention: 'peu-importe' | string;
 };
-export const HELLO_AGES: Record<string, string> = {
-  moussa: 'il y a 12 min',
-  awa: 'il y a 2 h',
-  elena: 'il y a 1 j',
-  chloe: 'il y a 5 h',
-  kenji: 'il y a 1 j',
-};
+export const DEFAULT_FILTERS: Filters = { gender: 'tous', age: 'tous', zone: 'monde', language: 'toutes', intention: 'peu-importe' };
 
-/** État des Hellos (même départ que la démo web). */
-export type HelloState = {
-  pending: string[]; // Hellos reçus en attente
-  ignored: string[];
-  sent: string[]; // Hellos envoyés en attente
-  mutual: string[]; // Hello mutuel : rencontre 60 s possible
-  connections: string[]; // connexion mutuelle : messagerie débloquée
-};
-export const DEFAULT_HELLOS: HelloState = {
-  pending: ['moussa', 'awa'],
-  ignored: [],
-  sent: ['chloe', 'kenji'],
-  mutual: [],
-  connections: ['elena'],
-};
-
-export type WorldMsg = { id: string; me: boolean; text: string };
-export function firstMessages(p: WorldPerson): WorldMsg[] {
-  const male = p.id === 'moussa' || p.id === 'kenji';
-  return [
-    { id: '1', me: false, text: `Hello ! Ravi${male ? '' : 'e'} de te retrouver ici 👋` },
-    { id: '2', me: true, text: 'Hello ! Nos 60 secondes sont passées trop vite 😄' },
-    { id: '3', me: false, text: PREVIEWS[p.id]?.last ?? 'À toi de jouer !' },
-  ];
+export function matchesFilters(p: WorldPerson, f: Filters, myCountry: string) {
+  if (f.gender !== 'tous' && p.gender !== f.gender) return false;
+  if (f.age !== 'tous') {
+    if (p.age === null) return false;
+    const [lo, hi] = f.age === '46+' ? [46, 99] : f.age.split('-').map(Number);
+    if (p.age < lo || p.age > hi) return false;
+  }
+  if (f.zone === 'pays' && p.country !== myCountry) return false;
+  if (f.zone !== 'monde' && f.zone !== 'pays' && p.region !== f.zone) return false;
+  if (f.language !== 'toutes' && !p.languages.includes(f.language)) return false;
+  if (f.intention !== 'peu-importe' && !p.intentions.includes(f.intention) && !p.intentions.includes('peu-importe')) return false;
+  return true;
 }
+
+/** Identifiant d'une paire (le même des deux côtés) */
+export const pairId = (a: string, b: string) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+
+export type MatchState = 'mutual' | 'connected' | 'over' | 'blocked';
+/** Hello mutuel entre deux personnes (worldMatches/{paire}), tenu par le serveur */
+export type WorldMatch = {
+  id: string;
+  other: string;
+  state: MatchState;
+  createdAt: number;
+  /** quand chacun a appuyé sur « Lancer la rencontre » (pour se retrouver en même temps) */
+  readyMe: number;
+  readyOther: number;
+  decisionMe: 'connect' | 'pass' | null;
+  decisionOther: boolean;
+  last: { from: string; text: string; at: number } | null;
+  seenMe: number;
+};
+
+/** Les deux personnes sont prêtes en même temps depuis moins de ce délai */
+export const READY_MS = 90_000;
+export const isFresh = (t: number) => t > 0 && Date.now() - t < READY_MS;
+
+export function matchOf(id: string, d: DocumentData, me: string): WorldMatch {
+  const users: string[] = Array.isArray(d.users) ? d.users : [];
+  const other = users.find((u) => u !== me) ?? '';
+  const ready = (d.ready ?? {}) as Record<string, unknown>;
+  const decisions = (d.decisions ?? {}) as Record<string, string>;
+  const seen = (d.seen ?? {}) as Record<string, unknown>;
+  const last = d.last ? { from: String(d.last.from ?? ''), text: String(d.last.text ?? ''), at: ms(d.last.at) } : null;
+  const dm = decisions[me];
+  return {
+    id,
+    other,
+    state: (d.state ?? 'mutual') as MatchState,
+    createdAt: ms(d.createdAt),
+    readyMe: ms(ready[me]),
+    readyOther: ms(ready[other]),
+    decisionMe: dm === 'connect' || dm === 'pass' ? dm : null,
+    decisionOther: !!decisions[other],
+    last,
+    seenMe: ms(seen[me]),
+  };
+}
+
+export const unreadOf = (m: WorldMatch, me: string) => !!m.last && m.last.from !== me && m.last.at > m.seenMe;

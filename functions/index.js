@@ -25,10 +25,25 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
   const room = String(req.data?.room ?? '');
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
   const name = String(req.data?.name ?? '').slice(0, 40);
+  const db = getFirestore();
+
+  // Zembo Meet : rencontre vidéo de 60 secondes (salle meet-{paire}), seulement pour les deux personnes
+  // d'un Hello mutuel, sans blocage entre elles. Les deux envoient caméra et micro ; le code d'accès dure 5 minutes.
+  if (room.startsWith('meet-')) {
+    const pair = room.slice(5);
+    const m = (await db.doc(`worldMatches/${pair}`).get()).data();
+    if (!m || !Array.isArray(m.users) || !m.users.includes(uid)) throw new HttpsError('permission-denied', 'Cette rencontre n’est pas pour toi.');
+    if (m.state !== 'mutual') throw new HttpsError('failed-precondition', 'Cette rencontre est terminée.');
+    const other = m.users.find((u) => u !== uid);
+    const [a, b] = await db.getAll(db.doc(`users/${other}/blocked/${uid}`), db.doc(`users/${uid}/blocked/${other}`));
+    if (a.exists || b.exists) throw new HttpsError('permission-denied', 'Cette rencontre n’est plus possible.');
+    const at = new AccessToken(LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value(), { identity: uid, name, ttl: '5m' });
+    at.addGrant({ room, roomJoin: true, canSubscribe: true, canPublish: true, canPublishData: false });
+    return { url: LIVEKIT_URL, token: await at.toJwt(), onStage: true, host: false };
+  }
 
   // l'hôte est écrit dans le nom de la salle (format-uid) : un spectateur arrivé avant lui
   // ne peut pas prendre sa place
-  const db = getFirestore();
   const ref = db.doc(`lives/${room}`);
   const dash = room.indexOf('-');
   const owner = dash > 0 ? room.slice(dash + 1) : uid;
@@ -800,8 +815,150 @@ exports.blockAdded = onDocumentCreated({ ...on('users/{uid}/blocked/{bid}'), sec
     db.doc(`users/${bid}/following/${uid}`).delete(),
     db.doc(`users/${bid}/followers/${uid}`).delete(),
     db.doc(`users/${uid}/following/${bid}`).delete(),
+    // Zembo Meet : plus de Hellos entre eux, la connexion et la conversation se ferment
+    db.doc(`worldHellos/${uid}_${bid}`).delete(),
+    db.doc(`worldHellos/${bid}_${uid}`).delete(),
+    db
+      .doc(`worldMatches/${pairOf(uid, bid)}`)
+      .update({ state: 'blocked' })
+      .catch(() => {}),
   ]);
 });
 exports.blockRemoved = onDocumentDeleted(on('users/{uid}/blocked/{bid}'), (e) =>
   getFirestore().doc(`users/${e.params.bid}/blockedBy/${e.params.uid}`).delete(),
 );
+
+// ── Zembo Meet ──
+// Hello → Hello mutuel (worldMatches/{paire}, créé ici) → les deux sont prêts → rencontre vidéo 60 s (livekitToken)
+// → chacun décide → connexion (state 'connected') → conversation (worldMatches/{paire}/messages).
+// Les téléphones ne peuvent pas créer de Hello mutuel ni changer l'état d'une connexion : c'est le serveur.
+
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const pairOf = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+const meetName = async (uid) => {
+  const d = await getFirestore().doc(`worldProfiles/${uid}`).get();
+  return (d.exists && d.data().username) || 'quelqu’un';
+};
+const READY_MS = 90_000;
+const msOf = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : 0);
+
+exports.worldHelloAdded = onDocumentCreated(on('worldHellos/{id}'), async (e) => {
+  const h = e.data?.data() || {};
+  const { from, to } = h;
+  if (!from || !to) return;
+  const db = getFirestore();
+  // anti-spam : 60 Hellos par jour au plus
+  if (!(await withinRate(`${from}_hello`, 60, 86400))) {
+    await e.data.ref.delete();
+    return;
+  }
+  const reverse = await db.doc(`worldHellos/${to}_${from}`).get();
+  const name = await meetName(from);
+  if (!reverse.exists) {
+    // une seule alerte par personne et par jour pour un même expéditeur
+    if (await withinRate(`${from}_${to}_hellonotif`, 1, 86400)) {
+      await notify([to], { title: '👋 Nouveau Hello', body: `@${name} t’a envoyé un Hello sur Zembo Meet`, data: { kind: 'meet', tab: 'hellos' } });
+    }
+    return;
+  }
+  // Hello mutuel
+  const ref = db.doc(`worldMatches/${pairOf(from, to)}`);
+  const created = await db.runTransaction(async (tx) => {
+    if ((await tx.get(ref)).exists) return false;
+    tx.set(ref, { users: [from, to].sort(), state: 'mutual', createdAt: FieldValue.serverTimestamp() });
+    return true;
+  });
+  if (!created) return;
+  const other = await meetName(to);
+  await Promise.all([
+    notify([to], { title: '🎉 Hello mutuel !', body: `@${name} et toi vous êtes dit Hello. Lancez votre rencontre de 60 secondes.`, data: { kind: 'meet', tab: 'hellos' } }),
+    notify([from], { title: '🎉 Hello mutuel !', body: `@${other} et toi vous êtes dit Hello. Lancez votre rencontre de 60 secondes.`, data: { kind: 'meet', tab: 'hellos' } }),
+  ]);
+});
+
+exports.worldMatchUpdated = onDocumentUpdated(on('worldMatches/{id}'), async (e) => {
+  const before = e.data.before.data() || {};
+  const after = e.data.after.data() || {};
+  const users = after.users || [];
+  if (users.length !== 2 || after.state !== 'mutual') return;
+  const ref = e.data.after.ref;
+
+  // les deux ont décidé : connexion si les deux disent Connecter
+  const d = after.decisions || {};
+  if (d[users[0]] && d[users[1]]) {
+    const yes = d[users[0]] === 'connect' && d[users[1]] === 'connect';
+    await ref.update({ state: yes ? 'connected' : 'over', ...(yes ? { connectedAt: FieldValue.serverTimestamp() } : {}), ready: FieldValue.delete() });
+    if (yes) {
+      const [a, b] = await Promise.all(users.map(meetName));
+      await Promise.all([
+        notify([users[0]], { title: '❤️ Connexion mutuelle', body: `@${b} et toi pouvez maintenant discuter.`, data: { kind: 'meet', tab: 'messages' } }),
+        notify([users[1]], { title: '❤️ Connexion mutuelle', body: `@${a} et toi pouvez maintenant discuter.`, data: { kind: 'meet', tab: 'messages' } }),
+      ]);
+    }
+    return;
+  }
+
+  // quelqu'un vient d'appuyer sur « Lancer la rencontre » : on prévient l'autre s'il n'est pas déjà là
+  const rb = before.ready || {};
+  const ra = after.ready || {};
+  for (const u of users) {
+    const other = users.find((x) => x !== u);
+    const fresh = msOf(ra[u]) && !msOf(rb[u]);
+    const otherHere = Date.now() - msOf(ra[other]) < READY_MS;
+    if (fresh && !otherHere && (await withinRate(`${u}_${other}_meetcall`, 1, 300))) {
+      const name = await meetName(u);
+      await notify([other], { title: `📸 @${name} t’attend`, body: 'Votre rencontre de 60 secondes peut commencer maintenant.', data: { kind: 'meet', tab: 'hellos' } });
+    }
+  }
+});
+
+exports.worldMessageAdded = onDocumentCreated(on('worldMatches/{id}/messages/{mid}'), async (e) => {
+  const m = e.data?.data() || {};
+  if (!m.from) return;
+  // anti-spam : 30 messages par minute au plus
+  if (!(await withinRate(`${m.from}_meetmsg`, 30, 60))) {
+    await e.data.ref.delete();
+    return;
+  }
+  const clean = await filterField(e.data.ref, 'text', { ...m, uid: m.from }, 'Message Zembo Meet');
+  const ref = getFirestore().doc(`worldMatches/${e.params.id}`);
+  const match = (await ref.get()).data() || {};
+  await ref.update({ last: { from: m.from, text: clean.slice(0, 120), at: FieldValue.serverTimestamp() } }).catch(() => {});
+  const to = (match.users || []).find((u) => u !== m.from);
+  if (to) {
+    const name = await meetName(m.from);
+    await notify([to], { title: `@${name}`, body: clean.slice(0, 120), data: { kind: 'meet', tab: 'messages' } });
+  }
+});
+
+// textes du profil Meet repassés au filtre (au cas où l'app serait modifiée)
+exports.worldProfileWritten = onDocumentWritten(on('worldProfiles/{uid}'), async (e) => {
+  const after = e.data?.after;
+  if (!after || !after.exists) return;
+  const d = { ...after.data(), uid: e.params.uid };
+  const prev = e.data.before?.exists ? e.data.before.data() : {};
+  const FIELDS = ['bio', 'answerSunday', 'answerRedFlag', 'answerEscape', 'city'];
+  // simple signe de présence (activeAt) : rien à revérifier
+  if (FIELDS.every((f) => prev[f] === d[f])) return;
+  for (const f of FIELDS) {
+    if (d[f]) d[f] = await filterField(after.ref, f, { ...d, filtered: 0 }, 'Profil Zembo Meet');
+  }
+});
+
+// profil Meet supprimé (« Quitter Zembo Meet » ou suppression du compte) : Hellos, connexions, messages et photos aussi
+exports.worldProfileRemoved = onDocumentDeleted({ ...on('worldProfiles/{uid}'), timeoutSeconds: 300 }, async (e) => {
+  const uid = e.params.uid;
+  const db = getFirestore();
+  const [sent, got, matches] = await Promise.all([
+    db.collection('worldHellos').where('from', '==', uid).get(),
+    db.collection('worldHellos').where('to', '==', uid).get(),
+    db.collection('worldMatches').where('users', 'array-contains', uid).get(),
+  ]);
+  await Promise.all([...sent.docs, ...got.docs].map((d) => d.ref.delete().catch(() => {})));
+  for (const m of matches.docs) await db.recursiveDelete(m.ref).catch((err) => console.warn('match', err.message));
+  await db.recursiveDelete(db.collection(`users/${uid}/meetPassed`)).catch(() => {});
+  await getStorage()
+    .bucket()
+    .deleteFiles({ prefix: `world/${uid}/` })
+    .catch((err) => console.warn('storage', err.message));
+});

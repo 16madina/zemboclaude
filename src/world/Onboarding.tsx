@@ -7,14 +7,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import {
-  COUNTRIES,
+  COUNTRY_LIST,
   GLOBE,
   INTENTIONS,
   LANGUAGES,
   ORIENTATIONS,
   ageNumber,
   checkUsername,
-  findPerson,
   intentionLabels,
   normalizeUsername,
   type WorldProfile,
@@ -29,6 +28,8 @@ import { Chip, GoldButton, OutlineButton, WorldTitle, worldBg } from './ui';
 // Écran d'accueil Zembo Meet (avant la création du profil)
 export function WorldIntro({ onBack, onStart }: { onBack: () => void; onStart: () => void }) {
   const insets = useSafeAreaInsets();
+  // autour du globe : des membres de Zembo Meet (s'il y en a assez)
+  const faces = useWorld().people.slice(0, 4);
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.loop(
@@ -63,16 +64,17 @@ export function WorldIntro({ onBack, onStart }: { onBack: () => void; onStart: (
           <Image source={GLOBE} style={styles.globe} contentFit="contain" />
         </Animated.View>
         {/* avatars en orbite autour du globe */}
-        {[
-          { id: 'chloe', x: -118, y: -60 },
-          { id: 'moussa', x: 112, y: -82 },
-          { id: 'awa', x: 126, y: 70 },
-          { id: 'kenji', x: -124, y: 84 },
-        ].map((a) => (
-          <View key={a.id} style={[styles.orbit, { transform: [{ translateX: a.x }, { translateY: a.y }] }]}>
-            <Image source={findPerson(a.id)?.photo} style={styles.orbitImg} contentPosition="top" />
-          </View>
-        ))}
+        {faces.length === 4 &&
+          [
+            { x: -118, y: -60 },
+            { x: 112, y: -82 },
+            { x: 126, y: 70 },
+            { x: -124, y: 84 },
+          ].map((a, i) => (
+            <View key={faces[i].id} style={[styles.orbit, { transform: [{ translateX: a.x }, { translateY: a.y }] }]}>
+              <Image source={faces[i].photo} style={styles.orbitImg} contentPosition="top" />
+            </View>
+          ))}
       </View>
       <View style={{ gap: 14, marginTop: 4 }}>
         {ARGS.map((a) => (
@@ -159,6 +161,7 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
         {user === 'ok' && remote === 'checking' && <Text style={styles.hint}>Vérification…</Text>}
         {user === 'ok' && remote === 'free' && <Text style={styles.ok}>✓ Pseudo disponible</Text>}
         {user === 'taken' && <Text style={styles.bad}>✗ Ce pseudo est déjà pris</Text>}
+        {user === 'bad' && <Text style={styles.bad}>✗ Ce pseudo n’est pas accepté sur Zembo</Text>}
         {user === 'short' && <Text style={styles.hint}>Au moins 3 caractères.</Text>}
         {user === 'empty' && <Text style={styles.hint}>Ton identifiant public, visible sur ta World Card.</Text>}
         {!!zemboPseudo && (
@@ -184,7 +187,7 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
     const pick = async () => {
       if (d.photos.length >= 6) return;
       try {
-        const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [3, 4], quality: 0.8 });
+        const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [3, 4], quality: 0.7 });
         if (!res.canceled && res.assets[0]) set({ photos: [...d.photos, res.assets[0].uri] });
       } catch (e) {
         console.warn('[world] galerie indisponible', e);
@@ -312,8 +315,8 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
       <Step step={5} title="Où es-tu ?" subtitle="Dis-nous d'où tu viens." onBack={back} ctaDisabled={!d.country || d.city.trim().length < 2} onCta={next}>
         <Label text="Pays" required />
         <View style={styles.wrap}>
-          {COUNTRIES.map((c) => (
-            <Chip key={c} label={c} on={d.country === c} onPress={() => set({ country: c })} />
+          {COUNTRY_LIST.map((c) => (
+            <Chip key={c.name} label={`${c.flag} ${c.name}`} on={d.country === c.name} onPress={() => set({ country: c.name })} />
           ))}
         </View>
         <Label text="Ville" required />
@@ -362,7 +365,7 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
       title="Ton profil est prêt !"
       subtitle="Voici un aperçu de ce que les autres verront."
       onBack={back}
-      cta={saving ? 'Enregistrement…' : 'Entrer dans Zembo Meet'}
+      cta={saving ? 'Envoi des photos…' : 'Entrer dans Zembo Meet'}
       ctaDisabled={saving}
       onCta={async () => {
         setSaving(true);
@@ -371,9 +374,18 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
           showToast('Profil Zembo Meet enregistré');
           onDone();
         } catch (e) {
-          const taken = (e as Error)?.message === 'pseudo-world-pris';
-          showToast(taken ? 'Ce pseudo vient d’être pris, choisis-en un autre' : 'Enregistrement impossible, réessaie');
+          const msg = (e as Error)?.message;
+          const taken = msg === 'pseudo-world-pris';
+          const photo = msg === 'photo-envoi';
+          showToast(
+            taken
+              ? 'Ce pseudo vient d’être pris, choisis-en un autre'
+              : photo
+                ? 'Les photos ne sont pas parties. Vérifie ta connexion et réessaie.'
+                : 'Enregistrement impossible, réessaie',
+          );
           if (taken) setStep(1);
+          if (photo) setStep(2);
         } finally {
           setSaving(false);
         }

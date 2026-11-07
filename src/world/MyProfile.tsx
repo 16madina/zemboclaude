@@ -5,8 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { DEENA_PHOTO } from '../table/data';
-import { INTENTIONS, ageNumber, thumbOf } from './data';
+import { GLOBE, INTENTIONS, ageNumber } from './data';
 import { tap, useWorld } from './store';
 import { worldBg } from './ui';
 
@@ -14,7 +13,6 @@ import { worldBg } from './ui';
 // cartes de réponses entre les photos, essentiels en étiquettes), avec les réglages en bas.
 
 const GENDER: Record<string, string> = { femme: 'Femme', homme: 'Homme', autre: 'Autre' };
-const RULES = ['Tout le monde', 'Selon mes critères'] as const;
 const VISIBILITY = ['Visible', 'En pause'] as const;
 
 export function WorldMyProfile({ onEdit, onMessages, onQuit }: { onEdit: (step: number) => void; onMessages: () => void; onQuit: () => void }) {
@@ -23,10 +21,9 @@ export function WorldMyProfile({ onEdit, onMessages, onQuit }: { onEdit: (step: 
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [page, setPage] = useState(0);
-  const [rule, setRule] = useState<(typeof RULES)[number]>('Tout le monde');
-  const [visible, setVisible] = useState<(typeof VISIBILITY)[number]>('Visible');
+  const visible: (typeof VISIBILITY)[number] = d.paused ? 'En pause' : 'Visible';
 
-  const photos: (string | number)[] = d.photos.length ? d.photos : [DEENA_PHOTO];
+  const photos: (string | number)[] = d.photos.length ? d.photos : [GLOBE];
   const heroH = Math.round(width * 1.28);
   const age = ageNumber(d.age);
   const intents = INTENTIONS.filter((i) => d.intentions.includes(i.key));
@@ -90,11 +87,12 @@ export function WorldMyProfile({ onEdit, onMessages, onQuit }: { onEdit: (step: 
                 {d.username || 'ton_pseudo'}
                 {d.showAge && age !== null ? <Text style={styles.age}>, {age}</Text> : null}
               </Text>
-              <Ionicons name="checkmark-circle" size={22} color={colors.gold} />
             </View>
             <View style={styles.metaRow}>
-              <View style={styles.onlineDot} />
-              <Text style={styles.meta}>En ligne · 📍 {[d.city, d.country].filter(Boolean).join(', ') || 'Ta ville'}</Text>
+              {!d.paused && <View style={styles.onlineDot} />}
+              <Text style={styles.meta}>
+                {d.paused ? 'En pause · ' : 'En ligne · '}📍 {[d.city, d.country].filter(Boolean).join(', ') || 'Ta ville'}
+              </Text>
             </View>
             {intents.length > 0 && (
               <View style={styles.intentRow}>
@@ -196,15 +194,15 @@ export function WorldMyProfile({ onEdit, onMessages, onQuit }: { onEdit: (step: 
           {/* ── Activité ── */}
           <Section title="Mon activité World" />
           <View style={styles.stats}>
-            <Stat n={w.pending.length} label="Hellos reçus" icon="👋" />
+            <Stat n={w.receivedCount} label="Hellos reçus" icon="👋" />
             <Stat n={w.connections.length} label="Connexions" icon="❤️" onPress={onMessages} />
-            <Stat n={w.sent.length} label="Hellos envoyés" icon="✈️" />
+            <Stat n={w.sent.length + w.mutual.length + w.connections.length} label="Hellos envoyés" icon="✈️" />
           </View>
           {w.connections.length > 0 && (
             <Pressable onPress={onMessages} style={styles.connRow}>
               <View style={{ flexDirection: 'row' }}>
                 {w.connections.slice(0, 5).map((c, i) => (
-                  <Image key={c.id} source={thumbOf(c)} style={[styles.connAv, { marginLeft: i ? -12 : 0 }]} />
+                  <Image key={c.person.id} source={c.person.photo} style={[styles.connAv, { marginLeft: i ? -12 : 0 }]} />
                 ))}
               </View>
               <Text style={styles.connText}>Voir mes connexions</Text>
@@ -215,10 +213,18 @@ export function WorldMyProfile({ onEdit, onMessages, onQuit }: { onEdit: (step: 
           {/* ── Réglages ── */}
           <Section title="Réglages Zembo Meet" />
           <View style={styles.card}>
-            <Text style={styles.settingLabel}>👋 Qui peut m'envoyer un Hello</Text>
-            <Toggle options={RULES} value={rule} onChange={(v) => (setRule(v), w.showToast(`Hellos : ${v.toLowerCase()}`))} />
-            <Text style={[styles.settingLabel, { marginTop: 16 }]}>👁 Visibilité de mon profil</Text>
-            <Toggle options={VISIBILITY} value={visible} onChange={(v) => (setVisible(v), w.showToast(v === 'Visible' ? 'Profil visible' : 'Profil en pause'))} />
+            <Text style={styles.settingLabel}>👁 Visibilité de mon profil</Text>
+            <Toggle
+              options={VISIBILITY}
+              value={visible}
+              onChange={(v) => {
+                if (v === visible) return;
+                w.setPaused(v === 'En pause')
+                  .then(() => w.showToast(v === 'Visible' ? 'Ton profil est visible dans Découvrir' : 'Profil en pause : tu n’apparais plus dans Découvrir'))
+                  .catch(() => w.showToast('Le changement n’a pas marché. Réessaie.'));
+              }}
+            />
+            <Text style={[styles.tip, { marginTop: 8, fontSize: 12 }]}>En pause, tes connexions et tes conversations restent.</Text>
           </View>
           <Pressable
             onPress={() => {

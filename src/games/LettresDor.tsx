@@ -12,7 +12,7 @@ import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, Radia
 import { goldGradient } from '../theme';
 import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
 import { DEENA_PHOTO } from '../table/data';
-import { findPerson } from '../world/data';
+import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';

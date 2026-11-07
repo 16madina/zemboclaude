@@ -16,6 +16,15 @@ service firebase.storage {
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
 
+    // Photos des profils Zembo Meet : world/{uid}/{fichier}
+    // Visibles par les membres connectés ; seul le propriétaire envoie ou supprime les siennes.
+    match /world/{uid}/{file} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.contentType.matches('image/.*') && request.resource.size < 12 * 1024 * 1024;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
     // Tout le reste est fermé
     match /{allPaths=**} {
       allow read, write: if false;

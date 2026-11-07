@@ -24,7 +24,14 @@ function load(): Lib | null {
 }
 
 /** Ce que contient une alerte : où aller quand on la touche */
-export type PushData = { kind?: 'follow' | 'like' | 'comment' | 'live' | 'request'; postId?: string; room?: string; uid?: string };
+export type PushData = {
+  kind?: 'follow' | 'like' | 'comment' | 'live' | 'request' | 'meet';
+  postId?: string;
+  room?: string;
+  uid?: string;
+  /** Zembo Meet : onglet à ouvrir */
+  tab?: 'hellos' | 'messages';
+};
 
 const ASKED = 'zembo.push.asked';
 let myToken: string | null = null;

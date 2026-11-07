@@ -205,7 +205,7 @@ async function tempFile(bytes: Uint8Array, name: string) {
 const BUCKET = 'zembo-claude.firebasestorage.app';
 
 /** Envoie un fichier du téléphone vers Firebase Storage (directement depuis le disque) et renvoie son lien */
-async function upload(path: string, fileUri: string, contentType: string, onProgress?: (r: number) => void) {
+export async function upload(path: string, fileUri: string, contentType: string, onProgress?: (r: number) => void) {
   const user = auth.currentUser;
   if (!user) throw new Error('non-connecte');
   const token = await user.getIdToken();

@@ -1,5 +1,5 @@
 import { faceOf } from '../talk/LiveKit';
-import { findPerson } from '../world/data';
+import { findPerson } from './botFaces';
 import type { BotLevel } from './engine';
 import type { Level } from './motdorEngine';
 

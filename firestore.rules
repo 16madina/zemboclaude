@@ -111,6 +111,11 @@ service cloud.firestore {
         allow create: if false;
       }
       // comptes qui m'ont bloqué : tenu par le serveur, pour que chacun ne voie plus l'autre
+      // Zembo Meet : profils passés (on ne les remontre pas pendant 30 jours)
+      match /meetPassed/{other} {
+        allow read, delete: if isMe(uid);
+        allow create, update: if isMe(uid) && stampOnly();
+      }
       match /blockedBy/{bid} {
         allow read: if isMe(uid);
         allow write: if false;
@@ -145,10 +150,51 @@ service cloud.firestore {
       allow update: if false;
     }
 
+    // ── Zembo Meet ──
+    // photo du profil Meet envoyée par moi dans le stockage de Zembo (world/{uid}/…)
+    function myWorldFile(url) {
+      return url is string
+        && url.matches('https://firebasestorage[.]googleapis[.]com/v0/b/zembo-claude[.]firebasestorage[.]app/o/world%2F' + request.auth.uid + '%2F.*');
+    }
+    function photosOk(l) {
+      return l is list && l.size() >= 2 && l.size() <= 6
+        && myWorldFile(l[0]) && myWorldFile(l[1])
+        && (l.size() < 3 || myWorldFile(l[2])) && (l.size() < 4 || myWorldFile(l[3]))
+        && (l.size() < 5 || myWorldFile(l[4])) && (l.size() < 6 || myWorldFile(l[5]));
+    }
+    // l'âge affiché correspond à la date de naissance du compte Zembo (18 ans et plus)
+    function meetAgeOk(a) {
+      let birth = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('naissance', '');
+      return a is string && a.matches('^[0-9]{2}$') && birth is string && birth.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && int(a) >= 18
+        && int(a) <= request.time.year() - int(birth[0:4])
+        && int(a) >= request.time.year() - int(birth[0:4]) - 1;
+    }
+    function textOk(v, max) { return v is string && v.size() <= max; }
+    function meetProfileOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['username', 'completed', 'paused', 'photos', 'age', 'bio', 'answerSunday', 'answerRedFlag', 'answerEscape',
+          'gender', 'orientation', 'showAge', 'country', 'city', 'languages', 'intentions', 'visible', 'activeAt', 'updatedAt', 'filtered'])
+        && pseudoOk(d.username)
+        && getAfter(/databases/$(database)/documents/worldUsernames/$(d.username)).data.uid == request.auth.uid
+        && d.completed is bool && d.paused is bool && d.visible == (d.completed && !d.paused)
+        && photosOk(d.photos)
+        && meetAgeOk(d.age)
+        && textOk(d.bio, 200) && textOk(d.answerSunday, 120) && textOk(d.answerRedFlag, 120) && textOk(d.answerEscape, 120)
+        && textOk(d.city, 60) && textOk(d.country, 60) && textOk(d.orientation, 40)
+        && d.gender in ['femme', 'homme', 'autre', ''] && d.showAge is bool
+        && d.languages is list && d.languages.size() <= 12 && d.intentions is list && d.intentions.size() <= 5
+        && (!('activeAt' in d) || d.activeAt == request.time || (resource != null && d.activeAt == resource.data.get('activeAt', null)))
+        && (!('filtered' in d) || d.filtered is int);
+    }
+    function meetProfileOf(uid) { return get(/databases/$(database)/documents/worldProfiles/$(uid)).data; }
+    // j'ai bloqué cette personne
+    function iBlocked(other) { return exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(other)); }
+
     // Profil Zembo Meet : visible par les membres connectés une fois terminé
     match /worldProfiles/{uid} {
       allow read: if isMe(uid) || (signedIn() && resource.data.completed == true);
-      allow create, update: if isMe(uid);
+      allow create, update: if isMe(uid) && meetProfileOk();
       allow delete: if isMe(uid);
     }
 
@@ -156,9 +202,69 @@ service cloud.firestore {
     match /worldUsernames/{name} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid && pseudoOk(name);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
       allow update: if false;
+    }
+
+    // Hellos : worldHellos/{de}_{à}. Je dis Hello en mon nom, à un profil terminé, sans blocage entre nous.
+    // La personne qui le reçoit peut seulement l'ignorer ; celle qui l'envoie peut l'annuler.
+    match /worldHellos/{id} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'createdAt'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string && request.resource.data.to != request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.to
+        && request.resource.data.createdAt == request.time
+        && meetProfileOf(request.auth.uid).completed == true
+        && meetProfileOf(request.resource.data.to).completed == true
+        && !blockedBy(request.resource.data.to) && !iBlocked(request.resource.data.to);
+      allow update: if signedIn() && resource.data.to == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ignored']) && request.resource.data.ignored == true;
+      allow delete: if signedIn() && resource.data.from == request.auth.uid;
+    }
+
+    // Hello mutuel : worldMatches/{paire}, créé et tenu par le serveur.
+    // Chacun peut seulement : dire qu'il est prêt pour la rencontre (ready), décider une fois (decisions), marquer lu (seen).
+    function stampMine(field) {
+      let after = request.resource.data.get(field, {});
+      let before = resource.data.get(field, {});
+      return after.diff(before).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in after) || after[request.auth.uid] == request.time || after[request.auth.uid] == before.get(request.auth.uid, null));
+    }
+    function decisionOk() {
+      let after = request.resource.data.get('decisions', {});
+      let before = resource.data.get('decisions', {});
+      return after.diff(before).affectedKeys().size() == 0
+        || (after.diff(before).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in before)
+          && after[request.auth.uid] in ['connect', 'pass'] && resource.data.state == 'mutual');
+    }
+    match /worldMatches/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.users;
+      allow create, delete: if false;
+      allow update: if signedIn() && request.auth.uid in resource.data.users
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ready', 'decisions', 'seen'])
+        && stampMine('ready') && stampMine('seen') && decisionOk()
+        && (!('ready' in request.resource.data.diff(resource.data).affectedKeys()) || resource.data.state == 'mutual');
+
+      // la conversation : seulement une fois connectés, et sans blocage entre les deux
+      function matchOpen() {
+        let m = get(/databases/$(database)/documents/worldMatches/$(id)).data;
+        let other = m.users[0] == request.auth.uid ? m.users[1] : m.users[0];
+        return request.auth.uid in m.users && m.state == 'connected' && !blockedBy(other) && !iBlocked(other);
+      }
+      match /messages/{mid} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/worldMatches/$(id)).data.users;
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['from', 'text', 'createdAt', 'filtered'])
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time
+          && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
+          && matchOpen();
+        allow update, delete: if false;
+      }
     }
 
     // Lives (vidéo LiveKit) : le document est créé par le serveur (fonction livekitToken).

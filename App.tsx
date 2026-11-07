@@ -61,6 +61,7 @@ function Main() {
   const [table, setTable] = useState<TableConfig | null>(null);
   const [inboxBadge, setInboxBadge] = useState(9);
   const [worldOpen, setWorldOpen] = useState(false);
+  const [worldGoTo, setWorldGoTo] = useState<{ tab: 'hellos' | 'messages'; n: number } | null>(null);
   const [talkOpen, setTalkOpen] = useState(false);
   const [talk, setTalk] = useState<TalkFormat | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
@@ -71,6 +72,10 @@ function Main() {
   const openPush = useCallback((d: PushData) => {
     if (d.kind === 'follow' || d.kind === 'like' || d.kind === 'comment') setTab('profile');
     else if (d.kind === 'live') setTab('home');
+    else if (d.kind === 'meet') {
+      setWorldGoTo({ tab: d.tab === 'messages' ? 'messages' : 'hellos', n: Date.now() });
+      setWorldOpen(true);
+    }
   }, []);
   usePush(user && profile ? user.uid : null, openPush);
   const [homeTop, setHomeTop] = useState(0);
@@ -144,7 +149,7 @@ function Main() {
         }}
       />
       <TableScreen config={table} onClose={() => setTable(null)} />
-      <WorldRoom open={worldOpen} onClose={() => setWorldOpen(false)} />
+      <WorldRoom open={worldOpen} goTo={worldGoTo} onClose={() => setWorldOpen(false)} />
       <TalkShowPicker
         visible={talkOpen}
         onClose={() => setTalkOpen(false)}
