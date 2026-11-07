@@ -48,7 +48,6 @@ function withLives(posts: Post[], lives: Post[]) {
   return out;
 }
 
-
 // Page d'accueil : vidéos plein écran qui défilent verticalement
 export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop?: number }) {
   const [tab, setTab] = useState<FeedTab>('foryou');
@@ -75,7 +74,11 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const lastKnown = useRef(new Map<string, OnAirLive>());
   others.forEach((l) => lastKnown.current.set(l.room, l));
   const lives = useMemo(
-    () => shownRooms.map((r) => lastKnown.current.get(r)).filter((l): l is OnAirLive => !!l).map(liveItem),
+    () =>
+      shownRooms
+        .map((r) => lastKnown.current.get(r))
+        .filter((l): l is OnAirLive => !!l)
+        .map(liveItem),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [shownRooms, others],
   );
@@ -86,7 +89,10 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const [hushed, setHushed] = useState(false);
   const openRealLive = useCallback(
     (l: OnAirLive) => {
-      const i = Math.max(0, swipeList.findIndex((x) => x.room === l.room));
+      const i = Math.max(
+        0,
+        swipeList.findIndex((x) => x.room === l.room),
+      );
       requireAuth('Connecte-toi pour regarder le live.', () => setSwipeAt(i));
     },
     [requireAuth, swipeList],
@@ -102,7 +108,10 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
       tab === 'foryou'
         ? withLives(real, lives)
         : tab === 'explore'
-          ? withLives([...real].sort((a, b) => b.likes - a.likes), lives)
+          ? withLives(
+              [...real].sort((a, b) => b.likes - a.likes),
+              lives,
+            )
           : followed,
     [tab, real, followed, lives],
   );
@@ -141,77 +150,77 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
 
   return (
     <PostActionsHost onBusy={setTagOf}>
-    <View style={styles.root} onLayout={(e) => setHeight(Math.round(e.nativeEvent.layout.height))}>
-      {height > 0 && (
-        <FlatList
-          ref={listRef}
-          key={tab}
-          data={data}
-          keyExtractor={(p) => `${tab}-${p.id}`}
-          renderItem={({ item, index }) =>
-            item.onAir ? (
-              <LiveFeedCard
-                live={item.onAir}
-                height={height}
-                isActive={playing && index === active}
-                near={playing && Math.abs(index - active) === 1}
-                muted={hushed}
-                onOpen={openRealLive}
-              />
-            ) : (
-            <VideoPost
-              post={item}
-              height={height}
-              isActive={playing && index === active}
-              onComments={openComments}
-              onShare={openShare}
-              onOpenLive={openLive}
-              onProfile={openProfile}
-            />
-            )
-          }
-          pagingEnabled
-          decelerationRate="fast"
-          showsVerticalScrollIndicator={false}
-          onMomentumScrollEnd={onScrollEnd}
-          getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
-          windowSize={3}
-          removeClippedSubviews
-          ListEmptyComponent={
-            <View style={[styles.empty, { height }]}>
-              <Ionicons name={tab === 'following' ? 'people-outline' : 'videocam-outline'} size={44} color={colors.gold} />
-              <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : 'Pas encore de vidéos'}</Text>
-              <Text style={styles.emptyText}>
-                {tab === 'following'
-                  ? 'Abonne-toi à des membres pour voir leurs vidéos ici.'
-                  : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
-              </Text>
-            </View>
-          }
+      <View style={styles.root} onLayout={(e) => setHeight(Math.round(e.nativeEvent.layout.height))}>
+        {height > 0 && (
+          <FlatList
+            ref={listRef}
+            key={tab}
+            data={data}
+            keyExtractor={(p) => `${tab}-${p.id}`}
+            renderItem={({ item, index }) =>
+              item.onAir ? (
+                <LiveFeedCard
+                  live={item.onAir}
+                  height={height}
+                  isActive={playing && index === active}
+                  near={playing && Math.abs(index - active) === 1}
+                  muted={hushed}
+                  onOpen={openRealLive}
+                />
+              ) : (
+                <VideoPost
+                  post={item}
+                  height={height}
+                  isActive={playing && index === active}
+                  onComments={openComments}
+                  onShare={openShare}
+                  onOpenLive={openLive}
+                  onProfile={openProfile}
+                />
+              )
+            }
+            pagingEnabled
+            decelerationRate="fast"
+            showsVerticalScrollIndicator={false}
+            onMomentumScrollEnd={onScrollEnd}
+            getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
+            initialNumToRender={2}
+            maxToRenderPerBatch={2}
+            windowSize={3}
+            removeClippedSubviews
+            ListEmptyComponent={
+              <View style={[styles.empty, { height }]}>
+                <Ionicons name={tab === 'following' ? 'people-outline' : 'videocam-outline'} size={44} color={colors.gold} />
+                <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : 'Pas encore de vidéos'}</Text>
+                <Text style={styles.emptyText}>
+                  {tab === 'following'
+                    ? 'Abonne-toi à des membres pour voir leurs vidéos ici.'
+                    : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
+                </Text>
+              </View>
+            }
+          />
+        )}
+
+        <TopTabs value={tab} onChange={changeTab} onLive={goLive} />
+        {noLive && (
+          <View style={styles.toast} pointerEvents="none">
+            <Text style={styles.toastText}>Aucun live en ce moment. Lance le tien avec le bouton + !</Text>
+          </View>
+        )}
+
+        <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
+        <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
+        <LiveSwiper
+          lives={swipeList}
+          start={swipeAt}
+          onClose={() => {
+            setHushed(true);
+            setSwipeAt(null);
+          }}
         />
-      )}
-
-      <TopTabs value={tab} onChange={changeTab} onLive={goLive} />
-      {noLive && (
-        <View style={styles.toast} pointerEvents="none">
-          <Text style={styles.toastText}>Aucun live en ce moment. Lance le tien avec le bouton + !</Text>
-        </View>
-      )}
-
-      <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
-      <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
-      <LiveSwiper
-        lives={swipeList}
-        start={swipeAt}
-        onClose={() => {
-          setHushed(true);
-          setSwipeAt(null);
-        }}
-      />
-      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
-    </View>
+        <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
+      </View>
     </PostActionsHost>
   );
 }

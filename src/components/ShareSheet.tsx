@@ -27,7 +27,8 @@ const ACTIONS: { label: string; icon: Icon; id: ActionId }[] = [
 ];
 
 /** Texte partagé : qui, et le lien de la vidéo ou de la photo */
-const shareText = (p: Post) => `Regarde ${p.kind === 'photo' ? 'cette photo' : 'cette vidéo'} de @${p.user.handle} sur Zembo 🎬${p.video?.startsWith('http') ? `\n${p.video}` : ''}`;
+const shareText = (p: Post) =>
+  `Regarde ${p.kind === 'photo' ? 'cette photo' : 'cette vidéo'} de @${p.user.handle} sur Zembo 🎬${p.video?.startsWith('http') ? `\n${p.video}` : ''}`;
 
 // Panneau « Partager »
 export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () => void }) {
@@ -59,7 +60,8 @@ export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () =
       else if (id === 'sound') openSound(p);
       else if (id === 'report') safety.report({ type: 'post', ref: p.id, uid: p.uid, pseudo: p.user.handle, text: p.caption });
       else if (id === 'block' && p.uid) safety.block(p.uid, p.user.handle);
-      else if (id === 'save' && p.uid) requireAuth('Connecte-toi pour enregistrer.', () => {
+      else if (id === 'save' && p.uid)
+        requireAuth('Connecte-toi pour enregistrer.', () => {
           const u = auth.currentUser?.uid;
           if (u) void setSaved(u, p.id, true).catch(() => {});
         });
@@ -71,7 +73,6 @@ export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () =
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 6 }]}>
         <View style={styles.grabber} />
         <Text style={styles.title}>Partager</Text>
-
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {APPS.map((a) => (

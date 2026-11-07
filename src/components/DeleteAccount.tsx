@@ -82,7 +82,11 @@ export function useDeleteAccount() {
             <Pressable onPress={() => setAskPassword(false)} style={[styles.btn, styles.btnGhost]} disabled={busy}>
               <Text style={styles.btnGhostText}>Annuler</Text>
             </Pressable>
-            <Pressable onPress={() => password && void run(password)} style={[styles.btn, styles.btnDanger, !password && { opacity: 0.5 }]} disabled={busy || !password}>
+            <Pressable
+              onPress={() => password && void run(password)}
+              style={[styles.btn, styles.btnDanger, !password && { opacity: 0.5 }]}
+              disabled={busy || !password}
+            >
               {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnDangerText}>Supprimer</Text>}
             </Pressable>
           </View>

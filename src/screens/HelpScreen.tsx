@@ -187,7 +187,11 @@ function Body({ onClose }: { onClose: () => void }) {
                   selectionColor={colors.gold}
                 />
                 {error && <Text style={styles.error}>{error}</Text>}
-                <Pressable onPress={() => void send()} disabled={busy || !topic || text.trim().length < 5} style={{ marginTop: 14, opacity: topic && text.trim().length >= 5 ? 1 : 0.5 }}>
+                <Pressable
+                  onPress={() => void send()}
+                  disabled={busy || !topic || text.trim().length < 5}
+                  style={{ marginTop: 14, opacity: topic && text.trim().length >= 5 ? 1 : 0.5 }}
+                >
                   <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
                     {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Envoyer</Text>}
                   </LinearGradient>
@@ -204,7 +208,9 @@ function Body({ onClose }: { onClose: () => void }) {
                 <Text style={styles.rule}>{r}</Text>
               </View>
             ))}
-            <Text style={[styles.small, { marginTop: 4 }]}>Un manquement peut entraîner un avertissement, la suppression du contenu ou la suspension du compte.</Text>
+            <Text style={[styles.small, { marginTop: 4 }]}>
+              Un manquement peut entraîner un avertissement, la suppression du contenu ou la suspension du compte.
+            </Text>
           </View>
 
           <Text style={styles.section}>INFORMATIONS</Text>

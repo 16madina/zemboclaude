@@ -64,7 +64,9 @@ export function AgeGate() {
           ) : (
             <>
               <Text style={styles.title}>Une dernière info</Text>
-              <Text style={styles.text}>Zembo est réservé aux {MIN_AGE} ans et plus. Indique ta date de naissance : elle n’est pas affichée sur ton profil.</Text>
+              <Text style={styles.text}>
+                Zembo est réservé aux {MIN_AGE} ans et plus. Indique ta date de naissance : elle n’est pas affichée sur ton profil.
+              </Text>
               <TextInput
                 value={birth}
                 onChangeText={(v) => setBirth(formatBirth(v))}
@@ -77,7 +79,11 @@ export function AgeGate() {
               />
               {hint && <Text style={[styles.hint, hint.ok && { color: '#58D68D' }]}>{hint.text}</Text>}
               {error && <Text style={styles.error}>{error}</Text>}
-              <Pressable onPress={() => void save()} disabled={busy || !parseBirth(birth)} style={{ alignSelf: 'stretch', marginTop: 18, opacity: parseBirth(birth) ? 1 : 0.5 }}>
+              <Pressable
+                onPress={() => void save()}
+                disabled={busy || !parseBirth(birth)}
+                style={{ alignSelf: 'stretch', marginTop: 18, opacity: parseBirth(birth) ? 1 : 0.5 }}
+              >
                 <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
                   {busy ? <ActivityIndicator color="#1D1405" /> : <Text style={styles.ctaText}>Valider</Text>}
                 </LinearGradient>

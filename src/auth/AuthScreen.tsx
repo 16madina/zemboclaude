@@ -692,7 +692,7 @@ function Field({
         />
         {right}
       </View>
-      {hint && <Text style={[styles.hint, hintOk && { color: '#58D68D' }]}>{hint}</Text>}
+      {hint && <Text style={[styles.hint, hintOk === true && { color: '#58D68D' }, hintOk === false && { color: '#F7A49B' }]}>{hint}</Text>}
     </View>
   );
 }

@@ -105,7 +105,11 @@ function ProfileView({
       {
         text: 'Supprimer',
         style: 'destructive',
-        onPress: () => deletePost(p).then(() => flash('Publication supprimée'), () => flash('Suppression impossible, réessaie')),
+        onPress: () =>
+          deletePost(p).then(
+            () => flash('Publication supprimée'),
+            () => flash('Suppression impossible, réessaie'),
+          ),
       },
     ]);
   const flash = (t: string) => {
@@ -158,7 +162,6 @@ function ProfileView({
             </Pressable>
           </View>
 
-
           {/* raccourcis Zembo */}
           <View style={styles.shortcuts}>
             <Pressable onPress={onStartTable} style={{ flex: 1 }}>
@@ -186,17 +189,17 @@ function ProfileView({
 
         {/* onglets (restent collés en haut au défilement) */}
         <View style={styles.tabsWrap}>
-        <View style={styles.tabs}>
-          {TABS.map((t) => {
-            const on = tab === t.key;
-            return (
-              <Pressable key={t.key} onPress={() => setTab(t.key)} style={styles.tab}>
-                <Ionicons name={on ? t.on : t.icon} size={21} color={on ? colors.text : colors.textFaint} />
-                {on && <View style={styles.tabLine} />}
-              </Pressable>
-            );
-          })}
-        </View>
+          <View style={styles.tabs}>
+            {TABS.map((t) => {
+              const on = tab === t.key;
+              return (
+                <Pressable key={t.key} onPress={() => setTab(t.key)} style={styles.tab}>
+                  <Ionicons name={on ? t.on : t.icon} size={21} color={on ? colors.text : colors.textFaint} />
+                  {on && <View style={styles.tabLine} />}
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         {/* grille de vidéos */}
@@ -407,7 +410,16 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   toastText: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  outIcon: { width: 100, height: 100, borderRadius: 50, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surface },
+  outIcon: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   outTitle: { color: colors.text, fontSize: 21, fontWeight: '900', marginTop: 18 },
   outSub: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 },
   outBtn: { height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
