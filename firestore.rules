@@ -31,6 +31,11 @@ service cloud.firestore {
         && !name.matches('.*(zembo|admin|modera|support|officiel|official|staff).*');
     }
     // fichier envoyé par moi dans le stockage de Zembo (pas une image prise ailleurs)
+    // date de naissance « AAAA-MM-JJ » (Zembo : 18 ans et plus, vérifié à l'année près ici, au jour près dans l'app)
+    function birthOk(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && int(v[0:4]) >= 1900 && int(v[0:4]) <= request.time.year() - 18;
+    }
     function myFile(url) {
       return url is string
         && url.matches('https://firebasestorage[.]googleapis[.]com/v0/b/zembo-claude[.]firebasestorage[.]app/o/posts%2F' + request.auth.uid + '%2F.*');
@@ -43,7 +48,8 @@ service cloud.firestore {
       // création : seulement les champs prévus, et le pseudo doit être réservé à mon nom dans /usernames
       allow create: if isMe(uid)
         && request.resource.data.keys().hasAll(['nom', 'prenom', 'pseudo', 'email'])
-        && request.resource.data.keys().hasOnly(['nom', 'prenom', 'pseudo', 'email', 'pays', 'telephone', 'createdAt', 'termsAcceptedAt'])
+        && request.resource.data.keys().hasOnly(['nom', 'prenom', 'pseudo', 'email', 'pays', 'telephone', 'naissance', 'createdAt', 'termsAcceptedAt'])
+        && (!('naissance' in request.resource.data) || birthOk(request.resource.data.naissance))
         && pseudoOk(request.resource.data.pseudo)
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.pseudo)).data.uid == request.auth.uid
         && request.resource.data.nom is string && request.resource.data.nom.size() <= 40
@@ -53,7 +59,11 @@ service cloud.firestore {
         && request.resource.data.get('pays', '') is string && request.resource.data.get('pays', '').size() <= 60;
       // modification : le pseudo (réservé dans /usernames), la suspension et les avertissements ne bougent pas
       allow update: if isMe(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushTokens', 'nom', 'prenom', 'pays', 'telephone'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushTokens', 'nom', 'prenom', 'pays', 'telephone', 'naissance'])
+        // la date de naissance se donne une seule fois (membres inscrits avant qu'elle soit demandée)
+        && (!('naissance' in request.resource.data.diff(resource.data).affectedKeys())
+          || (!('naissance' in resource.data) && request.resource.data.naissance is string
+            && request.resource.data.naissance.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && (!('pushTokens' in request.resource.data) || (request.resource.data.pushTokens is list && request.resource.data.pushTokens.size() <= 10))
         && request.resource.data.nom is string && request.resource.data.nom.size() <= 40
         && request.resource.data.prenom is string && request.resource.data.prenom.size() <= 40;
@@ -93,6 +103,12 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt'])
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
           && request.resource.data.createdAt == request.time;
+      }
+      // mon activité (j'aime, commentaires, abonnés) : écrite par le serveur ; je la lis et la marque comme lue
+      match /activity/{aid} {
+        allow read, delete: if isMe(uid);
+        allow update: if isMe(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create: if false;
       }
       // comptes qui m'ont bloqué : tenu par le serveur, pour que chacun ne voie plus l'autre
       match /blockedBy/{bid} {
@@ -379,6 +395,22 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['words'])
         && request.resource.data.words is list
         && request.resource.data.words.size() <= 500;
+    }
+    // Aide et contact : messages envoyés à l'équipe Zembo (lus dans Administration → Aide)
+    match /support/{sid} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'email', 'topic', 'text', 'platform', 'status', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.topic in ['bug', 'account', 'safety', 'idea', 'other']
+        && request.resource.data.text is string && request.resource.data.text.size() >= 5 && request.resource.data.text.size() <= 1500
+        && request.resource.data.platform is string && request.resource.data.platform.size() <= 40
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answeredAt']);
+      allow delete: if false;
     }
     // compteur de messages filtrés par compte (tenu par le serveur)
     match /modStrikes/{uid} {

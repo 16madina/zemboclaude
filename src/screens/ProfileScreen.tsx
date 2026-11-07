@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { useSafety } from '../lib/safety';
 import { isAdmin } from '../lib/admin';
 import { AdminScreen } from '../admin/AdminScreen';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { HelpScreen } from './HelpScreen';
+import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { thumbOf, type Post } from '../data/feed';
-import { LIKED, ME, MY_POSTS, SAVED } from '../data/social';
+import { Initial } from '../live/LiveViewer';
 import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
 import { Sheet } from '../table/TableSheets';
@@ -18,17 +19,14 @@ import { useDeleteAccount } from '../components/DeleteAccount';
 import { deletePost, useUserPosts } from '../post/posts';
 import { useMyLikedPosts, useMySavedPosts, useStats } from '../post/social';
 
-type Tab = 'posts' | 'private' | 'saved' | 'liked';
+type Tab = 'posts' | 'saved' | 'liked';
 const TABS: { key: Tab; icon: keyof typeof Ionicons.glyphMap; on: keyof typeof Ionicons.glyphMap }[] = [
   { key: 'posts', icon: 'grid-outline', on: 'grid' },
-  { key: 'private', icon: 'lock-closed-outline', on: 'lock-closed' },
   { key: 'saved', icon: 'bookmark-outline', on: 'bookmark' },
   { key: 'liked', icon: 'heart-outline', on: 'heart' },
 ];
-const LISTS: Record<Tab, Post[]> = { posts: MY_POSTS, private: [], saved: SAVED, liked: LIKED };
-const EMPTY: Partial<Record<Tab, { icon: keyof typeof Ionicons.glyphMap; title: string; sub: string }>> = {
+const EMPTY: Record<Tab, { icon: keyof typeof Ionicons.glyphMap; title: string; sub: string }> = {
   posts: { icon: 'videocam-outline', title: 'Publie ta première vidéo', sub: 'Tes vidéos et tes photos apparaîtront ici et sur l’accueil.' },
-  private: { icon: 'lock-closed-outline', title: 'Tes vidéos privées', sub: 'Les vidéos que tu publies en privé apparaîtront ici, visibles par toi seule.' },
   saved: { icon: 'bookmark-outline', title: 'Rien d’enregistré', sub: 'Touche le signet sur une publication pour la retrouver ici.' },
   liked: { icon: 'heart-outline', title: 'Aucun j’aime', sub: 'Les publications que tu aimes apparaîtront ici.' },
 };
@@ -43,8 +41,8 @@ export function ProfileScreen({ onStartTable, onPublish }: { onStartTable: () =>
       onStartTable={onStartTable}
       onPublish={onPublish}
       uid={user?.uid ?? null}
-      name={profile?.prenom || ME.name}
-      handle={profile?.pseudo || ME.handle}
+      name={profile?.prenom || profile?.pseudo || ''}
+      handle={profile?.pseudo || ''}
     />
   );
 }
@@ -86,6 +84,7 @@ function ProfileView({
   const removal = useDeleteAccount();
   const safety = useSafety();
   const [adminOpen, setAdminOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('posts');
@@ -97,9 +96,8 @@ function ProfileView({
   const liked = useMyLikedPosts(uid);
   const saved = useMySavedPosts(uid);
   const stats = useStats(uid);
-  // compte réel : seulement mes vraies données ; mode test : exemples
-  const real: Partial<Record<Tab, Post[]>> = { posts: mine, saved, liked };
-  const list = uid ? (real[tab] ?? LISTS[tab]) : LISTS[tab];
+  const real: Record<Tab, Post[]> = { posts: mine, saved, liked };
+  const list = uid ? real[tab] : [];
   const cell = (width - 2) / 3;
   const askDelete = (p: Post) =>
     Alert.alert('Supprimer cette publication ?', 'Elle disparaîtra de l’accueil et de ton profil.', [
@@ -137,38 +135,29 @@ function ProfileView({
         <View style={styles.head}>
           <View>
             <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.avatarRing}>
-              <Image source={ME.avatar} style={styles.avatar} />
-            </LinearGradient>
-            <LinearGradient colors={goldGradient} style={styles.avatarPlus}>
-              <Ionicons name="add" size={16} color={colors.bg} />
+              <View style={styles.avatar}>
+                <Initial name={name || handle} size={88} />
+              </View>
             </LinearGradient>
           </View>
           <View style={styles.handleRow}>
             <Text style={styles.handle}>@{handle}</Text>
-            <Ionicons name="checkmark-circle" size={16} color={colors.gold} />
           </View>
 
           <View style={styles.stats}>
-            <Stat n={uid ? stats.following : ME.following} label="Abonnements" />
+            <Stat n={stats.following} label="Abonnements" />
             <View style={styles.statSep} />
-            <Stat n={uid ? stats.followers : ME.followers} label="Abonnés" />
+            <Stat n={stats.followers} label="Abonnés" />
             <View style={styles.statSep} />
-            <Stat n={uid ? stats.likes : ME.likes} label="J’aime" />
+            <Stat n={stats.likes} label="J’aime" />
           </View>
 
           <View style={styles.buttons}>
-            <Pressable style={styles.btn} onPress={() => flash('Modification du profil bientôt disponible')}>
-              <Text style={styles.btnText}>Modifier le profil</Text>
-            </Pressable>
-            <Pressable style={styles.btn} onPress={() => flash('Lien du profil copié')}>
-              <Text style={styles.btnText}>Partager le profil</Text>
-            </Pressable>
-            <Pressable style={styles.btnIcon} onPress={() => flash('Ajoute des amis depuis Découvrir')}>
-              <Ionicons name="person-add-outline" size={18} color={colors.text} />
+            <Pressable style={styles.btn} onPress={() => void Share.share({ message: `Retrouve-moi sur Zembo : @${handle} 👋` }).catch(() => {})}>
+              <Text style={styles.btnText}>Partager mon profil</Text>
             </Pressable>
           </View>
 
-          <Text style={styles.bio}>{ME.bio}</Text>
 
           {/* raccourcis Zembo */}
           <View style={styles.shortcuts}>
@@ -213,9 +202,9 @@ function ProfileView({
         {/* grille de vidéos */}
         {list.length === 0 ? (
           <View style={styles.empty}>
-            <Ionicons name={(EMPTY[tab] ?? EMPTY.private)!.icon} size={40} color={colors.textFaint} />
-            <Text style={styles.emptyTitle}>{(EMPTY[tab] ?? EMPTY.private)!.title}</Text>
-            <Text style={styles.emptySub}>{(EMPTY[tab] ?? EMPTY.private)!.sub}</Text>
+            <Ionicons name={EMPTY[tab].icon} size={40} color={colors.textFaint} />
+            <Text style={styles.emptyTitle}>{EMPTY[tab].title}</Text>
+            <Text style={styles.emptySub}>{EMPTY[tab].sub}</Text>
             {tab === 'posts' && (
               <Pressable onPress={onPublish} style={{ marginTop: 18 }}>
                 <LinearGradient colors={goldGradient} style={styles.emptyBtn}>
@@ -259,6 +248,7 @@ function ProfileView({
 
       <VideoViewer posts={list} start={viewer} onClose={() => setViewer(null)} />
       <AdminScreen open={adminOpen} onClose={() => setAdminOpen(false)} />
+      <HelpScreen open={helpOpen} onClose={() => setHelpOpen(false)} />
       <Sheet visible={menu} onClose={() => setMenu(false)} title="PARAMÈTRES">
         {[
           ['person-circle-outline', 'Compte'],
@@ -294,6 +284,16 @@ function ProfileView({
         >
           <Ionicons name="ban-outline" size={22} color={colors.text} />
           <Text style={styles.menuText}>Comptes bloqués{safety.blocked.length ? ` (${safety.blocked.length})` : ''}</Text>
+        </Pressable>
+        <Pressable
+          style={styles.menuRow}
+          onPress={() => {
+            setMenu(false);
+            setTimeout(() => setHelpOpen(true), 380);
+          }}
+        >
+          <Ionicons name="help-buoy-outline" size={22} color={colors.text} />
+          <Text style={styles.menuText}>Aide et contact</Text>
         </Pressable>
         <Pressable
           style={styles.menuRow}
@@ -338,7 +338,7 @@ const styles = StyleSheet.create({
   topNameText: { color: colors.text, fontSize: 17, fontWeight: '800' },
   head: { alignItems: 'center', paddingHorizontal: 16, paddingTop: 6 },
   avatarRing: { width: 100, height: 100, borderRadius: 50, padding: 3 },
-  avatar: { flex: 1, borderRadius: 47, borderWidth: 2, borderColor: colors.bg },
+  avatar: { flex: 1, borderRadius: 47, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   avatarPlus: {
     position: 'absolute',
     right: 2,

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { collection, documentId, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { EXPLORE_FEED, FEED, FOLLOWING_FEED, type Post } from '../data/feed';
+import type { Post } from '../data/feed';
 import { toPost } from './posts';
 
 // Hashtags : hashtags/{tag}.count (tenu par le serveur) + publications qui contiennent le hashtag
@@ -48,9 +48,7 @@ export function useTagCount(tag: string | null) {
   return tag && state?.tag === tag ? state.n : 0;
 }
 
-const DEMO = [...FEED, ...FOLLOWING_FEED, ...EXPLORE_FEED].filter((p) => p.kind !== 'live');
-
-/** Publications avec ce hashtag : vraies d'abord (plus récentes), puis exemples */
+/** Publications avec ce hashtag (plus récentes d'abord) */
 export function useTagPosts(tag: string | null) {
   const [state, setState] = useState<{ tag: string; posts: Post[]; ready: boolean } | null>(null);
   useEffect(() => {
@@ -67,9 +65,7 @@ export function useTagPosts(tag: string | null) {
     );
   }, [tag]);
   const real = tag && state?.tag === tag ? state.posts : [];
-  const seen = new Set<string>();
-  const demo = tag ? DEMO.filter((p) => p.hashtags.includes(tag) && !seen.has(p.id) && seen.add(p.id)) : [];
-  return { posts: [...real, ...demo], realCount: real.length, ready: !tag || state?.tag === tag };
+  return { posts: real, realCount: real.length, ready: !tag || state?.tag === tag };
 }
 
 /** Le mot en cours de frappe s'il commence par # (sinon null) */

@@ -1,222 +1,211 @@
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { collection, doc, getDoc, limit, onSnapshot, orderBy, query, Timestamp, writeBatch } from 'firebase/firestore';
 import { colors, goldGradient } from '../theme';
-import { avatar } from '../data/feed';
-import { ACTIVITY, CONVERSATIONS, ME, STORIES, type Conversation } from '../data/social';
-import { ChatScreen } from './ChatScreen';
+import { db } from '../lib/firebase';
+import { useSession } from '../lib/session';
+import { useHidden } from '../lib/safety';
+import { Initial } from '../live/LiveViewer';
+import { toPost } from '../post/posts';
+import { ago } from '../post/social';
+import { VideoViewer } from '../components/VideoViewer';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
+import type { Post } from '../data/feed';
 
-// Onglet Messages : amis en ligne, activité et conversations
-export function InboxScreen({ onUnread }: { onUnread: (n: number) => void }) {
+// Onglet Activité : j'aime, commentaires et nouveaux abonnés (users/{moi}/activity, écrit par le serveur),
+// et les messages de l'équipe Zembo (users/{moi}/notices).
+
+type Item = {
+  id: string;
+  kind: 'like' | 'comment' | 'follow' | 'zembo';
+  from: string;
+  pseudo: string;
+  text: string;
+  postId?: string;
+  read: boolean;
+  at: number;
+};
+
+const LINE: Record<Item['kind'], string> = {
+  like: 'a aimé ta publication ❤️',
+  comment: 'a commenté',
+  follow: 'a commencé à te suivre',
+  zembo: '',
+};
+
+export function InboxScreen({ onUnread, focused = false }: { onUnread: (n: number) => void; focused?: boolean }) {
   const insets = useSafeAreaInsets();
-  const [convos, setConvos] = useState(CONVERSATIONS);
-  const [activity, setActivity] = useState(ACTIVITY);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [activityOpen, setActivityOpen] = useState<(typeof ACTIVITY)[number] | null>(null);
+  const { user, requireAuth } = useSession();
+  const me = user?.uid ?? null;
+  const hidden = useHidden();
+  const [activity, setActivity] = useState<{ me: string; items: Item[] } | null>(null);
+  const [notices, setNotices] = useState<Item[]>([]);
+  const [viewer, setViewer] = useState<Post[] | null>(null);
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
 
-  const unread = convos.reduce((a, c) => a + c.unread, 0) + activity.reduce((a, c) => a + c.badge, 0);
+  useEffect(() => {
+    if (!me) return;
+    return onSnapshot(
+      query(collection(db, 'users', me, 'activity'), orderBy('createdAt', 'desc'), limit(80)),
+      (s) =>
+        setActivity({
+          me,
+          items: s.docs.map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              kind: x.kind === 'like' || x.kind === 'comment' || x.kind === 'follow' ? x.kind : 'like',
+              from: String(x.from ?? ''),
+              pseudo: String(x.pseudo ?? ''),
+              text: String(x.text ?? ''),
+              postId: x.postId ? String(x.postId) : undefined,
+              read: !!x.read,
+              at: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : Date.now(),
+            };
+          }),
+        }),
+      () => setActivity({ me, items: [] }),
+    );
+  }, [me]);
+
+  // messages de Zembo (réponses de l'équipe, avertissements, annonces personnelles)
+  useEffect(() => {
+    if (!me) return;
+    return onSnapshot(
+      query(collection(db, 'users', me, 'notices'), orderBy('createdAt', 'desc'), limit(20)),
+      (s) =>
+        setNotices(
+          s.docs.map((d) => {
+            const x = d.data();
+            return {
+              id: `n-${d.id}`,
+              kind: 'zembo' as const,
+              from: '',
+              pseudo: String(x.title ?? 'Zembo'),
+              text: String(x.text ?? ''),
+              read: true,
+              at: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : Date.now(),
+            };
+          }),
+        ),
+      () => setNotices([]),
+    );
+  }, [me]);
+
+  const mine = me && activity?.me === me ? activity.items : null;
+  const items = useMemo(
+    () => [...(mine ?? []).filter((a) => !hidden.has(a.from)), ...(me ? notices : [])].sort((a, b) => b.at - a.at),
+    [mine, notices, hidden, me],
+  );
+  const unread = items.filter((a) => !a.read).length;
   useEffect(() => onUnread(unread), [unread, onUnread]);
 
-  const openChat = (id: string) => {
-    setConvos((cs) => cs.map((c) => (c.id === id ? { ...c, unread: 0 } : c)));
-    setOpenId(id);
+  // onglet ouvert : tout passe en « lu » après un instant
+  useEffect(() => {
+    if (!focused || !me || !unread) return;
+    const t = setTimeout(() => {
+      const b = writeBatch(db);
+      (mine ?? []).filter((a) => !a.read).forEach((a) => b.update(doc(db, 'users', me, 'activity', a.id), { read: true }));
+      void b.commit().catch(() => {});
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [focused, me, unread, mine]);
+
+  const open = async (a: Item) => {
+    if (a.kind === 'follow' && a.from) return setProfileOf({ uid: a.from, pseudo: a.pseudo, name: a.pseudo });
+    if (a.postId) {
+      const snap = await getDoc(doc(db, 'posts', a.postId)).catch(() => null);
+      if (snap?.exists()) setViewer([toPost(snap.id, snap.data())]);
+    }
   };
-  const openByName = (name: string) => {
-    const c = convos.find((x) => x.name === name);
-    if (c) openChat(c.id);
-  };
-  const update = (c: Conversation) => setConvos((cs) => [c, ...cs.filter((x) => x.id !== c.id)]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Ionicons name="person-add-outline" size={23} color={colors.text} />
-        <Text style={styles.headerTitle}>Boîte de réception</Text>
-        <Ionicons name="create-outline" size={24} color={colors.text} />
+        <Text style={styles.headerTitle}>Activité</Text>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
-        {/* amis, comme les stories */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stories}>
-          <View style={styles.story}>
-            <View>
-              <Image source={ME.avatar} style={styles.storyAvatar} />
-              <LinearGradient colors={goldGradient} style={styles.storyPlus}>
-                <Ionicons name="add" size={14} color={colors.bg} />
-              </LinearGradient>
-            </View>
-            <Text style={styles.storyName}>Créer</Text>
-          </View>
-          {STORIES.map((s) => (
-            <Pressable key={s.name} style={styles.story} onPress={() => openByName(s.name)}>
-              <View>
-                <Image source={s.avatar} style={styles.storyAvatar} />
-                {s.online && <View style={styles.online} />}
-              </View>
-              <Text style={styles.storyName} numberOfLines={1}>
-                {s.name}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        {/* activité */}
-        {activity.map((a) => (
-          <Pressable
-            key={a.id}
-            style={styles.row}
-            onPress={() => {
-              setActivity((xs) => xs.map((x) => (x.id === a.id ? { ...x, badge: 0 } : x)));
-              setActivityOpen(a);
-            }}
-          >
-            <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.actIcon}>
-              <Ionicons name={a.icon} size={24} color={colors.bg} />
+      {!me ? (
+        <View style={styles.empty}>
+          <Ionicons name="notifications-outline" size={44} color={colors.gold} />
+          <Text style={styles.emptyTitle}>Ton activité</Text>
+          <Text style={styles.emptyText}>Connecte-toi pour voir qui aime tes publications, les commente et te suit.</Text>
+          <Pressable onPress={() => requireAuth('Connecte-toi pour voir ton activité.')} style={{ marginTop: 18 }}>
+            <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+              <Text style={styles.ctaText}>Se connecter</Text>
             </LinearGradient>
-            <View style={styles.rowBody}>
-              <Text style={styles.rowTitle}>{a.title}</Text>
-              <Text style={styles.rowSub} numberOfLines={1}>
-                {a.sub}
-              </Text>
-            </View>
-            {a.badge > 0 ? <Badge n={a.badge} /> : <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />}
           </Pressable>
-        ))}
-
-        <Text style={styles.sectionTitle}>Messages</Text>
-        {convos.map((c) => {
-          const last = c.messages[c.messages.length - 1];
-          const preview = last ? `${last.mine ? 'Toi : ' : ''}${last.post ? 'a partagé une vidéo' : last.text}` : '';
-          return (
-            <Pressable key={c.id} style={styles.row} onPress={() => openChat(c.id)}>
-              <View>
-                <Image source={c.avatar} style={styles.avatar} />
-                {c.online && <View style={[styles.online, { right: 1, bottom: 1 }]} />}
-              </View>
-              <View style={styles.rowBody}>
-                <Text style={[styles.rowTitle, c.unread > 0 && { color: colors.white }]}>{c.name}</Text>
-                <Text style={[styles.rowSub, c.unread > 0 && styles.rowSubUnread]} numberOfLines={1}>
-                  {preview} · {c.time}
-                </Text>
-              </View>
-              {c.unread > 0 ? <Badge n={c.unread} /> : <Ionicons name="camera-outline" size={22} color={colors.textFaint} />}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      <ChatScreen convo={convos.find((c) => c.id === openId) ?? null} onChange={update} onClose={() => setOpenId(null)} />
-      <ActivityScreen item={activityOpen} onClose={() => setActivityOpen(null)} />
-    </View>
-  );
-}
-
-function Badge({ n }: { n: number }) {
-  return (
-    <View style={styles.badge}>
-      <Text style={styles.badgeText}>{n}</Text>
-    </View>
-  );
-}
-
-// Liste d'activité ouverte depuis une des trois lignes du haut
-const ACT_ITEMS: Record<string, { who: string; img: number; text: string; time: string }[]> = {
-  followers: [
-    { who: 'binta.art', img: 41, text: 'a commencé à te suivre', time: '5 min' },
-    { who: 'leo.trn', img: 60, text: 'a commencé à te suivre', time: '1 h' },
-    { who: 'sofia.rose', img: 31, text: 'a commencé à te suivre', time: '3 h' },
-    { who: 'oumar.dk', img: 52, text: 'a commencé à te suivre', time: 'hier' },
-  ],
-  activity: [
-    { who: 'kofi_beats', img: 12, text: 'a aimé ta vidéo', time: '2 min' },
-    { who: 'fatou.k', img: 9, text: 'a commenté : « Trop drôle 😂 »', time: '10 min' },
-    { who: 'mariam.b', img: 20, text: 'a demandé à monter à ta Zembo Table', time: '1 h' },
-    { who: 'jules_92', img: 11, text: 'a partagé ta vidéo', time: '2 h' },
-    { who: 'nadia_m', img: 38, text: 't’a envoyé une Rose 🌹 pendant le live', time: 'hier' },
-  ],
-  system: [
-    { who: 'Zembo', img: 0, text: 'Ta Zembo Table d’hier a réuni 2 340 spectateurs, un record 🎉', time: 'hier' },
-    { who: 'Zembo', img: 0, text: 'Nouveau : choisis 2, 4, 6 ou 8 places pour ta table', time: '3 j' },
-  ],
-};
-
-function ActivityScreen({ item, onClose }: { item: (typeof ACTIVITY)[number] | null; onClose: () => void }) {
-  return (
-    <Modal visible={!!item} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaProvider>
-        <View style={[styles.root, { paddingTop: 8 }]}>
-          <View style={styles.header}>
-            <View style={{ width: 24 }} />
-            <Text style={styles.headerTitle}>{item?.title}</Text>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <Ionicons name="close" size={26} color={colors.text} />
-            </Pressable>
-          </View>
-          <ScrollView>
-            {(item ? ACT_ITEMS[item.id] : []).map((x, i) => (
-              <View key={i} style={styles.row}>
-                {x.img ? (
-                  <Image source={avatar(x.img)} style={styles.avatar} />
-                ) : (
-                  <LinearGradient colors={goldGradient} style={[styles.avatar, { alignItems: 'center', justifyContent: 'center' }]}>
-                    <Text style={{ color: colors.bg, fontWeight: '900', fontSize: 22 }}>Z</Text>
-                  </LinearGradient>
-                )}
-                <Text style={[styles.rowSub, { flex: 1, color: colors.text, fontSize: 14 }]}>
-                  <Text style={{ fontWeight: '800' }}>{x.who} </Text>
-                  {x.text} <Text style={{ color: colors.textFaint }}>· {x.time}</Text>
-                </Text>
-              </View>
-            ))}
-          </ScrollView>
         </View>
-      </SafeAreaProvider>
-    </Modal>
+      ) : !mine ? (
+        <ActivityIndicator color={colors.gold} style={{ marginTop: 40 }} />
+      ) : (
+        <FlatList
+          data={items}
+          keyExtractor={(a) => a.id}
+          contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Ionicons name="notifications-outline" size={44} color={colors.gold} />
+              <Text style={styles.emptyTitle}>Rien pour l’instant</Text>
+              <Text style={styles.emptyText}>Les j’aime, commentaires et nouveaux abonnés apparaîtront ici.</Text>
+            </View>
+          }
+          renderItem={({ item: a }) => (
+            <Pressable style={[styles.row, !a.read && styles.rowUnread]} onPress={() => void open(a)} disabled={a.kind === 'zembo'}>
+              {a.kind === 'zembo' ? (
+                <LinearGradient colors={goldGradient} style={styles.zembo}>
+                  <Ionicons name="shield-checkmark" size={22} color={colors.bg} />
+                </LinearGradient>
+              ) : (
+                <Initial name={a.pseudo} size={46} />
+              )}
+              <View style={styles.rowBody}>
+                {a.kind === 'zembo' ? (
+                  <>
+                    <Text style={styles.rowTitle}>{a.pseudo}</Text>
+                    <Text style={styles.rowSub} numberOfLines={3}>
+                      {a.text}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={styles.rowSub} numberOfLines={3}>
+                    <Text style={styles.rowTitle}>@{a.pseudo} </Text>
+                    {LINE[a.kind]}
+                    {a.kind === 'comment' && a.text ? ` : « ${a.text} »` : ''}
+                  </Text>
+                )}
+                <Text style={styles.time}>{ago(a.at)}</Text>
+              </View>
+              {!a.read && <View style={styles.dot} />}
+            </Pressable>
+          )}
+        />
+      )}
+
+      <VideoViewer posts={viewer ?? []} start={viewer ? 0 : null} onClose={() => setViewer(null)} />
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 },
-  headerTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  stories: { paddingHorizontal: 14, gap: 16, paddingVertical: 10 },
-  story: { width: 64, alignItems: 'center' },
-  storyAvatar: { width: 62, height: 62, borderRadius: 31, borderWidth: 1.5, borderColor: colors.border },
-  storyPlus: {
-    position: 'absolute',
-    right: -1,
-    bottom: -1,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.bg,
-  },
-  storyName: { color: colors.textDim, fontSize: 12, marginTop: 5 },
-  online: {
-    position: 'absolute',
-    right: 2,
-    bottom: 2,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#3CCB6C',
-    borderWidth: 2.5,
-    borderColor: colors.bg,
-  },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 9 },
-  actIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
-  avatar: { width: 52, height: 52, borderRadius: 26 },
+  header: { alignItems: 'center', paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  headerTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
+  rowUnread: { backgroundColor: 'rgba(212,175,55,0.06)' },
   rowBody: { flex: 1 },
-  rowTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  rowSub: { color: colors.textDim, fontSize: 13, marginTop: 2 },
-  rowSubUnread: { color: colors.text, fontWeight: '600' },
-  sectionTitle: { color: colors.textDim, fontSize: 13, fontWeight: '700', paddingHorizontal: 14, marginTop: 14, marginBottom: 2 },
-  badge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: colors.bg, fontSize: 11, fontWeight: '900' },
+  rowTitle: { color: colors.text, fontSize: 14.5, fontWeight: '800' },
+  rowSub: { color: colors.textDim, fontSize: 14, lineHeight: 19 },
+  time: { color: colors.textFaint, fontSize: 12, marginTop: 3 },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.gold },
+  zembo: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40, paddingVertical: 60 },
+  emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 14, textAlign: 'center' },
+  emptyText: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: 8, textAlign: 'center' },
+  cta: { height: 46, paddingHorizontal: 28, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { color: '#1D1405', fontSize: 15, fontWeight: '900' },
 });

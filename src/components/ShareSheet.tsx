@@ -1,49 +1,55 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
+import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
-import { CONTACTS, type Post } from '../data/feed';
+import type { Post } from '../data/feed';
+import { setSaved } from '../post/social';
+import { auth } from '../lib/firebase';
 import { usePostActions } from '../post/sounds';
 import { useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 
 type Icon = keyof typeof Ionicons.glyphMap;
 
-const APPS: { label: string; icon: Icon; bg: string }[] = [
-  { label: 'Copier le lien', icon: 'link', bg: colors.gold },
-  { label: 'WhatsApp', icon: 'logo-whatsapp', bg: '#25D366' },
-  { label: 'SMS', icon: 'chatbubble', bg: '#34C759' },
-  { label: 'Facebook', icon: 'logo-facebook', bg: '#1877F2' },
-  { label: 'Instagram', icon: 'logo-instagram', bg: '#C13584' },
-  { label: 'Snapchat', icon: 'logo-snapchat', bg: '#FFFC00' },
-  { label: 'E-mail', icon: 'mail', bg: '#5E5CE6' },
+// partager hors de Zembo : la feuille de partage du téléphone (WhatsApp, SMS, Instagram…)
+const APPS: { label: string; icon: Icon; bg: string; id: 'share' | 'whatsapp' }[] = [
+  { label: 'WhatsApp', icon: 'logo-whatsapp', bg: '#25D366', id: 'whatsapp' },
+  { label: 'Partager via…', icon: 'share-outline', bg: colors.gold, id: 'share' },
 ];
 
-type ActionId = 'duo' | 'sound' | 'report' | 'block';
-const ACTIONS: { label: string; icon: Icon; id?: ActionId }[] = [
+type ActionId = 'duo' | 'sound' | 'save' | 'report' | 'block';
+const ACTIONS: { label: string; icon: Icon; id: ActionId }[] = [
   { label: 'Duo', icon: 'copy-outline', id: 'duo' },
   { label: 'Utiliser ce son', icon: 'musical-notes-outline', id: 'sound' },
+  { label: 'Enregistrer', icon: 'bookmark-outline', id: 'save' },
   { label: 'Signaler', icon: 'flag-outline', id: 'report' },
   { label: 'Bloquer', icon: 'ban-outline', id: 'block' },
-  { label: 'Pas intéressé', icon: 'heart-dislike-outline' },
-  { label: 'Enregistrer la vidéo', icon: 'download-outline' },
-  { label: 'Collage', icon: 'cut-outline' },
-  { label: 'Favoris', icon: 'bookmark-outline' },
-  { label: 'Fond d\'écran', icon: 'phone-portrait-outline' },
 ];
+
+/** Texte partagé : qui, et le lien de la vidéo ou de la photo */
+const shareText = (p: Post) => `Regarde ${p.kind === 'photo' ? 'cette photo' : 'cette vidéo'} de @${p.user.handle} sur Zembo 🎬${p.video?.startsWith('http') ? `\n${p.video}` : ''}`;
 
 // Panneau « Partager »
 export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { startDuo, openSound } = usePostActions();
   const safety = useSafety();
-  const { user } = useSession();
+  const { user, requireAuth } = useSession();
   const isVideo = post?.kind === 'video';
   // « Bloquer » : seulement pour la publication d'un vrai membre, pas la mienne
   const canBlock = !!post?.uid && post.uid !== user?.uid;
   const shown = ACTIONS.filter((a) => (a.id === 'duo' || a.id === 'sound' ? isVideo : a.id === 'block' ? canBlock : true));
   // le panneau se ferme d'abord, puis la caméra (Duo), la page du son ou la fenêtre de signalement s'ouvre
+  const shareOut = (id: 'share' | 'whatsapp') => {
+    if (!post) return;
+    const text = shareText(post);
+    onClose();
+    setTimeout(() => {
+      if (id === 'whatsapp')
+        Linking.openURL(`whatsapp://send?text=${encodeURIComponent(text)}`).catch(() => void Share.share({ message: text }).catch(() => {}));
+      else void Share.share({ message: text }).catch(() => {});
+    }, 450);
+  };
   const act = (id?: ActionId) => {
     if (!post || !id) return;
     const p = post;
@@ -53,6 +59,10 @@ export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () =
       else if (id === 'sound') openSound(p);
       else if (id === 'report') safety.report({ type: 'post', ref: p.id, uid: p.uid, pseudo: p.user.handle, text: p.caption });
       else if (id === 'block' && p.uid) safety.block(p.uid, p.user.handle);
+      else if (id === 'save' && p.uid) requireAuth('Connecte-toi pour enregistrer.', () => {
+          const u = auth.currentUser?.uid;
+          if (u) void setSaved(u, p.id, true).catch(() => {});
+        });
     }, 450);
   };
   return (
@@ -60,26 +70,14 @@ export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () =
       <Pressable style={{ flex: 1 }} onPress={onClose} />
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 6 }]}>
         <View style={styles.grabber} />
-        <Text style={styles.title}>Envoyer à</Text>
+        <Text style={styles.title}>Partager</Text>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-          {CONTACTS.map((c) => (
-            <Pressable key={c.name} style={styles.cell}>
-              <Image source={c.avatar} style={styles.contact} />
-              <Text style={styles.cellLabel} numberOfLines={1}>
-                {c.name}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        <View style={styles.sep} />
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {APPS.map((a) => (
-            <Pressable key={a.label} style={styles.cell}>
+            <Pressable key={a.label} style={styles.cell} onPress={() => shareOut(a.id)}>
               <View style={[styles.circle, { backgroundColor: a.bg }]}>
-                <Ionicons name={a.icon} size={26} color={a.bg === '#FFFC00' || a.bg === colors.gold ? colors.bg : '#fff'} />
+                <Ionicons name={a.icon} size={26} color={a.bg === colors.gold ? colors.bg : '#fff'} />
               </View>
               <Text style={styles.cellLabel} numberOfLines={2}>
                 {a.label}

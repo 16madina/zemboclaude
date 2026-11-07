@@ -210,6 +210,15 @@ async function notify(uids, { title, body, data }) {
   return { people: new Set(messages.map((m) => m.uid)).size, phones: messages.length };
 }
 
+/** Une ligne dans l'onglet Activité de quelqu'un (users/{uid}/activity) */
+async function addActivity(uid, a) {
+  if (!uid || uid === a.from) return;
+  await getFirestore()
+    .collection(`users/${uid}/activity`)
+    .add({ ...a, read: false, createdAt: FieldValue.serverTimestamp() })
+    .catch((err) => console.warn('activity', err.message));
+}
+
 /** Ajoute n au compteur d'une publication (et au total de j'aime de son auteur) */
 async function bumpPost(postId, field, n) {
   const db = getFirestore();
@@ -235,6 +244,7 @@ exports.likeAdded = onDocumentCreated(on('posts/{postId}/likes/{uid}'), async (e
   // aimer / ne plus aimer en boucle n'envoie qu'une notification par jour
   if (owner && (await withinRate(`${e.params.uid}_like_${e.params.postId}`, 1, 86_400))) {
     const who = await pseudoOf(e.params.uid);
+    await addActivity(owner, { kind: 'like', from: e.params.uid, pseudo: who, postId: e.params.postId });
     await notify([owner], { title: 'Zembo', body: `@${who} a aimé ta publication ❤️`, data: { kind: 'like', postId: e.params.postId } });
   }
 });
@@ -251,6 +261,7 @@ exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), as
   const owner = await ownerOf(e.params.postId, c.uid);
   if (owner) {
     const text = clean.slice(0, 90);
+    await addActivity(owner, { kind: 'comment', from: c.uid, pseudo: c.pseudo || '', text, postId: e.params.postId });
     await notify([owner], { title: `@${c.pseudo || 'Quelqu’un'} a commenté`, body: text, data: { kind: 'comment', postId: e.params.postId } });
   }
 });
@@ -272,6 +283,7 @@ exports.followAdded = onDocumentCreated(on('users/{uid}/followers/{fid}'), async
   // s'abonner / se désabonner en boucle n'envoie qu'une notification par jour
   if (!(await withinRate(`${e.params.fid}_follow_${e.params.uid}`, 1, 86_400))) return;
   const who = await pseudoOf(e.params.fid);
+  await addActivity(e.params.uid, { kind: 'follow', from: e.params.fid, pseudo: who });
   await notify([e.params.uid], { title: 'Nouvel abonné', body: `@${who} te suit maintenant`, data: { kind: 'follow', uid: e.params.fid } });
 });
 exports.followRemoved = onDocumentDeleted(on('users/{uid}/followers/{fid}'), (e) => bumpFollow(e.params.uid, e.params.fid, -1));
@@ -368,6 +380,20 @@ exports.reportAdded = onDocumentCreated(on('reports/{rid}'), async (e) => {
   const r = e.data?.data() || {};
   if (!r.by || r.by === 'zembo-auto') return;
   if (!(await withinRate(`${r.by}_report`, 10, 3600))) await e.data.ref.update({ status: 'spam' });
+});
+
+/** Message à l'équipe (Aide et contact) : 5 par heure au plus ; l'administration est prévenue sur son téléphone */
+exports.supportAdded = onDocumentCreated(on('support/{sid}'), async (e) => {
+  const m = e.data?.data() || {};
+  if (m.uid && !(await withinRate(`${m.uid}_support`, 5, 3600))) {
+    await e.data.ref.update({ status: 'spam' });
+    return;
+  }
+  const admins = await getFirestore().collection('users').where('email', 'in', ADMIN_EMAILS).select().get();
+  await notify(
+    admins.docs.map((d) => d.id),
+    { title: `Aide · @${m.pseudo || 'quelqu’un'}`, body: String(m.text || '').slice(0, 120), data: { kind: 'support' } },
+  );
 });
 
 /** Lancers sur la Table : 20 par minute au plus */

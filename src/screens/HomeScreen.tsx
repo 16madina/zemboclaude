@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { FlatList, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
-import { EXPLORE_FEED, FEED, FOLLOWING_FEED, type Post } from '../data/feed';
+import type { Post } from '../data/feed';
 import { VideoPost } from '../components/VideoPost';
 import { TopTabs, type FeedTab } from '../components/TopTabs';
 import { CommentsSheet } from '../components/CommentsSheet';
 import { ShareSheet } from '../components/ShareSheet';
-import { LiveScreen } from './LiveScreen';
 import { useFeedPosts } from '../post/posts';
 import { useFollowingFeed } from '../post/social';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
@@ -14,7 +14,6 @@ import { useSession } from '../lib/session';
 import { PostActionsHost } from '../post/PostActionsHost';
 import { useOnAirLives, type OnAirLive } from '../live/onair';
 import { LiveFeedCard } from '../live/LiveFeedCard';
-import { DEMO_LIVES } from '../live/demoLives';
 import { LiveSwiper } from '../live/LiveSwiper';
 
 /** Un live en cours présenté comme une carte du fil */
@@ -57,7 +56,7 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const [active, setActive] = useState(0);
   const [commentsFor, setCommentsFor] = useState<Post | null>(null);
   const [shareFor, setShareFor] = useState<Post | null>(null);
-  const [live, setLive] = useState<Post | null>(null);
+  const [noLive, setNoLive] = useState(false);
 
   const real = useFeedPosts();
   const { user, requireAuth } = useSession();
@@ -65,8 +64,7 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const onAir = useOnAirLives();
   // La liste des lives du fil ne change que tout en haut : plus bas, un live qui commence ou se
   // termine décalerait la vidéo qu'on regarde. Les chiffres (spectateurs, titre) restent à jour.
-  // (suivis des lives d'exemple, retirés avant le lancement comme les vidéos d'exemple)
-  const others = useMemo(() => [...onAir.filter((l) => l.uid !== user?.uid), ...DEMO_LIVES], [onAir, user?.uid]);
+  const others = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
   const [shownRooms, setShownRooms] = useState<string[]>([]);
   const atTop = active === 0;
   useEffect(() => {
@@ -89,7 +87,6 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const openRealLive = useCallback(
     (l: OnAirLive) => {
       const i = Math.max(0, swipeList.findIndex((x) => x.room === l.room));
-      if (l.demo) return setSwipeAt(i);
       requireAuth('Connecte-toi pour regarder le live.', () => setSwipeAt(i));
     },
     [requireAuth, swipeList],
@@ -99,14 +96,14 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
   const [tagOf, setTagOf] = useState(false);
   const openProfile = useCallback((p: Post) => p.uid && setProfileOf({ uid: p.uid, pseudo: p.user.handle, name: p.user.name }), []);
   const listRef = useRef<FlatList<Post>>(null);
-  // les vraies publications des membres passent en premier, puis les exemples (retirés avant le lancement)
+  // Pour toi : les plus récentes ; Explorer : les plus aimées ; Abonnements : les membres que je suis
   const data = useMemo(
     () =>
       tab === 'foryou'
-        ? withLives([...real, ...FEED], lives)
+        ? withLives(real, lives)
         : tab === 'explore'
-          ? withLives([...real, ...EXPLORE_FEED], lives)
-          : [...followed, ...FOLLOWING_FEED],
+          ? withLives([...real].sort((a, b) => b.likes - a.likes), lives)
+          : followed,
     [tab, real, followed, lives],
   );
 
@@ -117,7 +114,7 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
     setActive(0);
     requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
   }, [jumpTop]);
-  const playing = focused && !live && swipeAt === null && !profileOf && !tagOf;
+  const playing = focused && swipeAt === null && !profileOf && !tagOf;
 
   const changeTab = (t: FeedTab) => {
     setTab(t);
@@ -134,8 +131,13 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
 
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
   const openShare = useCallback((p: Post) => setShareFor(p), []);
-  const openLive = useCallback((p: Post) => setLive(p), []);
-  const firstLive = useMemo(() => FEED.find((p) => p.kind === 'live') ?? null, []);
+  const openLive = useCallback((p: Post) => p.onAir && openRealLive(p.onAir), [openRealLive]);
+  // bouton LIVE en haut : le premier live en cours, sinon un petit message
+  const goLive = () => {
+    if (swipeList[0]) return openRealLive(swipeList[0]);
+    setNoLive(true);
+    setTimeout(() => setNoLive(false), 2600);
+  };
 
   return (
     <PostActionsHost onBusy={setTagOf}>
@@ -177,20 +179,29 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
           maxToRenderPerBatch={2}
           windowSize={3}
           removeClippedSubviews
+          ListEmptyComponent={
+            <View style={[styles.empty, { height }]}>
+              <Ionicons name={tab === 'following' ? 'people-outline' : 'videocam-outline'} size={44} color={colors.gold} />
+              <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : 'Pas encore de vidéos'}</Text>
+              <Text style={styles.emptyText}>
+                {tab === 'following'
+                  ? 'Abonne-toi à des membres pour voir leurs vidéos ici.'
+                  : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
+              </Text>
+            </View>
+          }
         />
       )}
 
-      <TopTabs value={tab} onChange={changeTab} onLive={() => (swipeList[0] ? openRealLive(swipeList[0]) : setLive(firstLive))} />
+      <TopTabs value={tab} onChange={changeTab} onLive={goLive} />
+      {noLive && (
+        <View style={styles.toast} pointerEvents="none">
+          <Text style={styles.toastText}>Aucun live en ce moment. Lance le tien avec le bouton + !</Text>
+        </View>
+      )}
 
       <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
       <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
-      <LiveScreen
-        post={live}
-        onClose={() => {
-          setHushed(true);
-          setLive(null);
-        }}
-      />
       <LiveSwiper
         lives={swipeList}
         start={swipeAt}
@@ -207,4 +218,19 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  empty: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
+  emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 14, textAlign: 'center' },
+  emptyText: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: 8, textAlign: 'center' },
+  toast: {
+    position: 'absolute',
+    top: 110,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: 'rgba(20,16,10,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.4)',
+  },
+  toastText: { color: colors.text, fontSize: 13, fontWeight: '700' },
 });

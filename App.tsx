@@ -17,6 +17,7 @@ import { WorldProvider } from './src/world/store';
 import { SessionProvider, useSession } from './src/lib/session';
 import { SafetyProvider } from './src/lib/safety';
 import { NoticeGate } from './src/lib/notices';
+import { AgeGate } from './src/components/AgeGate';
 import { AuthGate } from './src/auth/AuthScreen';
 import { WorldRoom } from './src/world/WorldRoom';
 import { TalkShowPicker } from './src/talk/TalkShowPicker';
@@ -40,6 +41,7 @@ export default function App() {
             <Main />
             <AuthGate />
             <NoticeGate />
+            <AgeGate />
           </WorldProvider>
         </SafetyProvider>
       </SessionProvider>
@@ -104,7 +106,7 @@ function Main() {
           )}
           <View style={page('inbox')} pointerEvents={tab === 'inbox' ? 'auto' : 'none'}>
             {/* toujours monté pour tenir le badge des messages à jour */}
-            <InboxScreen onUnread={onUnread} />
+            <InboxScreen onUnread={onUnread} focused={tab === 'inbox'} />
           </View>
           {visited.profile && (
             <View style={page('profile')}>

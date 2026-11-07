@@ -18,7 +18,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { arrayRemove, arrayUnion, collection, doc, limit, onSnapshot, orderBy, query, setDoc, Timestamp } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { colors, goldGradient } from '../theme';
 import { db } from '../lib/firebase';
 import { scan } from '../lib/moderation';
@@ -26,11 +26,12 @@ import { adminAction, getOverview, getUsers, sendPush, stopLive, type AdminActio
 
 // Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
 
-type Tab = 'home' | 'push' | 'reports' | 'users' | 'messages' | 'filter';
+type Tab = 'home' | 'push' | 'reports' | 'support' | 'users' | 'messages' | 'filter';
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
   { id: 'push', label: 'Notifications', icon: 'notifications' },
   { id: 'reports', label: 'Signalements', icon: 'flag' },
+  { id: 'support', label: 'Aide', icon: 'help-buoy' },
   { id: 'users', label: 'Utilisateurs', icon: 'people' },
   { id: 'messages', label: 'Message dans l’app', icon: 'megaphone' },
   { id: 'filter', label: 'Filtre', icon: 'shield-checkmark' },
@@ -190,6 +191,7 @@ function Body({ onClose }: { onClose: () => void }) {
         {tab === 'home' && <Home />}
         {tab === 'push' && <Push />}
         {tab === 'reports' && <Reports onUser={userActions} setSheet={setSheet} />}
+        {tab === 'support' && <Support onUser={userActions} setSheet={setSheet} setCompose={setCompose} />}
         {tab === 'users' && <Users onUser={userActions} />}
         {tab === 'messages' && <Messages />}
         {tab === 'filter' && <Filter />}
@@ -728,6 +730,113 @@ function Messages() {
         </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+// ── Aide : messages envoyés depuis « Aide et contact » ──
+const TOPIC: Record<string, string> = { bug: '🐞 Problème technique', account: '👤 Compte', safety: '🛡 Sécurité', idea: '💡 Suggestion', other: '💬 Autre' };
+type SupportMsg = { id: string; uid: string; pseudo: string; email: string; topic: string; text: string; platform: string; status: string; createdAt: number };
+
+function Support({
+  onUser,
+  setSheet,
+  setCompose,
+}: {
+  onUser: (u: { uid: string; pseudo: string }) => void;
+  setSheet: (s: Sheet) => void;
+  setCompose: (c: Compose) => void;
+}) {
+  const [items, setItems] = useState<SupportMsg[] | null>(null);
+  const [showDone, setShowDone] = useState(false);
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, 'support'), orderBy('createdAt', 'desc'), limit(150)),
+        (snap) =>
+          setItems(
+            snap.docs.map((d) => {
+              const x = d.data();
+              return {
+                id: d.id,
+                uid: String(x.uid ?? ''),
+                pseudo: String(x.pseudo ?? ''),
+                email: String(x.email ?? ''),
+                topic: String(x.topic ?? 'other'),
+                text: String(x.text ?? ''),
+                platform: String(x.platform ?? ''),
+                status: String(x.status ?? 'open'),
+                createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : 0,
+              };
+            }),
+          ),
+        () => setItems([]),
+      ),
+    [],
+  );
+  const mark = (m: SupportMsg, status: string) => updateDoc(doc(db, 'support', m.id), { status, answeredAt: serverTimestamp() }).catch(() => {});
+  const act = (m: SupportMsg) => {
+    const who = m.pseudo ? `@${m.pseudo}` : 'cette personne';
+    setSheet({
+      title: `${TOPIC[m.topic] ?? m.topic} · ${who}`,
+      items: [
+        {
+          label: '✉️ Répondre dans l’app',
+          onPress: () =>
+            setTimeout(
+              () =>
+                setCompose({
+                  title: `Répondre à ${who}`,
+                  sub: 'La réponse s’affiche dans son app, avec une notification.',
+                  placeholder: 'Bonjour, merci pour ton message…',
+                  send: async (_t, text) => {
+                    const ok = await run({ action: 'message', uid: m.uid, title: 'Réponse de l’équipe Zembo', text }, `Réponse envoyée à ${who}.`);
+                    if (ok) await mark(m, 'answered');
+                    return ok;
+                  },
+                }),
+              350,
+            ),
+        },
+        ...(m.status === 'open' ? [{ label: '✓ Marquer comme traité', onPress: () => void mark(m, 'done') }] : []),
+        { label: `👤 Agir sur ${who}…`, onPress: () => setTimeout(() => onUser({ uid: m.uid, pseudo: m.pseudo }), 350) },
+      ],
+    });
+  };
+  if (!items) return <ActivityIndicator color={colors.gold} style={{ marginTop: 40 }} />;
+  const shown = items.filter((m) => (showDone ? m.status !== 'open' : m.status === 'open'));
+  return (
+    <FlatList
+      data={shown}
+      keyExtractor={(m) => m.id}
+      contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+      ListHeaderComponent={
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>{showDone ? 'Messages traités' : `${shown.length} à traiter`}</Text>
+          <Pressable onPress={() => setShowDone((v) => !v)} hitSlop={8}>
+            <Text style={styles.link}>{showDone ? 'Voir à traiter' : 'Voir traités'}</Text>
+          </Pressable>
+        </View>
+      }
+      ListEmptyComponent={<Text style={styles.empty}>{showDone ? 'Aucun message traité.' : 'Aucun message en attente 🎉'}</Text>}
+      renderItem={({ item: m }) => (
+        <Pressable onPress={() => act(m)} style={styles.report}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.reportReason}>{TOPIC[m.topic] ?? m.topic}</Text>
+            <Text style={styles.reportDate}>{date(m.createdAt)}</Text>
+          </View>
+          <Text style={styles.reportType}>
+            @{m.pseudo || '—'}
+            {m.email ? ` · ${m.email}` : ''}
+          </Text>
+          <Text style={[styles.quote, { fontStyle: 'normal' }]}>{m.text}</Text>
+          <Text style={styles.details}>
+            {m.platform}
+            {m.status === 'answered' ? ' · ✓ répondu' : m.status === 'spam' ? ' · abus (trop de messages)' : ''}
+          </Text>
+          <Text style={styles.tapHint}>Toucher pour répondre</Text>
+        </Pressable>
+      )}
+    />
   );
 }
 

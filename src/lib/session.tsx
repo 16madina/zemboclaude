@@ -15,12 +15,13 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { googleIdToken, googleRevoke, googleSignOut } from './google';
 import { appleSignIn } from './apple';
 import { forgetPushToken } from './push';
 import { badName } from './moderation';
+import { ageOf, MIN_AGE } from './age';
 
 // Compte Zembo (Firebase Auth) + fiche utilisateur (Firestore : users/{uid})
 
@@ -32,13 +33,15 @@ export type ZemboProfile = {
   email: string;
   pays: string;
   telephone: string;
+  /** date de naissance « AAAA-MM-JJ » (Zembo : 18 ans et plus) */
+  naissance?: string;
   /** suspendu par l'administration */
   banned?: boolean;
 };
 
 // MODE TEST : permet d'entrer dans l'app sans compte, pour essayer.
 // À mettre sur false avant la mise en ligne sur l'App Store.
-export const TEST_MODE = true;
+export const TEST_MODE = false;
 
 const GUEST_PROFILE: ZemboProfile = { uid: 'invite', nom: 'Test', prenom: 'Invité', pseudo: 'invite', email: '', pays: '', telephone: '' };
 
@@ -67,6 +70,8 @@ type Ctx = {
   deleteAccount: (password?: string) => Promise<void>;
   /** Comment le compte se connecte : 'apple.com', 'google.com' ou 'password' */
   provider: string | null;
+  /** Membres inscrits avant la date de naissance : on la demande une fois (« AAAA-MM-JJ ») */
+  setBirthdate: (iso: string) => Promise<void>;
   /** Ouvre l'écran de connexion si besoin, puis lance `then` une fois connecté */
   requireAuth: (reason: string, then?: () => void) => void;
   authPrompt: { reason: string } | null;
@@ -92,6 +97,8 @@ export function authError(e: unknown): string {
   if (msg === 'pseudo-pris') return 'Ce pseudo est déjà pris. Choisis-en un autre.';
   if (msg === 'pseudo-interdit') return 'Ce pseudo n’est pas autorisé sur Zembo. Choisis-en un autre.';
   if (msg === 'nom-interdit') return 'Ce prénom ou ce nom n’est pas autorisé sur Zembo.';
+  if (msg === 'naissance-manquante') return 'Indique ta date de naissance (JJ/MM/AAAA).';
+  if (msg === 'trop-jeune') return `Zembo est réservé aux ${MIN_AGE} ans et plus.`;
   if (code === 'google/unavailable') return 'Mets Zembo à jour pour te connecter avec Google.';
   if (code === 'google/no-token' || code === 'DEVELOPER_ERROR' || code === '10') return 'La connexion Google ne marche pas encore sur cette version. Utilise ton email.';
   if (code === 'apple/unavailable') return 'Mets Zembo à jour pour te connecter avec Apple.';
@@ -127,7 +134,10 @@ export function authError(e: unknown): string {
 }
 
 /** Pseudo, prénom et nom : pas d'insultes */
-function checkNames(d: { pseudo: string; prenom: string; nom: string }) {
+function checkNames(d: { pseudo: string; prenom: string; nom: string; naissance?: string }) {
+  // 18 ans et plus
+  if (!d.naissance || ageOf(d.naissance) === null) throw new Error('naissance-manquante');
+  if ((ageOf(d.naissance) ?? 0) < MIN_AGE) throw new Error('trop-jeune');
   const pseudo = normalizePseudo(d.pseudo);
   // les noms de l'équipe Zembo sont réservés (comme dans les règles Firebase)
   if (badName(pseudo) || /zembo|admin|modera|support|officiel|official|staff/.test(pseudo)) throw new Error('pseudo-interdit');
@@ -148,6 +158,7 @@ async function createProfile(uid: string, d: ProfileData & { email: string }) {
       email: d.email.trim(),
       pays: d.pays,
       telephone: d.telephone.trim(),
+      ...(d.naissance ? { naissance: d.naissance } : {}),
       createdAt: serverTimestamp(),
       // case cochée à l'inscription : conditions d'utilisation + politique de confidentialité
       termsAcceptedAt: serverTimestamp(),
@@ -283,6 +294,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await deleteUser(u);
   }, []);
 
+  const setBirthdate = useCallback(async (iso: string) => {
+    const u = auth.currentUser;
+    if (u) await updateDoc(doc(db, 'users', u.uid), { naissance: iso });
+  }, []);
+
   const requireAuth = useCallback((reason: string, then?: () => void) => {
     if ((auth.currentUser && !needsProfileRef.current) || guestRef.current) {
       then?.();
@@ -311,8 +327,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     needsProfileRef.current = needsProfile;
   }, [needsProfile]);
   const value = useMemo<Ctx>(
-    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, provider: user ? (user.providerData[0]?.providerId ?? 'password') : null, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
-    [user, shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, requireAuth, authPrompt, closeAuth, guest, enterGuest],
+    () => ({ user, profile: shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, setBirthdate, provider: user ? (user.providerData[0]?.providerId ?? 'password') : null, requireAuth, authPrompt, closeAuth, guest, enterGuest }),
+    [user, shownProfile, loading, signUp, signIn, signInGoogle, signInApple, nameHint, needsProfile, completeProfile, signOut, resetPassword, deleteAccount, setBirthdate, requireAuth, authPrompt, closeAuth, guest, enterGuest],
   );
   return <SessionCtx.Provider value={value}>{children}</SessionCtx.Provider>;
 }

@@ -1,56 +1,77 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { FEED, thumbOf, type Post } from '../data/feed';
-import { DISCOVER_POSTS, LIVE_NOW, SUGGESTED, TRENDING_TAGS } from '../data/social';
+import { thumbOf, type Post } from '../data/feed';
 import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
-import { LiveScreen } from './LiveScreen';
-import { HashtagPage } from '../post/HashtagPage';
-import { useTagSuggestions } from '../post/hashtags';
+import { PostActionsHost } from '../post/PostActionsHost';
+import { useOpenHashtag, type TagCount } from '../post/hashtags';
+import { useDiscoverPosts, useMemberByPseudo, useTagSearch, useTrendingTags, type FoundMember } from '../post/discover';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
+import { useOnAirLives, type OnAirLive } from '../live/onair';
+import { LiveSwiper } from '../live/LiveSwiper';
+import { Initial } from '../live/LiveViewer';
+import { normalizePseudo, useSession } from '../lib/session';
 
-// Onglet Découvrir : recherche, lives en cours, tendances et suggestions
+// Onglet Découvrir : recherche (pseudo exact, hashtags), lives en cours, tendances et dernières publications.
+// Uniquement des données réelles (Firestore).
 export function DiscoverScreen() {
+  // fournit la page d'un hashtag (useOpenHashtag)
+  return (
+    <PostActionsHost>
+      <Discover />
+    </PostActionsHost>
+  );
+}
+
+function Discover() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const { user, requireAuth } = useSession();
+  const openHashtag = useOpenHashtag();
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
-  const [tag, setTag] = useState<string | null>(null);
-  const [followed, setFollowed] = useState<Record<string, boolean>>({});
   const [viewer, setViewer] = useState<{ posts: Post[]; start: number } | null>(null);
-  const [live, setLive] = useState<Post | null>(null);
-  const [tagPage, setTagPage] = useState<string | null>(null);
-  // tendances : vrais hashtags les plus utilisés, puis les exemples
-  const trending = useTagSuggestions('');
-  const tagList = useMemo(() => [...new Set([...trending.map((t) => t.tag), ...TRENDING_TAGS])].slice(0, 14), [trending]);
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
+  const [swipeAt, setSwipeAt] = useState<number | null>(null);
 
-  const q = query.trim().toLowerCase().replace(/^#/, '');
-  const posts = useMemo(() => {
-    const filter = q || tag;
-    if (!filter) return DISCOVER_POSTS;
-    return DISCOVER_POSTS.filter((p) =>
-      [p.caption, p.user.handle, p.user.name, ...p.hashtags].some((s) => s.toLowerCase().includes(filter)),
-    );
-  }, [q, tag]);
-  const people = useMemo(
-    () => (q ? SUGGESTED.filter((s) => s.handle.includes(q) || s.name.toLowerCase().includes(q)) : []),
-    [q],
+  const { posts: recent, ready } = useDiscoverPosts(40);
+  const trending = useTrendingTags(10);
+  // les lives des autres membres (le mien s'ouvre depuis mon propre écran)
+  const onAir = useOnAirLives();
+  const lives = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
+
+  // recherche : « #mot » → hashtags ; « @pseudo » ou « pseudo » → membre au pseudo exact + hashtags
+  const raw = query.trim();
+  const q = raw.replace(/^[#@]/, '').toLowerCase();
+  const asPseudo = normalizePseudo(raw);
+  const pseudo = !raw.startsWith('#') && asPseudo === q ? asPseudo : '';
+  const member = useMemberByPseudo(pseudo);
+  const tagHits = useTagSearch(raw.startsWith('@') ? '' : q.replace(/\s+/g, ''));
+  const found = useMemo(
+    () => (q ? recent.filter((p) => [p.caption, p.user.handle, p.user.name, ...p.hashtags].some((s) => s.toLowerCase().includes(q))) : recent),
+    [q, recent],
   );
 
   const colW = (width - 12 * 2 - 8) / 2;
-  const left = posts.filter((_, i) => i % 2 === 0);
-  const right = posts.filter((_, i) => i % 2 === 1);
-  const open = (p: Post) => setViewer({ posts, start: posts.indexOf(p) });
-  const searching = focused || !!q;
-
-  const openLive = (l: (typeof LIVE_NOW)[number]) => {
-    const base = FEED.find((p) => p.kind === 'live')!;
-    setLive({ ...base, user: { handle: l.name.toLowerCase().replace(/\s/g, '.'), name: l.name, avatar: l.avatar }, liveTitle: l.title, viewers: l.viewers });
+  const left = found.filter((_, i) => i % 2 === 0);
+  const right = found.filter((_, i) => i % 2 === 1);
+  const open = (p: Post) => setViewer({ posts: found, start: found.indexOf(p) });
+  const openMember = (m: FoundMember) => setProfileOf({ uid: m.uid, pseudo: m.pseudo, name: m.pseudo });
+  const openLive = (l: OnAirLive) => {
+    const i = Math.max(
+      0,
+      lives.findIndex((x) => x.room === l.room),
+    );
+    requireAuth('Connecte-toi pour regarder le live.', () => setSwipeAt(i));
   };
+  const searching = focused || !!q;
+  const nothing = ready && !q && !recent.length && !lives.length && !trending.length;
+  const noResult = !!q && !member && !tagHits.length && !found.length;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6 }]}>
@@ -63,10 +84,12 @@ export function DiscoverScreen() {
             onChangeText={setQuery}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder="Rechercher sur Zembo"
+            placeholder="Rechercher un @pseudo ou un #hashtag"
             placeholderTextColor={colors.textFaint}
             style={styles.searchInput}
             returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
             selectionColor={colors.gold}
           />
           {!!query && (
@@ -75,7 +98,7 @@ export function DiscoverScreen() {
             </Pressable>
           )}
         </View>
-        {searching ? (
+        {searching && (
           <Pressable
             onPress={() => {
               setQuery('');
@@ -84,54 +107,51 @@ export function DiscoverScreen() {
           >
             <Text style={styles.cancel}>Annuler</Text>
           </Pressable>
-        ) : (
-          <Ionicons name="scan-outline" size={24} color={colors.text} />
         )}
       </View>
 
-      <ScrollView keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}
+        showsVerticalScrollIndicator={false}
+      >
         {!q && (
           <>
             {/* lives en cours */}
-            <SectionTitle title="En direct maintenant" icon="radio" />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.liveRow}>
-              {LIVE_NOW.map((l) => (
-                <Pressable key={l.name} onPress={() => openLive(l)} style={styles.liveItem}>
-                  <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.liveRing}>
-                    <View style={styles.liveInner}>
-                      <Image source={l.avatar} style={styles.liveAvatar} />
-                    </View>
-                  </LinearGradient>
-                  <LinearGradient colors={goldGradient} style={styles.liveTag}>
-                    <Text style={styles.liveTagText}>{l.table ? 'TABLE' : 'LIVE'}</Text>
-                  </LinearGradient>
-                  <Text style={styles.liveName} numberOfLines={1}>
-                    {l.name}
-                  </Text>
-                  <Text style={styles.liveViewers}>{formatCount(l.viewers)} 👁</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-
-            {/* hashtags tendance */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tags}>
-              {tagList.map((t) => {
-                const on = tag === t;
-                return (
-                  <Pressable key={t} onPress={() => setTagPage(t)} style={[styles.tag, on && styles.tagOn]}>
-                    <Text style={[styles.tagText, on && styles.tagTextOn]}>#{t}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {/* suggestions de comptes */}
-            {!tag && (
+            {lives.length > 0 && (
               <>
-                <SectionTitle title="Suggestions pour toi" icon="sparkles" />
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.suggestRow}>
-                  {SUGGESTED.map((s) => (
-                    <UserCard key={s.handle} user={s} followed={!!followed[s.handle]} onFollow={() => setFollowed((f) => ({ ...f, [s.handle]: !f[s.handle] }))} />
+                <SectionTitle title="En direct" icon="radio" />
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.liveRow}>
+                  {lives.map((l) => (
+                    <Pressable key={l.room} onPress={() => openLive(l)} style={styles.liveItem}>
+                      <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.liveRing}>
+                        <View style={styles.liveInner}>
+                          <Initial name={l.name || l.pseudo} size={57} />
+                        </View>
+                      </LinearGradient>
+                      <LinearGradient colors={goldGradient} style={styles.liveTag}>
+                        <Text style={styles.liveTagText}>{l.format === 'table' ? 'TABLE' : 'LIVE'}</Text>
+                      </LinearGradient>
+                      <Text style={styles.liveName} numberOfLines={1}>
+                        {l.pseudo || l.name}
+                      </Text>
+                      <Text style={styles.liveViewers} numberOfLines={1}>
+                        {formatCount(l.viewers)} 👁
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+
+            {/* hashtags les plus utilisés */}
+            {trending.length > 0 && (
+              <>
+                <SectionTitle title="Tendances" icon="flame" />
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tags}>
+                  {trending.map((t) => (
+                    <TagChip key={t.tag} t={t} onPress={() => openHashtag(t.tag)} />
                   ))}
                 </ScrollView>
               </>
@@ -139,45 +159,77 @@ export function DiscoverScreen() {
           </>
         )}
 
-        {/* comptes trouvés */}
-        {people.length > 0 && (
+        {/* membre trouvé (pseudo exact) */}
+        {!!q && member && (
           <>
             <SectionTitle title="Comptes" icon="person" />
-            {people.map((s) => (
-              <View key={s.handle} style={styles.personRow}>
-                <Image source={s.avatar} style={styles.personAvatar} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.personName}>{s.name}</Text>
-                  <Text style={styles.personHandle}>@{s.handle}</Text>
-                </View>
-                <FollowButton on={!!followed[s.handle]} onPress={() => setFollowed((f) => ({ ...f, [s.handle]: !f[s.handle] }))} />
+            <Pressable onPress={() => openMember(member)} style={styles.personRow}>
+              <Initial name={member.pseudo} size={48} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.personName}>@{member.pseudo}</Text>
+                <Text style={styles.personHandle}>Voir le profil</Text>
               </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+            </Pressable>
+          </>
+        )}
+
+        {/* hashtags trouvés */}
+        {!!q && tagHits.length > 0 && (
+          <>
+            <SectionTitle title="Hashtags" icon="pricetag" />
+            {tagHits.map((t) => (
+              <Pressable key={t.tag} onPress={() => openHashtag(t.tag)} style={styles.personRow}>
+                <View style={styles.tagIcon}>
+                  <Text style={styles.tagIconText}>#</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.personName}>#{t.tag}</Text>
+                  <Text style={styles.personHandle}>
+                    {formatCount(t.count)} publication{t.count > 1 ? 's' : ''}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+              </Pressable>
             ))}
           </>
         )}
 
-        <SectionTitle title={q ? 'Vidéos' : tag ? `#${tag}` : 'Tendances'} icon={q ? 'play' : 'flame'} />
-        {posts.length === 0 ? (
-          <Text style={styles.empty}>Aucun résultat pour « {query} »</Text>
-        ) : (
-          <View style={styles.grid}>
-            <View style={{ width: colW, gap: 8 }}>
-              {left.map((p, i) => (
-                <VideoCard key={p.id} post={p} w={colW} tall={i % 2 === 0} onPress={() => open(p)} />
-              ))}
+        {/* dernières publications (ou celles qui correspondent à la recherche) */}
+        {found.length > 0 && (
+          <>
+            <SectionTitle title={q ? 'Publications' : 'Nouveautés'} icon={q ? 'play' : 'sparkles'} />
+            <View style={styles.grid}>
+              <View style={{ width: colW, gap: 8 }}>
+                {left.map((p, i) => (
+                  <VideoCard key={p.id} post={p} w={colW} tall={i % 2 === 0} onPress={() => open(p)} />
+                ))}
+              </View>
+              <View style={{ width: colW, gap: 8 }}>
+                {right.map((p, i) => (
+                  <VideoCard key={p.id} post={p} w={colW} tall={i % 2 === 1} onPress={() => open(p)} />
+                ))}
+              </View>
             </View>
-            <View style={{ width: colW, gap: 8 }}>
-              {right.map((p, i) => (
-                <VideoCard key={p.id} post={p} w={colW} tall={i % 2 === 1} onPress={() => open(p)} />
-              ))}
-            </View>
+          </>
+        )}
+
+        {!ready && !q && !lives.length && !trending.length && <ActivityIndicator color={colors.gold} style={{ marginTop: 60 }} />}
+        {noResult && <Text style={styles.noResult}>Aucun résultat pour « {raw} »</Text>}
+        {nothing && (
+          <View style={styles.empty}>
+            <LinearGradient colors={goldGradient} style={styles.emptyIcon}>
+              <Ionicons name="compass" size={34} color={colors.bg} />
+            </LinearGradient>
+            <Text style={styles.emptyTitle}>Rien à découvrir pour l’instant</Text>
+            <Text style={styles.emptyText}>Publie la première vidéo et lance la communauté Zembo !</Text>
           </View>
         )}
       </ScrollView>
 
       <VideoViewer posts={viewer?.posts ?? []} start={viewer?.start ?? null} onClose={() => setViewer(null)} />
-      <LiveScreen post={live} onClose={() => setLive(null)} />
-      <HashtagPage tag={tagPage} onClose={() => setTagPage(null)} />
+      <LiveSwiper lives={lives} start={swipeAt} onClose={() => setSwipeAt(null)} />
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
     </View>
   );
 }
@@ -191,22 +243,39 @@ function SectionTitle({ title, icon }: { title: string; icon: keyof typeof Ionic
   );
 }
 
+function TagChip({ t, onPress }: { t: TagCount; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={styles.tag}>
+      <Text style={styles.tagText}>#{t.tag}</Text>
+      <Text style={styles.tagCount}>{formatCount(t.count)}</Text>
+    </Pressable>
+  );
+}
+
 function VideoCard({ post, w, tall, onPress }: { post: Post; w: number; tall: boolean; onPress: () => void }) {
+  // légende vide : on montre les hashtags
+  const text = post.caption || post.hashtags.map((h) => `#${h}`).join(' ');
   return (
     <Pressable onPress={onPress} style={styles.card}>
       <View>
-        <Image source={thumbOf(post)} style={{ width: w, height: w * (tall ? 1.55 : 1.25) }} contentFit="cover" transition={200} />
-        <View style={styles.cardViews}>
-          <Ionicons name="play" size={11} color={colors.white} />
-          <Text style={styles.cardViewsText}>{formatCount(post.views ?? post.likes * 9)}</Text>
+        <Image
+          source={thumbOf(post)}
+          style={{ width: w, height: w * (tall ? 1.55 : 1.25), backgroundColor: colors.surface2 }}
+          contentFit="cover"
+          transition={200}
+        />
+        <View style={styles.cardKind}>
+          <Ionicons name={post.kind === 'photo' ? 'image' : 'play'} size={12} color={colors.white} />
         </View>
       </View>
       <View style={styles.cardBody}>
-        <Text style={styles.cardCaption} numberOfLines={2}>
-          {post.caption}
-        </Text>
+        {!!text && (
+          <Text style={styles.cardCaption} numberOfLines={2}>
+            {text}
+          </Text>
+        )}
         <View style={styles.cardFoot}>
-          <Image source={post.user.avatar} style={styles.cardAvatar} />
+          <Initial name={post.user.handle} size={18} />
           <Text style={styles.cardUser} numberOfLines={1}>
             {post.user.handle}
           </Text>
@@ -214,41 +283,6 @@ function VideoCard({ post, w, tall, onPress }: { post: Post; w: number; tall: bo
           <Text style={styles.cardLikes}>{formatCount(post.likes)}</Text>
         </View>
       </View>
-    </Pressable>
-  );
-}
-
-function UserCard({ user, followed, onFollow }: { user: (typeof SUGGESTED)[number]; followed: boolean; onFollow: () => void }) {
-  return (
-    <View style={styles.userCard}>
-      <Image source={user.avatar} style={styles.userAvatar} />
-      <View style={styles.userNameRow}>
-        <Text style={styles.userName} numberOfLines={1}>
-          {user.name}
-        </Text>
-        {user.verified && <Ionicons name="checkmark-circle" size={13} color={colors.gold} />}
-      </View>
-      <Text style={styles.userReason} numberOfLines={1}>
-        {user.reason}
-      </Text>
-      <FollowButton on={followed} onPress={onFollow} wide />
-    </View>
-  );
-}
-
-function FollowButton({ on, onPress, wide }: { on: boolean; onPress: () => void; wide?: boolean }) {
-  if (on) {
-    return (
-      <Pressable onPress={onPress} style={[styles.followOff, wide && { alignSelf: 'stretch' }]}>
-        <Text style={styles.followOffText}>Suivi·e</Text>
-      </Pressable>
-    );
-  }
-  return (
-    <Pressable onPress={onPress} style={wide ? { alignSelf: 'stretch' } : undefined}>
-      <LinearGradient colors={goldGradient} style={styles.follow}>
-        <Text style={styles.followText}>Suivre</Text>
-      </LinearGradient>
     </Pressable>
   );
 }
@@ -275,48 +309,50 @@ const styles = StyleSheet.create({
   liveRow: { paddingHorizontal: 12, gap: 14 },
   liveItem: { width: 72, alignItems: 'center' },
   liveRing: { width: 68, height: 68, borderRadius: 34, padding: 2.5 },
-  liveInner: { flex: 1, borderRadius: 32, padding: 2, backgroundColor: colors.bg },
-  liveAvatar: { flex: 1, borderRadius: 30 },
+  liveInner: { flex: 1, borderRadius: 32, padding: 2, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
   liveTag: { marginTop: -9, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 4, borderWidth: 1.5, borderColor: colors.bg },
   liveTagText: { color: colors.bg, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5 },
   liveName: { color: colors.text, fontSize: 12, fontWeight: '700', marginTop: 4 },
   liveViewers: { color: colors.textDim, fontSize: 10.5, marginTop: 1 },
-  tags: { paddingHorizontal: 12, gap: 8, marginTop: 16 },
-  tag: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
-  tagOn: { backgroundColor: colors.gold, borderColor: colors.gold },
-  tagText: { color: colors.text, fontSize: 13, fontWeight: '700' },
-  tagTextOn: { color: colors.bg },
-  suggestRow: { paddingHorizontal: 12, gap: 10 },
-  userCard: {
-    width: 128,
+  tags: { paddingHorizontal: 12, gap: 8 },
+  tag: {
+    flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: colors.surface2,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  userAvatar: { width: 64, height: 64, borderRadius: 32 },
-  userNameRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 8 },
-  userName: { color: colors.text, fontSize: 13.5, fontWeight: '800', maxWidth: 88 },
-  userReason: { color: colors.textDim, fontSize: 11, marginTop: 2, marginBottom: 10 },
-  follow: { borderRadius: 6, paddingHorizontal: 16, paddingVertical: 7, alignItems: 'center' },
-  followText: { color: colors.bg, fontWeight: '900', fontSize: 13 },
-  followOff: { borderRadius: 6, paddingHorizontal: 14, paddingVertical: 6, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(247,241,225,0.25)' },
-  followOffText: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  tagText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  tagCount: { color: colors.gold, fontSize: 11.5, fontWeight: '700' },
+  tagIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  tagIconText: { color: colors.gold, fontSize: 22, fontWeight: '900' },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  personAvatar: { width: 48, height: 48, borderRadius: 24 },
   personName: { color: colors.text, fontSize: 15, fontWeight: '800' },
   personHandle: { color: colors.textDim, fontSize: 12.5, marginTop: 1 },
   grid: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 },
   card: { borderRadius: 8, overflow: 'hidden', backgroundColor: colors.surface },
-  cardViews: { position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 3 },
-  cardViewsText: { color: colors.white, fontSize: 11.5, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 3 },
+  cardKind: { position: 'absolute', left: 6, bottom: 6, padding: 4, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.45)' },
   cardBody: { padding: 8, gap: 7 },
   cardCaption: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '600' },
   cardFoot: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  cardAvatar: { width: 18, height: 18, borderRadius: 9 },
   cardUser: { flex: 1, color: colors.textDim, fontSize: 11.5 },
   cardLikes: { color: colors.textDim, fontSize: 11.5 },
-  empty: { color: colors.textDim, textAlign: 'center', marginTop: 30, fontSize: 14 },
+  noResult: { color: colors.textDim, textAlign: 'center', marginTop: 30, fontSize: 14, paddingHorizontal: 24 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 60, gap: 10 },
+  emptyIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  emptyText: { color: colors.textDim, fontSize: 14, lineHeight: 20, textAlign: 'center' },
 });

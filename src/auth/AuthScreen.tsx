@@ -21,6 +21,7 @@ import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { authError, normalizePseudo, useSession } from '../lib/session';
+import { ageOf, birthHint, formatBirth, MIN_AGE, parseBirth } from '../lib/age';
 import { googleAvailable } from '../lib/google';
 import { useAppleAvailable } from '../lib/apple';
 
@@ -74,6 +75,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
   const [nom, setNom] = useState('');
   const [prenom, setPrenom] = useState('');
   const [pseudo, setPseudo] = useState('');
+  const [birth, setBirth] = useState('');
   const [email, setEmail] = useState('');
   const [country, setCountry] = useState(COUNTRIES[0]);
   const [phone, setPhone] = useState('');
@@ -112,6 +114,8 @@ function LoginForm({ onClose }: { onClose: () => void }) {
     } else {
       if (!prenom.trim() || !nom.trim() || !pseudo.trim() || !email.trim()) return setError('Remplis ton nom, prénom, pseudo et email.');
       if (normalizePseudo(pseudo).length < 3) return setError('Ton pseudo doit avoir au moins 3 caractères.');
+      if (!parseBirth(birth)) return setError('Indique ta date de naissance (JJ/MM/AAAA).');
+      if ((ageOf(parseBirth(birth)) ?? 0) < MIN_AGE) return setError(`Zembo est réservé aux ${MIN_AGE} ans et plus.`);
       if (password.length < 6) return setError('Le mot de passe doit contenir au moins 6 caractères.');
       if (!agree) return setError(MUST_AGREE);
     }
@@ -127,6 +131,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
           email,
           pays: country.name,
           telephone: phone.trim() ? `${country.dial} ${phone.trim()}` : '',
+          naissance: parseBirth(birth) ?? '',
           password,
         });
       // l'écran se ferme tout seul quand la session est ouverte
@@ -283,6 +288,16 @@ function LoginForm({ onClose }: { onClose: () => void }) {
                   hint={pseudo ? (pseudoOk ? '✓ Ton identifiant public sur Zembo' : 'Au moins 3 caractères') : undefined}
                   hintOk={pseudoOk}
                 />
+                <Field
+                  label="Date de naissance"
+                  icon="calendar-outline"
+                  value={birth}
+                  onChange={(v) => setBirth(formatBirth(v))}
+                  placeholder="JJ/MM/AAAA"
+                  keyboard="number-pad"
+                  hint={birthHint(birth)?.text ?? 'Zembo est réservé aux 18 ans et plus'}
+                  hintOk={birthHint(birth)?.ok}
+                />
               </>
             )}
 
@@ -410,6 +425,7 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
   const [prenom, setPrenom] = useState(s.nameHint?.prenom || first || '');
   const [nom, setNom] = useState(s.nameHint?.nom || rest.join(' '));
   const [pseudo, setPseudo] = useState(normalizePseudo((s.user?.email ?? '').split('@')[0] ?? ''));
+  const [birth, setBirth] = useState('');
   const [country, setCountry] = useState(COUNTRIES[0]);
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
@@ -421,6 +437,8 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
     setError(null);
     if (!prenom.trim() || !nom.trim()) return setError('Indique ton prénom et ton nom.');
     if (!pseudoOk) return setError('Ton pseudo doit avoir au moins 3 caractères.');
+    if (!parseBirth(birth)) return setError('Indique ta date de naissance (JJ/MM/AAAA).');
+    if ((ageOf(parseBirth(birth)) ?? 0) < MIN_AGE) return setError(`Zembo est réservé aux ${MIN_AGE} ans et plus.`);
     if (!agree) return setError(MUST_AGREE);
     tap();
     setBusy(true);
@@ -431,6 +449,7 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
         pseudo,
         pays: country.name,
         telephone: phone.trim() ? `${country.dial} ${phone.trim()}` : '',
+        naissance: parseBirth(birth) ?? '',
       });
       // l'écran se ferme tout seul dès que la fiche existe
     } catch (e) {
@@ -484,6 +503,16 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
           noCaps
           hint={pseudo ? (pseudoOk ? '✓ Ton identifiant public sur Zembo' : 'Au moins 3 caractères') : undefined}
           hintOk={pseudoOk}
+        />
+        <Field
+          label="Date de naissance"
+          icon="calendar-outline"
+          value={birth}
+          onChange={(v) => setBirth(formatBirth(v))}
+          placeholder="JJ/MM/AAAA"
+          keyboard="number-pad"
+          hint={birthHint(birth)?.text ?? 'Zembo est réservé aux 18 ans et plus'}
+          hintOk={birthHint(birth)?.ok}
         />
         <Text style={styles.label}>PAYS</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -629,7 +658,7 @@ function Field({
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
-  keyboard?: 'email-address' | 'phone-pad';
+  keyboard?: 'email-address' | 'phone-pad' | 'number-pad';
   secure?: boolean;
   noCaps?: boolean;
   right?: React.ReactNode;

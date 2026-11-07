@@ -23,6 +23,7 @@ import { tap, useWorld } from './store';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useSession } from '../lib/session';
+import { ageOf } from '../lib/age';
 import { Chip, GoldButton, OutlineButton, WorldTitle, worldBg } from './ui';
 
 // Écran d'accueil Zembo Meet (avant la création du profil)
@@ -99,7 +100,12 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
   const zemboPseudo = normalizeUsername(zembo?.pseudo ?? '');
   const [step, setStep] = useState(start);
   // premier passage : on reprend le pseudo du compte Zembo (modifiable)
-  const [d, setD] = useState<WorldProfile>(() => (profile.username ? profile : { ...profile, username: zemboPseudo }));
+  // l'âge vient de la date de naissance du compte Zembo (pas modifiable ici)
+  const accountAge = ageOf(zembo?.naissance);
+  const [d, setD] = useState<WorldProfile>(() => {
+    const base = profile.username ? profile : { ...profile, username: zemboPseudo };
+    return accountAge !== null ? { ...base, age: String(accountAge) } : base;
+  });
   const [saving, setSaving] = useState(false);
   const [remote, setRemote] = useState<'checking' | 'free' | 'taken' | null>(null);
   const set = (patch: Partial<WorldProfile>) => setD((x) => ({ ...x, ...patch }));
@@ -240,8 +246,10 @@ export function WorldOnboarding({ start = 1, onExit, onDone }: { start?: number;
     return (
       <Step step={3} title="Ton âge et ta World Card" subtitle="Trois réponses valent mille photos." onBack={back} ctaDisabled={!valid} onCta={next}>
         <Label text="Âge" required />
-        <Field value={d.age} onChange={(v) => set({ age: v.replace(/\D/g, '').slice(0, 2) })} placeholder="Ex. : 27" numeric />
-        <Text style={styles.hint}>Entre 18 et 99 ans.</Text>
+        <View style={styles.ageBox}>
+          <Text style={styles.ageValue}>{age !== null ? `${age} ans` : '—'}</Text>
+        </View>
+        <Text style={styles.hint}>D’après la date de naissance de ton compte Zembo.</Text>
         <Label text="Bio (facultatif)" />
         <Field value={d.bio} onChange={(v) => set({ bio: v.slice(0, 120) })} placeholder="Deux phrases sur toi…" multiline />
         <Text style={[styles.hint, { textAlign: 'right' }]}>{d.bio.length}/120</Text>
@@ -603,6 +611,8 @@ const styles = StyleSheet.create({
   cardOn: { borderColor: colors.gold, backgroundColor: 'rgba(212,175,55,0.1)' },
   genderIcon: { color: colors.textDim, fontSize: 26, fontWeight: '700' },
   genderLabel: { color: colors.text, fontSize: 13.5, fontWeight: '700' },
+  ageBox: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(212,175,55,0.25)', backgroundColor: 'rgba(255,255,255,0.03)' },
+  ageValue: { color: colors.text, fontSize: 16, fontWeight: '800' },
   card: { padding: 16, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(212,175,55,0.2)', backgroundColor: 'rgba(255,255,255,0.03)' },
   cardTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
   intent: {
