@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { GIFTS, THROWS, photoUrl } from './data';
+import { throwImage } from './ThrowFx';
 import type { TableLive } from './useTableLive';
 import { Initial } from '../live/LiveViewer';
 
@@ -145,7 +146,7 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
           <View style={styles.throwGrid}>
             {THROWS.map((t) => (
               <Pressable key={t.kind} onPress={run(() => live.throwAt(seat.n, t.kind))} style={({ pressed }) => [styles.throwBtn, pressed && { opacity: 0.6 }]}>
-                <Text style={styles.throwEmoji}>{t.emoji}</Text>
+                <Image source={throwImage(t.kind)} style={styles.throwImg} contentFit="contain" />
                 <Text style={styles.throwName}>{t.label}</Text>
               </Pressable>
             ))}
@@ -231,7 +232,7 @@ const styles = StyleSheet.create({
   throwTitle: { color: colors.textDim, fontSize: 12, fontWeight: '800', letterSpacing: 0.5, marginTop: 2, marginBottom: 8 },
   throwGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 },
   throwBtn: { width: '23%', alignItems: 'center', paddingVertical: 9, borderRadius: 14, backgroundColor: colors.surface2, borderWidth: 1, borderColor: 'rgba(212,175,55,0.18)' },
-  throwEmoji: { fontSize: 26 },
+  throwImg: { width: 38, height: 38 },
   throwName: { color: colors.textDim, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
   menuText: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });

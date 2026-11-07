@@ -17,7 +17,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { EMOJIS, REACTIONS, photoUrl, throwOf, type ChatMsg, type TableConfig } from './data';
+import { EMOJIS, REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
+import { ThrowFx, useThrowHaptics } from './ThrowFx';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
 import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
@@ -99,6 +100,8 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   const { width: W, height: H } = useWindowDimensions();
   const g = useMemo(() => tableGeom(W, H, insets.top, insets.bottom), [W, H, insets.top, insets.bottom]);
   const points = useMemo(() => seatPoints(g, config.capacity), [g, config.capacity]);
+  // la personne visée par un lancer sent le coup (vibration)
+  useThrowHaptics(live.throws, live.seats);
 
   const [menuSeat, setMenuSeat] = useState<number | null>(null);
   const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
@@ -213,7 +216,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       {live.throws.map((e) => {
         const i = live.seats.findIndex((x) => x.n === e.n);
         const pt = points[i];
-        return pt ? <Throw key={e.id} emoji={throwOf(e.kind).emoji} spin={!!throwOf(e.kind).tease} from={{ x: W / 2, y: H - 170 }} to={{ x: pt.x, y: pt.y }} /> : null;
+        return pt ? <ThrowFx key={e.id} kind={e.kind} from={{ x: W / 2, y: H - 170 }} to={{ x: pt.x, y: pt.y }} size={seatSize(BUBBLE[config.capacity] ?? 70)} /> : null;
       })}
 
       {/* commentaires + saisie, par-dessus le bas de la table */}
@@ -350,53 +353,6 @@ function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
         <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name} </Text>
         {m.text}
       </Text>
-    </View>
-  );
-}
-
-/** Un lancer : l'objet vole en arc jusqu'à la bulle (en tournant pour le marteau, l'âne…), puis éclate en étoiles */
-function Throw({ emoji, spin, from, to }: { emoji: string; spin: boolean; from: { x: number; y: number }; to: { x: number; y: number } }) {
-  const t = useRef(new Animated.Value(0)).current;
-  const boom = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.sequence([
-      Animated.timing(t, { toValue: 1, duration: 640, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-      Animated.timing(boom, { toValue: 1, duration: 850, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-    ]).start();
-  }, [t, boom]);
-  const peak = Math.min(from.y, to.y) - 110;
-  const x = t.interpolate({ inputRange: [0, 1], outputRange: [from.x - 22, to.x - 22] });
-  const y = t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [from.y - 22, peak, to.y - 22] });
-  const rotate = t.interpolate({ inputRange: [0, 1], outputRange: ['0deg', spin ? '-560deg' : '0deg'] });
-  const scale = t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.8, 1.5, 1.15] });
-  const fade = boom.interpolate({ inputRange: [0, 0.6, 1], outputRange: [1, 1, 0] });
-  const STARS = ['⭐', '✨', '💫', '⭐', '✨', '💥', '⭐', '✨'];
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Animated.Text style={{ position: 'absolute', fontSize: 40, opacity: fade, transform: [{ translateX: x }, { translateY: y }, { rotate }, { scale }] }}>{emoji}</Animated.Text>
-      {STARS.map((st, k) => {
-        const a = (k / STARS.length) * Math.PI * 2;
-        const r = 58 + (k % 2) * 16;
-        return (
-          <Animated.Text
-            key={k}
-            style={{
-              position: 'absolute',
-              left: to.x - 11,
-              top: to.y - 11,
-              fontSize: 20,
-              opacity: boom.interpolate({ inputRange: [0, 0.05, 0.75, 1], outputRange: [0, 1, 1, 0] }),
-              transform: [
-                { translateX: boom.interpolate({ inputRange: [0, 1], outputRange: [0, Math.cos(a) * r] }) },
-                { translateY: boom.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(a) * r] }) },
-                { scale: boom.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.3, 1.2, 0.7] }) },
-              ],
-            }}
-          >
-            {st}
-          </Animated.Text>
-        );
-      })}
     </View>
   );
 }
