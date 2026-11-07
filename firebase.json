@@ -17,5 +17,23 @@
   ],
   "storage": {
     "rules": "storage.rules"
+  },
+  "hosting": {
+    "public": "web",
+    "ignore": [
+      "_src/**",
+      "**/.*"
+    ],
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "rewrites": [
+      {
+        "source": "/api/contact",
+        "function": {
+          "functionId": "contactForm",
+          "region": "europe-west1"
+        }
+      }
+    ]
   }
 }

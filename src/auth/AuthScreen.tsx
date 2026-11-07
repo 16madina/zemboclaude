@@ -570,8 +570,8 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
   );
 }
 
-const TERMS_URL = 'https://zemboapp.com/terms';
-const PRIVACY_URL = 'https://zemboapp.com/privacy';
+const TERMS_URL = 'https://zembo-claude.web.app/terms';
+const PRIVACY_URL = 'https://zembo-claude.web.app/privacy';
 const MUST_AGREE = 'Coche la case pour accepter les conditions d’utilisation et la politique de confidentialité.';
 
 /** Obligatoire avant de créer un compte : conditions d'utilisation + politique de confidentialité */

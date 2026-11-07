@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -734,8 +735,16 @@ function Messages() {
 }
 
 // ── Aide : messages envoyés depuis « Aide et contact » ──
-const TOPIC: Record<string, string> = { bug: '🐞 Problème technique', account: '👤 Compte', safety: '🛡 Sécurité', idea: '💡 Suggestion', other: '💬 Autre' };
-type SupportMsg = { id: string; uid: string; pseudo: string; email: string; topic: string; text: string; platform: string; status: string; createdAt: number };
+const TOPIC: Record<string, string> = {
+  bug: '🐞 Problème technique',
+  account: '👤 Compte',
+  safety: '🛡 Sécurité',
+  privacy: '🔒 Données personnelles',
+  delete: '🗑 Suppression de compte',
+  idea: '💡 Suggestion',
+  other: '💬 Autre',
+};
+type SupportMsg = { id: string; uid: string; pseudo: string; email: string; topic: string; text: string; platform: string; source: string; status: string; createdAt: number };
 
 function Support({
   onUser,
@@ -764,6 +773,7 @@ function Support({
                 topic: String(x.topic ?? 'other'),
                 text: String(x.text ?? ''),
                 platform: String(x.platform ?? ''),
+                source: String(x.source ?? 'app'),
                 status: String(x.status ?? 'open'),
                 createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : 0,
               };
@@ -776,6 +786,35 @@ function Support({
   const mark = (m: SupportMsg, status: string) => updateDoc(doc(db, 'support', m.id), { status, answeredAt: serverTimestamp() }).catch(() => {});
   const act = (m: SupportMsg) => {
     const who = m.pseudo ? `@${m.pseudo}` : 'cette personne';
+    const web = m.source === 'web' || !m.uid;
+    const mail = () =>
+      void Linking.openURL(`mailto:${m.email}?subject=${encodeURIComponent('Zembo : réponse à ton message')}`).catch(() =>
+        Alert.alert('Email', `Réponds à : ${m.email}`),
+      );
+    const removeAccount = () =>
+      Alert.alert(`Supprimer le compte ${who} ?`, `Demande reçue par le site avec l’email ${m.email}. Le compte et toutes ses données seront supprimés définitivement.`, [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            const ok = await run({ action: 'deleteAccount', uid: m.uid, email: m.email }, `Le compte ${who} est supprimé. Pense à le confirmer par email à ${m.email}.`);
+            if (ok) await mark(m, 'done');
+          },
+        },
+      ]);
+    if (web) {
+      setSheet({
+        title: `${TOPIC[m.topic] ?? m.topic} · ${m.email}`,
+        items: [
+          { label: '✉️ Répondre par email', onPress: mail },
+          ...(m.topic === 'delete' && m.uid ? [{ label: `🗑 Supprimer le compte ${who}`, danger: true, onPress: () => setTimeout(removeAccount, 350) }] : []),
+          ...(m.uid ? [{ label: `👤 Agir sur ${who}…`, onPress: () => setTimeout(() => onUser({ uid: m.uid, pseudo: m.pseudo }), 350) }] : []),
+          ...(m.status === 'open' ? [{ label: '✓ Marquer comme traité', onPress: () => void mark(m, 'done') }] : []),
+        ],
+      });
+      return;
+    }
     setSheet({
       title: `${TOPIC[m.topic] ?? m.topic} · ${who}`,
       items: [
@@ -829,11 +868,12 @@ function Support({
             {m.email ? ` · ${m.email}` : ''}
           </Text>
           <Text style={[styles.quote, { fontStyle: 'normal' }]}>{m.text}</Text>
+          {m.source === 'web' && m.topic === 'delete' && !m.uid && <Text style={[styles.details, { color: '#F7A49B' }]}>Aucun compte avec ce pseudo.</Text>}
           <Text style={styles.details}>
             {m.platform}
             {m.status === 'answered' ? ' · ✓ répondu' : m.status === 'spam' ? ' · abus (trop de messages)' : ''}
           </Text>
-          <Text style={styles.tapHint}>Toucher pour répondre</Text>
+          <Text style={styles.tapHint}>{m.source === 'web' ? 'Reçu par le site · toucher pour répondre par email' : 'Toucher pour répondre'}</Text>
         </Pressable>
       )}
     />

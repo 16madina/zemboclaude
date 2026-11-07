@@ -396,6 +396,47 @@ exports.supportAdded = onDocumentCreated(on('support/{sid}'), async (e) => {
   );
 });
 
+/** Formulaire du site (Aide et contact, Supprimer mon compte) : arrive dans Administration → Aide */
+const { onRequest } = require('firebase-functions/v2/https');
+const crypto = require('crypto');
+exports.contactForm = onRequest({ region: REGION, cors: false, maxInstances: 5 }, async (req, res) => {
+  if (req.method !== 'POST') return void res.status(405).json({ error: 'Méthode non autorisée.' });
+  const b = req.body || {};
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  // champ piège invisible : rempli seulement par les robots
+  if (str(b.website, 100)) return void res.json({ ok: true });
+  const kind = b.kind === 'delete' ? 'delete' : 'support';
+  const email = str(b.email, 120).toLowerCase();
+  const pseudo = str(b.pseudo, 30).replace(/^@/, '').toLowerCase();
+  const text = str(b.text, 1500);
+  const topic = kind === 'delete' ? 'delete' : ['bug', 'account', 'safety', 'privacy', 'idea', 'other'].includes(b.topic) ? b.topic : 'other';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return void res.status(400).json({ error: 'Adresse email invalide.' });
+  if (kind === 'delete' && pseudo.length < 3) return void res.status(400).json({ error: 'Indique ton pseudo Zembo.' });
+  if (kind === 'support' && text.length < 5) return void res.status(400).json({ error: 'Écris ton message.' });
+  // anti-spam : 5 messages par heure et par adresse
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+  const who = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 24);
+  if (!(await withinRate(`web_${who}`, 5, 3600))) return void res.status(429).json({ error: 'Trop de messages. Réessaie dans une heure.' });
+  // si le pseudo existe, on retrouve le compte (pour l'administration)
+  let uid = '';
+  if (pseudo) {
+    const u = await getFirestore().doc(`usernames/${pseudo}`).get();
+    if (u.exists) uid = u.data().uid || '';
+  }
+  await getFirestore().collection('support').add({
+    uid,
+    pseudo,
+    email,
+    topic,
+    text: text || (kind === 'delete' ? 'Demande de suppression du compte (depuis le site).' : ''),
+    platform: 'site web',
+    source: 'web',
+    status: 'open',
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  res.json({ ok: true });
+});
+
 /** Lancers sur la Table : 20 par minute au plus */
 exports.throwAdded = onDocumentCreated(on('lives/{room}/throws/{id}'), async (e) => {
   const t = e.data?.data() || {};
@@ -656,6 +697,16 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       needUid();
       await sendNotice(uid, 'warning', title || 'Avertissement de la modération', text || 'Ton comportement ne respecte pas les règles de la communauté Zembo.', by);
       await db.doc(`users/${uid}`).set({ warnings: FieldValue.increment(1) }, { merge: true });
+      break;
+    }
+    case 'deleteAccount': {
+      // demande de suppression reçue par le site : l'email doit être celui du compte
+      needUid();
+      const u = await getAuth().getUser(uid).catch(() => null);
+      if (!u) throw new HttpsError('not-found', 'Compte introuvable (déjà supprimé ?).');
+      const email = str(a.email, 120).toLowerCase();
+      if (!email || (u.email || '').toLowerCase() !== email) throw new HttpsError('failed-precondition', 'L’email de la demande ne correspond pas à celui du compte.');
+      await getAuth().deleteUser(uid); // accountDeleted efface ensuite toutes ses données
       break;
     }
     case 'message': {

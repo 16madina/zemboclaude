@@ -26,8 +26,8 @@ import { useSession } from '../lib/session';
 // et un formulaire pour écrire à l'équipe Zembo (support/{id}, lu dans Administration → Aide).
 // La réponse arrive dans l'app (message de Zembo) et en notification.
 
-const TERMS = 'https://zemboapp.com/terms';
-const PRIVACY = 'https://zemboapp.com/privacy';
+const TERMS = 'https://zembo-claude.web.app/terms';
+const PRIVACY = 'https://zembo-claude.web.app/privacy';
 
 const FAQ: { q: string; a: string }[] = [
   {

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aide et contact · Zembo</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header><div class="wrap"><a class="logo" href="/">ZEMBO</a><nav><a href="/privacy">Confidentialité</a><a href="/terms">Conditions</a><a href="/support" class="on">Aide</a></nav></div></header>
+<main><div class="wrap">
+<h1>Aide et contact</h1>
+<p class="updated">Une question, un problème, une idée ? L’équipe Zembo te répond.</p>
+
+<div class="card">
+  <strong>Le plus rapide : depuis l’app</strong>
+  <p class="dim" style="margin:6px 0 0">Profil → ☰ → <strong>Aide et contact</strong> → Écrire à l’équipe Zembo. La réponse arrive directement dans ton app, avec une notification.</p>
+</div>
+
+<h2>Questions fréquentes</h2>
+<h3>Comment signaler quelqu’un ou un contenu ?</h3>
+<p>Sur une publication : Partager → Signaler. Sur un commentaire ou un message de live : appui long. Sur un profil : bouton ⋯. Dans un live : touche la personne ou le drapeau. Chaque signalement est examiné, et la personne signalée ne sait pas qui l’a signalée.</p>
+<h3>Comment bloquer quelqu’un ?</h3>
+<p>Aux mêmes endroits, choisis « Bloquer ». Vous ne vous voyez plus du tout. Pour débloquer : Profil → ☰ → Comptes bloqués.</p>
+<h3>J’ai oublié mon mot de passe</h3>
+<p>Sur l’écran de connexion, écris ton email puis touche « Mot de passe oublié ? ». Si tu t’es inscrit avec Apple ou Google, reconnecte-toi avec le même bouton.</p>
+<h3>Comment supprimer mon compte ?</h3>
+<p>Dans l’app : Profil → ☰ → Supprimer mon compte. Sans l’app : <a href="/delete-account">page de suppression</a>.</p>
+<h3>Qui peut utiliser Zembo ?</h3>
+<p>Les personnes de 18 ans et plus.</p>
+
+<h2>Nous écrire</h2>
+<form data-contact data-done="Merci ! Ton message est bien arrivé. L’équipe Zembo te répond par email, en général sous 48 h.">
+  <input type="hidden" name="kind" value="support" />
+  <div><label for="s-email">TON EMAIL</label><input id="s-email" name="email" type="email" required maxlength="120" placeholder="toi@email.com" /></div>
+  <div><label for="s-pseudo">TON PSEUDO ZEMBO (SI TU EN AS UN)</label><input id="s-pseudo" name="pseudo" maxlength="30" placeholder="@pseudo" /></div>
+  <div>
+    <label for="s-topic">C’EST À PROPOS DE…</label>
+    <select id="s-topic" name="topic">
+      <option value="bug">Problème technique</option>
+      <option value="account">Mon compte</option>
+      <option value="safety">Sécurité / signalement</option>
+      <option value="privacy">Mes données personnelles</option>
+      <option value="idea">Suggestion</option>
+      <option value="other">Autre</option>
+    </select>
+  </div>
+  <div><label for="s-text">TON MESSAGE</label><textarea id="s-text" name="text" required minlength="5" maxlength="1500" placeholder="Explique-nous ce qui se passe…"></textarea></div>
+  <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
+  <button type="submit">Envoyer</button>
+  <div class="msg" role="status"></div>
+</form>
+</div></main>
+<footer><div class="wrap"><a href="/privacy">Confidentialité</a><a href="/terms">Conditions</a><a href="/support">Aide et contact</a><a href="/delete-account">Supprimer mon compte</a><br />© 2026 Zembo</div></footer>
+<script src="/contact.js"></script>
+</body>
+</html>

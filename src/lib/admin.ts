@@ -57,6 +57,7 @@ export type AdminActionInput =
   | { action: 'broadcast'; title?: string; text: string; push: boolean }
   | { action: 'ban'; uid: string; text?: string }
   | { action: 'unban'; uid: string }
+  | { action: 'deleteAccount'; uid: string; email: string }
   | { action: 'deletePost'; postId: string }
   | { action: 'deleteComment'; postId: string; cid: string }
   | { action: 'resolve'; reportId: string; decision?: string };
