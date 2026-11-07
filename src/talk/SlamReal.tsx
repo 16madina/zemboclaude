@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSafety } from '../lib/safety';
 import {
   Animated,
   Easing,
@@ -69,6 +70,7 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
+  const safety = useSafety();
 
   // ── le passage en cours, calculé depuis son heure de début ──
   const perf = stage.perf;
@@ -627,6 +629,7 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
         performer={perfName}
         onToast={showToast}
         onQuit={onClose}
+        onReport={isHost ? undefined : () => safety.report({ type: 'live', ref: room ?? 'slam', uid: stage.hostUid, pseudo: hostName })}
         onGift={(g) => {
           tap();
           setSheet(null);

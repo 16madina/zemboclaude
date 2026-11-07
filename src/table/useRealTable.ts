@@ -109,7 +109,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const chat: ChatMsg[] = useMemo(
     () =>
       [
-        ...feed.map((m) => ({ id: m.id, name: m.pseudo, text: m.text, time: '', real: true, at: m.at })),
+        ...feed.map((m) => ({ id: m.id, uid: m.uid, name: m.pseudo, text: m.text, time: '', real: true, at: m.at })),
         ...notes,
       ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
     [feed, notes],
@@ -136,6 +136,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
         : undefined;
 
   return {
+    room: room ?? undefined,
     config: { title: config.title, capacity: (stage.stage.length + 1) as TableConfig['capacity'] },
     seats,
     queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true })),

@@ -509,9 +509,12 @@ export function SlamActionSheet({
   onGift,
   onZems,
   onQuit,
+  onReport,
 }: {
   kind: SlamSheetKind;
   onQuit: () => void;
+  /** « Signaler le live » : ouvre la fenêtre de signalement */
+  onReport?: () => void;
   onClose: () => void;
   performer: string;
   onToast: (t: string) => void;
@@ -583,7 +586,21 @@ export function SlamActionSheet({
       {k === 'menu' && (
         <>
           {row('🛡️', 'Règles de la scène', 'Règles : respect, zéro jugement, 1 ou 3 minutes')}
-          {row('🚩', 'Signaler', 'Signalement envoyé à la modération')}
+          {onReport ? (
+            <Pressable
+              onPress={() => {
+                tap();
+                onClose();
+                setTimeout(onReport, 350);
+              }}
+              style={styles.menuRow}
+            >
+              <Text style={{ fontSize: 18 }}>🚩</Text>
+              <Text style={styles.menuText}>Signaler le live</Text>
+            </Pressable>
+          ) : (
+            row('🚩', 'Signaler', 'Signalement envoyé à la modération')
+          )}
           <Pressable
             onPress={() => {
               tap();

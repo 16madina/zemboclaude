@@ -55,7 +55,7 @@ export const SPECTATORS = [
   'Amina', 'Théo', 'Rokia', 'Samir',
 ];
 
-export type ChatMsg = { id: string; name: string; time: string; text: string; gift?: boolean; system?: boolean; real?: boolean; at?: number };
+export type ChatMsg = { id: string; name: string; time: string; text: string; gift?: boolean; system?: boolean; real?: boolean; at?: number; uid?: string };
 
 export const CHAT0: ChatMsg[] = [
   { id: 'c1', name: 'Ben', time: '21:33', text: 'Le sujet du jour est trop bien 🔥' },

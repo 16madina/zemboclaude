@@ -21,6 +21,7 @@ import { formatCount } from '../utils/format';
 import { avatar, commentsFor, type Comment, type Post } from '../data/feed';
 import { useSession } from '../lib/session';
 import { addComment, ago, deleteComment, useComments } from '../post/social';
+import { showMenu, useSafety, type MenuItem } from '../lib/safety';
 
 const ME_AVATAR = require('../../assets/icon.png');
 
@@ -91,14 +92,28 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
     }
   };
 
-  // appui long : supprimer son commentaire (ou un commentaire sur sa propre publication)
-  const askDelete = (c: { id: string; uid?: string }) => {
-    if (!post || !real || !user) return;
-    if (c.uid !== user.uid && post.uid !== user.uid) return;
-    Alert.alert('Supprimer ce commentaire ?', undefined, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: 'Supprimer', style: 'destructive', onPress: () => deleteComment(post.id, c.id).catch(() => {}) },
-    ]);
+  const safety = useSafety();
+  // appui long : signaler ou bloquer l'auteur ; supprimer son commentaire (ou un commentaire sur sa propre publication)
+  const onLong = (c: { id: string; uid?: string; user: string; text: string }) => {
+    if (!post) return;
+    const items: MenuItem[] = [];
+    const theirs = !user || c.uid !== user.uid;
+    if (theirs && c.user !== 'toi') {
+      items.push({ label: 'Signaler ce commentaire', onPress: () => safety.report({ type: 'comment', ref: `${post.id}/${c.id}`, uid: c.uid, pseudo: c.user, text: c.text }) });
+      if (real && c.uid) items.push({ label: `Bloquer @${c.user}`, destructive: true, onPress: () => safety.block(c.uid!, c.user) });
+    }
+    if (real && user && (c.uid === user.uid || post.uid === user.uid)) {
+      items.push({
+        label: 'Supprimer',
+        destructive: true,
+        onPress: () =>
+          Alert.alert('Supprimer ce commentaire ?', undefined, [
+            { text: 'Annuler', style: 'cancel' },
+            { text: 'Supprimer', style: 'destructive', onPress: () => deleteComment(post.id, c.id).catch(() => {}) },
+          ]),
+      });
+    }
+    showMenu('Commentaire', items);
   };
 
   const total = real ? Math.max(post?.comments ?? 0, live.items.length) : (post?.comments ?? 0) + items.filter((i) => i.user === 'toi').length;
@@ -130,7 +145,7 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
             renderItem={({ item }) => {
               const liked = !!likedIds[item.id];
               return (
-                <Pressable style={styles.row} onLongPress={() => askDelete(item)} delayLongPress={350}>
+                <Pressable style={styles.row} onLongPress={() => onLong(item)} delayLongPress={350}>
                   <Image source={item.avatar} style={styles.avatar} />
                   <View style={styles.body}>
                     <Text style={styles.user}>

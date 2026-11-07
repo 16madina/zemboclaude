@@ -15,6 +15,7 @@ import { TableSetupSheet } from './src/table/TableSetupSheet';
 import type { TableConfig } from './src/table/data';
 import { WorldProvider } from './src/world/store';
 import { SessionProvider, useSession } from './src/lib/session';
+import { SafetyProvider } from './src/lib/safety';
 import { AuthGate } from './src/auth/AuthScreen';
 import { WorldRoom } from './src/world/WorldRoom';
 import { TalkShowPicker } from './src/talk/TalkShowPicker';
@@ -33,10 +34,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SessionProvider>
-        <WorldProvider>
-          <Main />
-          <AuthGate />
-        </WorldProvider>
+        <SafetyProvider>
+          <WorldProvider>
+            <Main />
+            <AuthGate />
+          </WorldProvider>
+        </SafetyProvider>
       </SessionProvider>
     </SafeAreaProvider>
   );

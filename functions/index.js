@@ -256,3 +256,21 @@ exports.liveEnded = onDocumentDeleted(on('onAir/{room}'), async (e) => {
 
 /** Compte supprimé : on efface aussi sa fiche publique */
 exports.userRemoved = onDocumentDeleted(on('users/{uid}'), (e) => getFirestore().doc(`profiles/${e.params.uid}`).delete());
+
+// ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
+// On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,
+// et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
+exports.blockAdded = onDocumentCreated(on('users/{uid}/blocked/{bid}'), async (e) => {
+  const { uid, bid } = e.params;
+  const db = getFirestore();
+  await Promise.all([
+    db.doc(`users/${bid}/blockedBy/${uid}`).set({ createdAt: FieldValue.serverTimestamp() }),
+    db.doc(`users/${uid}/followers/${bid}`).delete(),
+    db.doc(`users/${bid}/following/${uid}`).delete(),
+    db.doc(`users/${bid}/followers/${uid}`).delete(),
+    db.doc(`users/${uid}/following/${bid}`).delete(),
+  ]);
+});
+exports.blockRemoved = onDocumentDeleted(on('users/{uid}/blocked/{bid}'), (e) =>
+  getFirestore().doc(`users/${e.params.bid}/blockedBy/${e.params.uid}`).delete(),
+);

@@ -12,6 +12,10 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(['createdAt']) && request.resource.data.createdAt == request.time;
     }
     function postExists(id) { return exists(/databases/$(database)/documents/posts/$(id)); }
+    // owner a bloqué la personne qui fait la demande
+    function blockedBy(owner) { return exists(/databases/$(database)/documents/users/$(owner)/blocked/$(request.auth.uid)); }
+    // l'hôte d'un live : sa salle s'appelle « format-identifiant »
+    function hostOf(room) { return room.split('-')[1]; }
 
     // Fiche du compte Zembo
     // (contient email et téléphone : lisible seulement par soi-même ; la partie publique est dans /profiles)
@@ -29,13 +33,13 @@ service cloud.firestore {
       // users/{uid}/followers/{fid} : fid suit uid (posé par fid)
       match /followers/{fid} {
         allow read: if true;
-        allow create: if isMe(fid) && fid != uid && stampOnly();
+        allow create: if isMe(fid) && fid != uid && stampOnly() && !blockedBy(uid);
         allow delete: if isMe(fid);
       }
       // users/{uid}/following/{tid} : uid suit tid (posé par uid)
       match /following/{tid} {
         allow read: if true;
-        allow create: if isMe(uid) && tid != uid && stampOnly();
+        allow create: if isMe(uid) && tid != uid && stampOnly() && !blockedBy(tid);
         allow delete: if isMe(uid);
       }
       // mes j'aime et mes enregistrements (privés)
@@ -46,6 +50,19 @@ service cloud.firestore {
       match /saved/{pid} {
         allow read, delete: if isMe(uid);
         allow create: if isMe(uid) && stampOnly() && postExists(pid);
+      }
+      // comptes que j'ai bloqués (privé)
+      match /blocked/{bid} {
+        allow read, delete: if isMe(uid);
+        allow create: if isMe(uid) && bid != uid
+          && request.resource.data.keys().hasOnly(['pseudo', 'createdAt'])
+          && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
+          && request.resource.data.createdAt == request.time;
+      }
+      // comptes qui m'ont bloqué : tenu par le serveur, pour que chacun ne voie plus l'autre
+      match /blockedBy/{bid} {
+        allow read: if isMe(uid);
+        allow write: if false;
       }
     }
 
@@ -124,7 +141,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt', 'slot'])
           && (!('slot' in request.resource.data) || request.resource.data.slot is map)
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
-          && request.resource.data.createdAt == request.time;
+          && request.resource.data.createdAt == request.time
+          && !blockedBy(hostOf(room));
         allow delete: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
         allow update: if false;
       }
@@ -190,6 +208,7 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
+          && !blockedBy(hostOf(room))
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
@@ -204,7 +223,7 @@ service cloud.firestore {
       // spectateurs présents
       match /viewers/{uid} {
         allow read: if true;
-        allow create: if isMe(uid) && stampOnly() && exists(/databases/$(database)/documents/onAir/$(room));
+        allow create: if isMe(uid) && stampOnly() && exists(/databases/$(database)/documents/onAir/$(room)) && !blockedBy(hostOf(room));
         allow delete: if isMe(uid);
       }
     }
@@ -245,6 +264,7 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'name', 'text', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
+          && !blockedBy(get(/databases/$(database)/documents/posts/$(id)).data.uid)
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 500
@@ -260,6 +280,22 @@ service cloud.firestore {
     // Tout le reste est fermé par défaut
     match /{document=**} {
       allow read, write: if false;
+    }
+
+    // Signalements (profil, publication, commentaire, message, live) : envoyés à la modération Zembo
+    match /reports/{rid} {
+      allow read, update, delete: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'type', 'targetUid', 'ref', 'text', 'reason', 'details', 'createdAt', 'status'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.type in ['user', 'post', 'comment', 'message', 'live']
+        && request.resource.data.targetUid is string && request.resource.data.targetUid.size() <= 128
+        && request.resource.data.ref is string && request.resource.data.ref.size() <= 300
+        && request.resource.data.text is string && request.resource.data.text.size() <= 500
+        && request.resource.data.reason in ['harassment', 'nudity', 'hate', 'violence', 'spam', 'minor', 'other']
+        && request.resource.data.details is string && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
     }
   }
 }

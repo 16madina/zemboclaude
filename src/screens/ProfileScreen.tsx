@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSafety } from '../lib/safety';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -79,6 +80,7 @@ function ProfileView({
   handle: string;
 }) {
   const { signOut, deleteAccount } = useSession();
+  const safety = useSafety();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('posts');
@@ -265,6 +267,16 @@ function ProfileView({
             <Text style={styles.menuText}>{label}</Text>
           </Pressable>
         ))}
+        <Pressable
+          style={styles.menuRow}
+          onPress={() => {
+            setMenu(false);
+            setTimeout(safety.openBlockedList, 380);
+          }}
+        >
+          <Ionicons name="ban-outline" size={22} color={colors.text} />
+          <Text style={styles.menuText}>Comptes bloqués{safety.blocked.length ? ` (${safety.blocked.length})` : ''}</Text>
+        </Pressable>
         <Pressable
           style={styles.menuRow}
           onPress={() => {

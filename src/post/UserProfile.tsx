@@ -12,6 +12,7 @@ import { useSession } from '../lib/session';
 import { VideoViewer } from '../components/VideoViewer';
 import { useUserPosts } from './posts';
 import { setFollow, useFollows, useStats } from './social';
+import { showMenu, useHidden, useSafety } from '../lib/safety';
 
 // Profil public d'un membre, ouvert en touchant sa photo sur une publication
 
@@ -39,6 +40,19 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
   const [busy, setBusy] = useState(false);
   const isMe = me === target.uid;
   const cell = (width - 2) / 3;
+  const safety = useSafety();
+  const hidden = useHidden();
+  const iBlocked = safety.isBlocked(target.uid);
+  // bloqué dans un sens ou dans l'autre : on ne montre plus ses publications
+  const off = !isMe && hidden.has(target.uid);
+
+  const more = () =>
+    showMenu(`@${target.pseudo}`, [
+      { label: 'Signaler ce compte', onPress: () => safety.report({ type: 'user', ref: target.uid, uid: target.uid, pseudo: target.pseudo }) },
+      iBlocked
+        ? { label: 'Débloquer', onPress: () => void safety.unblock(target.uid).catch(() => {}) }
+        : { label: `Bloquer @${target.pseudo}`, destructive: true, onPress: () => safety.block(target.uid, target.pseudo) },
+    ]);
 
   const toggle = async () => {
     if (!me) {
@@ -62,7 +76,13 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
         <Text style={styles.topName} numberOfLines={1}>
           {target.name || target.pseudo}
         </Text>
-        <View style={styles.back} />
+        {isMe ? (
+          <View style={styles.back} />
+        ) : (
+          <Pressable onPress={more} hitSlop={10} style={styles.back} accessibilityLabel="Signaler ou bloquer">
+            <Ionicons name="ellipsis-horizontal" size={24} color={colors.text} />
+          </Pressable>
+        )}
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 30 }} showsVerticalScrollIndicator={false}>
@@ -80,7 +100,19 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
             <Stat n={stats.likes} label="J’aime" />
           </View>
 
-          {!isMe && (
+          {off && (
+            <View style={styles.blockedBox}>
+              <Ionicons name="ban" size={18} color="#F7A49B" />
+              <Text style={styles.blockedText}>{iBlocked ? `Tu as bloqué @${target.pseudo}.` : 'Ce compte n’est pas disponible.'}</Text>
+              {iBlocked && (
+                <Pressable onPress={() => void safety.unblock(target.uid).catch(() => {})} hitSlop={8}>
+                  <Text style={styles.unblockText}>Débloquer</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
+          {!isMe && !off && (
             <Pressable onPress={toggle} disabled={busy} style={({ pressed }) => [{ marginTop: 16 }, pressed && { opacity: 0.85 }]}>
               {follows ? (
                 <View style={[styles.followBtn, styles.followingBtn]}>
@@ -102,7 +134,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
           <Text style={styles.gridHeadText}>{posts.length} publication{posts.length > 1 ? 's' : ''}</Text>
         </View>
 
-        {posts.length === 0 ? (
+        {off ? null : posts.length === 0 ? (
           <Text style={styles.empty}>Pas encore de publication.</Text>
         ) : (
           <View style={styles.grid}>
@@ -119,7 +151,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
         )}
       </ScrollView>
 
-      <VideoViewer posts={posts} start={viewer} onClose={() => setViewer(null)} />
+      <VideoViewer posts={off ? [] : posts} start={viewer} onClose={() => setViewer(null)} />
     </View>
   );
 }
@@ -134,6 +166,20 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 const styles = StyleSheet.create({
+  blockedBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(240,113,103,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(240,113,103,0.3)',
+  },
+  blockedText: { color: '#F7A49B', fontSize: 13.5, fontWeight: '700' },
+  unblockText: { color: colors.goldLight, fontSize: 13.5, fontWeight: '900', marginLeft: 6 },
   root: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, height: 48 },
   back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },

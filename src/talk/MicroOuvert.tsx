@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSafety } from '../lib/safety';
 import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -161,12 +162,13 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
     toast.show(`${name} monte sur scène 🎤`);
   };
 
+  const safety = useSafety();
   const moreItems =
     role === 'host'
       ? [
           { emoji: '🙋', title: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, action: () => setSheet('places') },
           { emoji: '✋', title: 'Demandes de montée', sub: 'Spectateurs qui veulent une place', badge: riseQueue.length, action: () => setSheet('rise') },
-          { emoji: '🚫', title: 'Modération / Signaler', sub: 'Gérer un comportement inapproprié', action: () => toast.show('Signalement transmis') },
+          { emoji: '🚫', title: 'Modération / Signaler', sub: 'Gérer un comportement inapproprié', action: () => safety.report({ type: 'live', ref: 'demo-openmic' }) },
           { emoji: '📄', title: 'Règles', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles du live affichées') },
           { emoji: '⏹', title: 'Terminer le live', sub: 'Fermer le Micro Ouvert pour tout le monde', action: onClose, danger: true },
         ]
@@ -174,13 +176,13 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
         ? [
             { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
             { emoji: '🚪', title: 'Quitter la scène', sub: 'Redevenir spectateur et libérer ta place', action: leaveStage },
-            { emoji: '🚫', title: 'Signaler', sub: 'Signaler un comportement inapproprié', action: () => toast.show('Signalement transmis') },
+            { emoji: '🚫', title: 'Signaler', sub: 'Signaler un comportement inapproprié', action: () => safety.report({ type: 'live', ref: 'demo-openmic' }) },
             { emoji: '📄', title: 'Règles', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles du live affichées') },
           ]
         : [
             { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
             { emoji: '🔇', title: 'Couper le son du live', sub: 'Continuer à lire le chat en silence', action: () => toast.show('Son du live coupé') },
-            { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: () => toast.show('Signalement transmis') },
+            { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: () => safety.report({ type: 'live', ref: 'demo-openmic' }) },
             { emoji: '📄', title: 'Règles de la communauté', sub: 'Respect • Pas de jugement • Bonne vibe ✨', action: () => toast.show('Règles affichées') },
             { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
           ];

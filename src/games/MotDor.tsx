@@ -19,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
 import { useSfx } from './sfx';
+import { useSafety } from '../lib/safety';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goldGradient } from '../theme';
 import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
@@ -204,6 +205,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useQuiet(quiet);
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
+  const safety = useSafety();
   const myUid = auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
@@ -1395,6 +1397,17 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             setTimeout(() => setDrawer(true), 250);
           }}
         />
+        {(follower || preview) && (
+          <MenuRow
+            icon="flag-outline"
+            text="Signaler le live"
+            danger
+            onPress={() => {
+              setMenuOpen(false);
+              setTimeout(() => safety.report({ type: 'live', ref: follow?.room ?? 'demo-motdor', uid: follow?.uid, pseudo: follow?.pseudo }), 300);
+            }}
+          />
+        )}
         <MenuRow icon="close-circle-outline" text="Terminer le live" danger onPress={onClose} />
       </Sheet>
 

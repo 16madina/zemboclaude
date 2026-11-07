@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useHidden } from '../lib/safety';
 import {
   addDoc,
   collection,
@@ -92,7 +93,12 @@ export function useOnAirLives() {
     const t = setInterval(() => setNow(Date.now()), 20_000);
     return () => clearInterval(t);
   }, []);
-  return useMemo(() => lives.filter((l) => now - l.aliveAt < STALE).sort((a, b) => b.startedAt - a.startedAt), [lives, now]);
+  // les lives des comptes bloqués (dans un sens ou dans l'autre) n'apparaissent pas
+  const hidden = useHidden();
+  return useMemo(
+    () => lives.filter((l) => now - l.aliveAt < STALE && !hidden.has(l.uid)).sort((a, b) => b.startedAt - a.startedAt),
+    [lives, now, hidden],
+  );
 }
 
 /** Un live précis, en temps réel (null quand il est terminé, undefined tant qu'on ne sait pas) */
@@ -129,7 +135,9 @@ export function useLiveChatFeed(room: string | null, max = 40) {
       () => {},
     );
   }, [room, max]);
-  return msgs;
+  // les messages des comptes bloqués sont masqués
+  const hidden = useHidden();
+  return useMemo(() => (hidden.size ? msgs.filter((m) => !hidden.has(m.uid)) : msgs), [msgs, hidden]);
 }
 
 /** Envoie un message dans le chat d'un live */

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useHidden } from '../lib/safety';
 import {
   collection,
   deleteDoc,
@@ -91,7 +92,9 @@ export function useFeedPosts(max = 50) {
       ),
     [max],
   );
-  return posts;
+  // pas de publications des comptes bloqués
+  const hidden = useHidden();
+  return useMemo(() => (hidden.size ? posts.filter((p) => !p.uid || !hidden.has(p.uid)) : posts), [posts, hidden]);
 }
 
 /** Les publications d'un membre, de la plus récente à la plus ancienne */

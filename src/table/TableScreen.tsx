@@ -19,6 +19,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { EMOJIS, REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
 import { ThrowFx, useThrowHaptics } from './ThrowFx';
+import { showMenu, useSafety } from '../lib/safety';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
 import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
@@ -330,6 +331,16 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
 }
 
 function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
+  const safety = useSafety();
+  const { user } = useSession();
+  // appui long sur le message de quelqu'un d'autre : le signaler, ou bloquer son auteur
+  const onLong = () => {
+    if (m.system || m.name === 'Deena' || (m.uid && m.uid === user?.uid)) return;
+    showMenu(m.name, [
+      { label: 'Signaler ce message', onPress: () => safety.report({ type: 'message', ref: m.id, uid: m.uid, pseudo: m.name, text: m.text }) },
+      ...(m.uid ? [{ label: `Bloquer ${m.name}`, destructive: true, onPress: () => safety.block(m.uid!, m.name) }] : []),
+    ]);
+  };
   if (m.system) {
     return (
       <View style={[styles.sysLine, { opacity: fade }]}>
@@ -341,7 +352,7 @@ function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
     );
   }
   return (
-    <View style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
+    <Pressable onLongPress={onLong} delayLongPress={350} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
       {m.real ? (
         <View style={styles.lineAvatar}>
           <Initial name={m.name} size={22} />
@@ -353,7 +364,7 @@ function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
         <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name} </Text>
         {m.text}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 

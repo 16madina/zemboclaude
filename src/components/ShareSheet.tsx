@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 import { CONTACTS, type Post } from '../data/feed';
 import { usePostActions } from '../post/sounds';
+import { useSafety } from '../lib/safety';
+import { useSession } from '../lib/session';
 
 type Icon = keyof typeof Ionicons.glyphMap;
 
@@ -18,10 +20,12 @@ const APPS: { label: string; icon: Icon; bg: string }[] = [
   { label: 'E-mail', icon: 'mail', bg: '#5E5CE6' },
 ];
 
-const ACTIONS: { label: string; icon: Icon; id?: 'duo' | 'sound' }[] = [
+type ActionId = 'duo' | 'sound' | 'report' | 'block';
+const ACTIONS: { label: string; icon: Icon; id?: ActionId }[] = [
   { label: 'Duo', icon: 'copy-outline', id: 'duo' },
   { label: 'Utiliser ce son', icon: 'musical-notes-outline', id: 'sound' },
-  { label: 'Signaler', icon: 'flag-outline' },
+  { label: 'Signaler', icon: 'flag-outline', id: 'report' },
+  { label: 'Bloquer', icon: 'ban-outline', id: 'block' },
   { label: 'Pas intéressé', icon: 'heart-dislike-outline' },
   { label: 'Enregistrer la vidéo', icon: 'download-outline' },
   { label: 'Collage', icon: 'cut-outline' },
@@ -33,13 +37,23 @@ const ACTIONS: { label: string; icon: Icon; id?: 'duo' | 'sound' }[] = [
 export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { startDuo, openSound } = usePostActions();
+  const safety = useSafety();
+  const { user } = useSession();
   const isVideo = post?.kind === 'video';
-  // le panneau se ferme d'abord, puis la caméra (Duo) ou la page du son s'ouvre
-  const act = (id?: 'duo' | 'sound') => {
+  // « Bloquer » : seulement pour la publication d'un vrai membre, pas la mienne
+  const canBlock = !!post?.uid && post.uid !== user?.uid;
+  const shown = ACTIONS.filter((a) => (a.id === 'duo' || a.id === 'sound' ? isVideo : a.id === 'block' ? canBlock : true));
+  // le panneau se ferme d'abord, puis la caméra (Duo), la page du son ou la fenêtre de signalement s'ouvre
+  const act = (id?: ActionId) => {
     if (!post || !id) return;
     const p = post;
     onClose();
-    setTimeout(() => (id === 'duo' ? startDuo(p) : openSound(p)), 450);
+    setTimeout(() => {
+      if (id === 'duo') startDuo(p);
+      else if (id === 'sound') openSound(p);
+      else if (id === 'report') safety.report({ type: 'post', ref: p.id, uid: p.uid, pseudo: p.user.handle, text: p.caption });
+      else if (id === 'block' && p.uid) safety.block(p.uid, p.user.handle);
+    }, 450);
   };
   return (
     <Modal visible={!!post} transparent animationType="slide" onRequestClose={onClose}>
@@ -75,9 +89,9 @@ export function ShareSheet({ post, onClose }: { post: Post | null; onClose: () =
         </ScrollView>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-          {ACTIONS.filter((a) => isVideo || !a.id).map((a) => (
+          {shown.map((a) => (
             <Pressable key={a.label} style={styles.cell} onPress={() => act(a.id)}>
-              <View style={[styles.circle, styles.actionCircle, a.id && styles.actionGold]}>
+              <View style={[styles.circle, styles.actionCircle, (a.id === 'duo' || a.id === 'sound') && styles.actionGold]}>
                 <Ionicons name={a.icon} size={24} color={colors.goldLight} />
               </View>
               <Text style={styles.cellLabel} numberOfLines={2}>

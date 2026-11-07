@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { GIFTS, THROWS, photoUrl } from './data';
 import { throwImage } from './ThrowFx';
+import { useSafety } from '../lib/safety';
 import type { TableLive } from './useTableLive';
 import { Initial } from '../live/LiveViewer';
 
@@ -129,6 +130,12 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
     onClose();
   };
   const mine = !!seat?.you;
+  const safety = useSafety();
+  // la feuille se ferme d'abord, puis la fenêtre suivante s'ouvre (deux fenêtres ne peuvent pas s'ouvrir en même temps)
+  const later = (fn: () => void) => () => {
+    onClose();
+    setTimeout(fn, 380);
+  };
   return (
     <Sheet visible={!!seat} onClose={onClose} title={seat?.name ? `${seat.name}${seat.host ? ' — ★ HÔTE' : ''}` : ''}>
       {/* ma place : caméra, micro */}
@@ -168,7 +175,31 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
       {host && seat && !seat.host && (
         <MenuRow label="Faire descendre de la table" onPress={run(() => live.removeFromTable(seat.n))} />
       )}
-      {!mine && <MenuRow label="Signaler" danger onPress={onClose} />}
+      {/* signaler : la personne, ou le live quand c'est l'hôte ; bloquer : une vraie personne */}
+      {!mine && seat?.name && (
+        <MenuRow
+          label={seat.host ? 'Signaler ce live' : `Signaler ${seat.name}`}
+          danger
+          onPress={later(() =>
+            safety.report(
+              seat.host
+                ? { type: 'live', ref: live.room ?? 'demo-table', uid: seat.uid, pseudo: seat.name ?? '' }
+                : { type: 'user', ref: seat.uid ?? `demo:${seat.name}`, uid: seat.uid, pseudo: seat.name ?? '', text: live.room ? `Zembo Table ${live.room}` : '' },
+            ),
+          )}
+        />
+      )}
+      {!mine && seat?.uid && !safety.isBlocked(seat.uid) && (
+        <MenuRow
+          label={`Bloquer ${seat.name}`}
+          danger
+          onPress={later(() => {
+            safety.block(seat.uid!, seat.name ?? '');
+            // l'hôte qui bloque un invité le fait aussi descendre de la table
+            if (host && !seat.host) live.removeFromTable(seat.n);
+          })}
+        />
+      )}
       {mine && live.role === 'stage' && <MenuRow label="Descendre de la table" dim onPress={run(live.leave)} />}
       {mine && host && <MenuRow label="Quitter la table" dim onPress={onQuit} />}
     </Sheet>

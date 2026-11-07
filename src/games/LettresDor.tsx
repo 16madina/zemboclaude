@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
+import { useSafety } from '../lib/safety';
 import { useSfx } from './sfx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
@@ -268,6 +269,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useQuiet(quiet);
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
+  const safety = useSafety();
   const myUid = auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
@@ -1243,6 +1245,16 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         <Pressable onPress={() => toast.show('Lien du live copié')} hitSlop={8} style={[styles.roundBtn, { marginLeft: 8 }]}>
           <Ionicons name="share-social-outline" size={17} color="#fff" />
         </Pressable>
+        {(follower || preview) && (
+          <Pressable
+            onPress={() => safety.report({ type: 'live', ref: follow?.room ?? 'demo-lettres', uid: follow?.uid, pseudo: follow?.pseudo })}
+            hitSlop={8}
+            style={[styles.roundBtn, { marginLeft: 8 }]}
+            accessibilityLabel="Signaler le live"
+          >
+            <Ionicons name="flag-outline" size={16} color="#fff" />
+          </Pressable>
+        )}
       </View>
 
       )}

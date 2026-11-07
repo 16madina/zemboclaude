@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSafety } from '../lib/safety';
 import {
   Animated,
   Easing,
@@ -284,6 +285,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
   const mm = String(Math.floor(left / 60)).padStart(2, '0');
   const ss = String(left % 60).padStart(2, '0');
 
+  const safety = useSafety();
   return (
     <View style={{ flex: 1 }}>
       {/* décor plein écran */}
@@ -661,6 +663,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
         performer={perf.name}
         onToast={showToast}
         onQuit={onClose}
+        onReport={() => safety.report({ type: 'live', ref: 'demo-slam' })}
         onGift={(g) => {
           tap();
           setSheet(null);

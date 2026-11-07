@@ -7,6 +7,8 @@ export type QueueItem = { id: string; name: string; real?: boolean };
 
 /** Ce que l'écran de la table utilise, que le live soit réel ou de démonstration */
 export type TableLive = {
+  /** salle du live (vraies tables) : pour les signalements */
+  room?: string;
   config: TableConfig;
   seats: Seat[];
   queue: QueueItem[];

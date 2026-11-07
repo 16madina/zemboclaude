@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useHidden } from '../lib/safety';
 import {
   addDoc,
   collection,
@@ -159,7 +160,9 @@ function usePostsWhere(field: 'id' | 'uid', values: string[], keepOrder: boolean
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, field, keepOrder]);
-  return values.length && state?.key === key ? state.posts : [];
+  const hidden = useHidden();
+  const posts = values.length && state?.key === key ? state.posts : null;
+  return useMemo(() => (posts ? (hidden.size ? posts.filter((p) => !p.uid || !hidden.has(p.uid)) : posts) : []), [posts, hidden]);
 }
 
 /** Fil « Suivis » : publications des membres que je suis */
@@ -206,7 +209,13 @@ export function useComments(post: Post | null) {
       () => setState({ postId, items: [], ready: true }),
     );
   }, [postId]);
-  return postId && state?.postId === postId ? state : { items: [] as RealComment[], ready: !postId };
+  // les commentaires des comptes bloqués sont masqués
+  const hidden = useHidden();
+  const cur = postId && state?.postId === postId ? state : null;
+  return useMemo(
+    () => (cur ? { ...cur, items: hidden.size ? cur.items.filter((c) => !hidden.has(c.uid)) : cur.items } : { items: [] as RealComment[], ready: !postId }),
+    [cur, hidden, postId],
+  );
 }
 
 export async function addComment(postId: string, me: { uid: string; pseudo: string; name: string }, text: string) {
