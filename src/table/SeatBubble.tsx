@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,12 +19,28 @@ type Props = {
   onMic: () => void;
   /** caméra en direct de la personne (live réel) */
   camera?: TrackRef | null;
+  /** toucher la main levée (l'hôte donne la parole) */
+  /** change à chaque lancer reçu : la bulle tremble à l'impact */
+  hit?: string;
 };
 
 // Bulle vidéo d'une personne, posée sur sa tête en 3D : sa caméra en direct (live réel) ou sa photo
-export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera }: Props) {
-  const size = Math.max(40, Math.min(78, base * p.scale));
+/** Taille d'une bulle à l'écran */
+export const seatSize = (base: number) => Math.max(40, Math.min(78, base));
+
+export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera, hit }: Props) {
+  const size = seatSize(base * p.scale);
   const pulse = useRef(new Animated.Value(0)).current;
+  const shake = useRef(new Animated.Value(0)).current;
+
+  // un lancer arrive : la bulle tremble au moment de l'impact
+  useEffect(() => {
+    if (!hit) return;
+    const t = setTimeout(() => {
+      Animated.sequence([12, -10, 8, -6, 3, 0].map((v) => Animated.timing(shake, { toValue: v, duration: 55, useNativeDriver: true }))).start();
+    }, 640);
+    return () => clearTimeout(t);
+  }, [hit, shake]);
 
   useEffect(() => {
     if (!speaking) {
@@ -46,6 +62,7 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { left: p.x - size / 2 - 24, top: p.y - size / 2, width: size + 48 }]}>
+      <Animated.View style={{ transform: [{ translateX: shake }] }}>
       <Pressable onPress={onPress} style={{ width: size, height: size }}>
         {speaking && (
           <Animated.View
@@ -88,6 +105,9 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
         )}
       </Pressable>
 
+      </Animated.View>
+
+
       <View style={[styles.namePill, !seat.name && styles.namePillFree]}>
         {seat.host && <Ionicons name="star" size={9} color={colors.gold} style={{ marginRight: 3 }} />}
         <Text style={[styles.name, seat.you && { color: colors.goldLight }, !seat.name && styles.nameFree]} numberOfLines={1}>
@@ -95,6 +115,38 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
         </Text>
       </View>
     </View>
+  );
+}
+
+/**
+ * Main levée à côté d'une bulle : « je demande la parole ». L'hôte la touche pour donner la parole.
+ * Posée dans sa propre couche, au-dessus des bulles, pour qu'on puisse toujours la toucher.
+ * Placée du côté du centre de la table, pour rester dans l'écran.
+ */
+export function SeatHand({ p, size, onPress }: { p: { x: number; y: number }; size: number; onPress?: () => void }) {
+  const right = p.x > Dimensions.get('window').width / 2;
+  const left = p.x - size / 2 - 24 + (right ? -10 : size + 22);
+  return <WavingHand left={left} top={p.y - size / 2 - 6} onPress={onPress} />;
+}
+
+function WavingHand({ left, top, onPress }: { left: number; top: number; onPress?: () => void }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(v, { toValue: 1, duration: 260, useNativeDriver: true }),
+        Animated.timing(v, { toValue: -1, duration: 520, useNativeDriver: true }),
+        Animated.timing(v, { toValue: 0, duration: 260, useNativeDriver: true }),
+        Animated.delay(380),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [v]);
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} hitSlop={8} style={[styles.hand, { left, top }]}>
+      <Animated.Text style={{ fontSize: 22, transform: [{ rotate: v.interpolate({ inputRange: [-1, 1], outputRange: ['-22deg', '22deg'] }) }] }}>✋</Animated.Text>
+    </Pressable>
   );
 }
 
@@ -126,6 +178,17 @@ function TalkBars() {
 
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', alignItems: 'center' },
+  hand: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(8,6,3,0.85)',
+    borderWidth: 1.5,
+    borderColor: '#F3D27A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   ring: {
     position: 'absolute',
     left: -5,

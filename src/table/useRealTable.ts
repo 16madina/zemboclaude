@@ -4,8 +4,9 @@ import { useSession } from '../lib/session';
 import { useLiveMedia } from '../live/media';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
 import { useStage } from '../live/stage';
-import { auth } from '../lib/firebase';
-import { now, type ChatMsg, type Seat, type TableConfig } from './data';
+import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
+import { now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { TableLive } from './useTableLive';
 
 const SHIRTS = ['#8C6A2E', '#5B2335', '#2F4A3A', '#B9B2A4', '#7A3B1E', '#2C3A55', '#4B3B63', '#6E5A2A'];
@@ -50,12 +51,13 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
         n: i + 2,
         name: uid ? stage.names[uid] || 'Invité' : null,
         uid: uid || undefined,
+        hand: !!uid && stage.hands.includes(uid),
         you: !!uid && uid === me,
         real: true,
         shirt: SHIRTS[(i + 1) % SHIRTS.length],
       })),
     ];
-  }, [stage.stage, stage.names, stage.hostUid, me, onAirNow?.pseudo]);
+  }, [stage.stage, stage.names, stage.hostUid, stage.hands, me, onAirNow?.pseudo]);
 
   const speakers = media.speakers();
   const speakingIdx = seats.findIndex((s) => s.uid && (s.you ? speakers.has('me') : speakers.has(s.uid)));
@@ -66,6 +68,35 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const post = useCallback((m: Omit<ChatMsg, 'id' | 'time'>) => {
     setNotes((n) => [...n.slice(-20), { ...m, id: `n-${Date.now()}-${Math.random()}`, time: now(), at: Date.now() }]);
   }, []);
+
+  // ── lancers (marteau, âne, rose…) : lives/{salle}/throws, vus par tout le monde ──
+  const [throws, setThrows] = useState<ThrowEvent[]>([]);
+  const seatsRef = useRef(seats);
+  seatsRef.current = seats;
+  const openedAt = useRef(Date.now());
+  const seenThrows = useRef(new Set<string>());
+  useEffect(() => {
+    if (!room) return;
+    return onSnapshot(
+      query(collection(db, 'lives', room, 'throws'), orderBy('createdAt', 'desc'), limit(8)),
+      (snap) => {
+        for (const d of [...snap.docs].reverse()) {
+          if (seenThrows.current.has(d.id)) continue;
+          seenThrows.current.add(d.id);
+          const t = d.data() as { to?: string; kind?: string; pseudo?: string; createdAt?: Timestamp };
+          const at = t.createdAt instanceof Timestamp ? t.createdAt.toMillis() : Date.now();
+          if (at < openedAt.current - 2000) continue; // les anciens lancers ne rejouent pas
+          const seat = seatsRef.current.find((x) => x.uid === t.to);
+          if (!seat?.name || !t.kind) continue;
+          setThrows((l) => [...l.slice(-6), { id: d.id, n: seat.n, kind: t.kind!, from: t.pseudo || 'Quelqu’un' }]);
+          setTimeout(() => setThrows((l) => l.filter((x) => x.id !== d.id)), 3000);
+          post({ name: t.pseudo || 'Quelqu’un', text: `a lancé ${throwOf(t.kind).emoji} à ${seat.name}`, system: true });
+        }
+      },
+      () => {},
+    );
+  }, [room, post]);
+  const lastThrow = useRef(0);
   const prevStage = useRef<string[] | null>(null);
   useEffect(() => {
     const cur = stage.stage.filter(Boolean);
@@ -116,7 +147,8 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     accept: (id) => {
       const r = stage.requests.find((x) => x.uid === id);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      stage.accept(id, r?.pseudo ?? 'Invité').catch(() => {});
+      // on s'assoit micro coupé : on lève la main, l'hôte donne la parole chacun son tour
+      stage.accept(id, r?.pseudo ?? 'Invité', { muted: true }).catch(() => {});
     },
     decline: (id) => {
       tick();
@@ -163,6 +195,29 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
       setMyCam((v) => !v);
     },
     flip: () => void media.flipCamera(),
+    throws,
+    throwAt: (n, kind) => {
+      const s = seatOf(n);
+      if (!room || !s?.uid || !me) return;
+      // un lancer toutes les 2 secondes au plus
+      if (Date.now() - lastThrow.current < 2000) return;
+      lastThrow.current = Date.now();
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      addDoc(collection(db, 'lives', room, 'throws'), { uid: me, pseudo, to: s.uid, kind, createdAt: serverTimestamp() }).catch(() => {});
+    },
+    giveFloor: (n) => {
+      const s = seatOf(n);
+      if (!s?.uid || !isHost) return;
+      tick();
+      if (stage.muted.includes(s.uid)) stage.toggleMute(s.uid).catch(() => {});
+      stage.lowerHand(s.uid).catch(() => {});
+      post({ name: s.name ?? 'Invité', text: 'a la parole 🎤', system: true });
+    },
+    raiseHand: () => {
+      tick();
+      stage.raiseHand(!stage.hands.includes(me)).catch(() => {});
+    },
+    myHand: stage.hands.includes(me),
     ended,
     status,
   };

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { GIFTS, photoUrl } from './data';
+import { GIFTS, THROWS, photoUrl } from './data';
 import type { TableLive } from './useTableLive';
 import { Initial } from '../live/LiveViewer';
 
@@ -138,6 +138,27 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
           <MenuRow label="Retourner la caméra" onPress={run(live.flip)} />
         </>
       )}
+      {/* lancer quelque chose sur la personne (comme au poker) */}
+      {!mine && seat?.name && (
+        <>
+          <Text style={styles.throwTitle}>Lancer sur {seat.name}</Text>
+          <View style={styles.throwGrid}>
+            {THROWS.map((t) => (
+              <Pressable key={t.kind} onPress={run(() => live.throwAt(seat.n, t.kind))} style={({ pressed }) => [styles.throwBtn, pressed && { opacity: 0.6 }]}>
+                <Text style={styles.throwEmoji}>{t.emoji}</Text>
+                <Text style={styles.throwName}>{t.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
+      {/* la parole : l'hôte la donne, l'invité assis la demande */}
+      {host && seat && !seat.host && !mine && live.giveFloor && (
+        <MenuRow label={seat.hand ? '✋ Donner la parole' : 'Donner la parole'} onPress={run(() => live.giveFloor!(seat.n))} />
+      )}
+      {mine && live.role === 'stage' && live.raiseHand && (
+        <MenuRow label={live.myHand ? 'Baisser la main' : '✋ Lever la main pour parler'} onPress={run(live.raiseHand)} />
+      )}
       {!mine && <MenuRow label="Voir le profil" onPress={onClose} />}
       {/* l'hôte gère les invités */}
       {host && seat && (!mine || !live.real) && (
@@ -207,5 +228,10 @@ const styles = StyleSheet.create({
   giftName: { color: colors.white, fontWeight: '800', fontSize: 12 },
   giftCost: { color: 'rgba(243,210,122,0.85)', fontWeight: '700', fontSize: 11 },
   menuRow: { paddingVertical: 13 },
+  throwTitle: { color: colors.textDim, fontSize: 12, fontWeight: '800', letterSpacing: 0.5, marginTop: 2, marginBottom: 8 },
+  throwGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 },
+  throwBtn: { width: '23%', alignItems: 'center', paddingVertical: 9, borderRadius: 14, backgroundColor: colors.surface2, borderWidth: 1, borderColor: 'rgba(212,175,55,0.18)' },
+  throwEmoji: { fontSize: 26 },
+  throwName: { color: colors.textDim, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
   menuText: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });

@@ -10,6 +10,8 @@ export type Seat = {
   real?: boolean;
   /** photo (live d'exemple) */
   photo?: string | number;
+  /** a levé la main pour demander la parole */
+  hand?: boolean;
   shirt: string; // couleur du haut du joueur en 3D
 };
 
@@ -80,6 +82,22 @@ export const GIFTS = [
   { name: 'Couronne', cost: 99, emoji: '👑' },
   { name: 'Diamant', cost: 199, emoji: '💎' },
 ];
+
+// Ce qu'on peut lancer sur une personne assise à la table (comme au poker en ligne)
+export type ThrowKind = { kind: string; emoji: string; label: string; tease?: boolean };
+export const THROWS: ThrowKind[] = [
+  { kind: 'hammer', emoji: '🔨', label: 'Marteau', tease: true },
+  { kind: 'donkey', emoji: '🫏', label: 'Âne', tease: true },
+  { kind: 'tomato', emoji: '🍅', label: 'Tomate', tease: true },
+  { kind: 'egg', emoji: '🥚', label: 'Œuf', tease: true },
+  { kind: 'rose', emoji: '🌹', label: 'Rose' },
+  { kind: 'clap', emoji: '👏🏾', label: 'Bravo' },
+  { kind: 'heart', emoji: '💛', label: 'Cœur' },
+  { kind: 'crown', emoji: '👑', label: 'Couronne' },
+];
+export const throwOf = (kind: string) => THROWS.find((t) => t.kind === kind) ?? THROWS[0];
+/** Un lancer en cours : vers la place n, lancé par `from` */
+export type ThrowEvent = { id: string; n: number; kind: string; from: string };
 
 export const EMOJIS = ['😊', '😂', '🔥', '❤️', '👏🏾', '😮', '🙏🏾', '💯', '👀', '🎉', '😍', '🤔'];
 

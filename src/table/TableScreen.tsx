@@ -17,10 +17,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { EMOJIS, REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
+import { EMOJIS, REACTIONS, photoUrl, throwOf, type ChatMsg, type TableConfig } from './data';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
-import { SeatBubble } from './SeatBubble';
+import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
 import { useTableLive, type TableLive } from './useTableLive';
 import { useRealTable } from './useRealTable';
 import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
@@ -116,12 +116,9 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
     if (host) return setSheet('queue');
     if (live.role === 'viewer') live.request?.();
     else if (live.role === 'requested') live.cancelRequest?.();
-    else {
-      const mine = live.seats.find((x) => x.you);
-      if (mine) setMenuSeat(mine.n);
-    }
+    else if (live.raiseHand) live.raiseHand(); // assis : je lève (ou baisse) la main pour demander la parole
   };
-  const handLabel = live.role === 'viewer' ? 'Monter' : live.role === 'requested' ? 'Annuler' : live.role === 'stage' ? 'Ma place' : null;
+  const handLabel = live.role === 'viewer' ? 'Monter' : live.role === 'requested' ? 'Annuler' : live.role === 'stage' ? (live.myHand ? 'Main levée' : 'Parler') : null;
 
   return (
     <View style={styles.root}>
@@ -155,10 +152,18 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
             speaking={live.speaking === i && !live.isMuted(s)}
             muted={live.isMuted(s)}
             camera={live.camera?.(s) ?? null}
+            hit={[...live.throws].reverse().find((e) => e.n === s.n)?.id}
             onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat())}
             onMic={() => (host || s.you ? live.toggleMute(s.n) : setMenuSeat(s.n))}
           />
         );
+      })}
+
+      {/* mains levées, au-dessus des bulles (l'hôte les touche pour donner la parole) */}
+      {points.map((p, i) => {
+        const s = live.seats[i];
+        if (!s?.name || !s.hand) return null;
+        return <SeatHand key={`hand-${s.n}`} p={p} size={seatSize(BUBBLE[config.capacity] ?? 70)} onPress={host && live.giveFloor ? () => live.giveFloor!(s.n) : undefined} />;
       })}
 
       {/* en-tête (masqué dans l'aperçu du fil d'accueil) */}
@@ -184,9 +189,9 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
           <Ionicons name="eye" size={15} color={colors.goldLight} />
           <Text style={styles.headBtnText}>{live.viewers}</Text>
         </Pressable>
-        <Pressable onPress={onHand} style={[styles.headBtn, !handLabel && styles.headBtnRound, live.role === 'requested' && styles.headBtnOn]} hitSlop={6}>
-          <Ionicons name={live.role === 'stage' ? 'person' : 'hand-left'} size={16} color={live.role === 'requested' ? colors.bg : colors.goldLight} />
-          {!!handLabel && <Text style={[styles.headBtnText, live.role === 'requested' && { color: colors.bg }]}>{handLabel}</Text>}
+        <Pressable onPress={onHand} style={[styles.headBtn, !handLabel && styles.headBtnRound, (live.role === 'requested' || (live.role === 'stage' && live.myHand)) && styles.headBtnOn]} hitSlop={6}>
+          <Ionicons name="hand-left" size={16} color={live.role === 'requested' || live.myHand ? colors.bg : colors.goldLight} />
+          {!!handLabel && <Text style={[styles.headBtnText, (live.role === 'requested' || (live.role === 'stage' && live.myHand)) && { color: colors.bg }]}>{handLabel}</Text>}
           {host && live.queue.length > 0 && (
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{live.queue.length}</Text>
@@ -203,6 +208,13 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       )}
 
       {burst && <GiftBurst key={burst.key} emoji={burst.emoji} x={g.cx} y={g.cy} onDone={() => setBurst(null)} />}
+
+      {/* lancers : l'objet part d'en bas (les spectateurs) et vole jusqu'à la bulle visée */}
+      {live.throws.map((e) => {
+        const i = live.seats.findIndex((x) => x.n === e.n);
+        const pt = points[i];
+        return pt ? <Throw key={e.id} emoji={throwOf(e.kind).emoji} spin={!!throwOf(e.kind).tease} from={{ x: W / 2, y: H - 170 }} to={{ x: pt.x, y: pt.y }} /> : null;
+      })}
 
       {/* commentaires + saisie, par-dessus le bas de la table */}
       {!feed && <LiveFooter live={live} onGift={() => setSheet('gift')} />}
@@ -338,6 +350,53 @@ function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
         <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name} </Text>
         {m.text}
       </Text>
+    </View>
+  );
+}
+
+/** Un lancer : l'objet vole en arc jusqu'à la bulle (en tournant pour le marteau, l'âne…), puis éclate en étoiles */
+function Throw({ emoji, spin, from, to }: { emoji: string; spin: boolean; from: { x: number; y: number }; to: { x: number; y: number } }) {
+  const t = useRef(new Animated.Value(0)).current;
+  const boom = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.sequence([
+      Animated.timing(t, { toValue: 1, duration: 640, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(boom, { toValue: 1, duration: 850, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]).start();
+  }, [t, boom]);
+  const peak = Math.min(from.y, to.y) - 110;
+  const x = t.interpolate({ inputRange: [0, 1], outputRange: [from.x - 22, to.x - 22] });
+  const y = t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [from.y - 22, peak, to.y - 22] });
+  const rotate = t.interpolate({ inputRange: [0, 1], outputRange: ['0deg', spin ? '-560deg' : '0deg'] });
+  const scale = t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.8, 1.5, 1.15] });
+  const fade = boom.interpolate({ inputRange: [0, 0.6, 1], outputRange: [1, 1, 0] });
+  const STARS = ['⭐', '✨', '💫', '⭐', '✨', '💥', '⭐', '✨'];
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Animated.Text style={{ position: 'absolute', fontSize: 40, opacity: fade, transform: [{ translateX: x }, { translateY: y }, { rotate }, { scale }] }}>{emoji}</Animated.Text>
+      {STARS.map((st, k) => {
+        const a = (k / STARS.length) * Math.PI * 2;
+        const r = 58 + (k % 2) * 16;
+        return (
+          <Animated.Text
+            key={k}
+            style={{
+              position: 'absolute',
+              left: to.x - 11,
+              top: to.y - 11,
+              fontSize: 20,
+              opacity: boom.interpolate({ inputRange: [0, 0.05, 0.75, 1], outputRange: [0, 1, 1, 0] }),
+              transform: [
+                { translateX: boom.interpolate({ inputRange: [0, 1], outputRange: [0, Math.cos(a) * r] }) },
+                { translateY: boom.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(a) * r] }) },
+                { scale: boom.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.3, 1.2, 0.7] }) },
+              ],
+            }}
+          >
+            {st}
+          </Animated.Text>
+        );
+      })}
     </View>
   );
 }

@@ -139,6 +139,18 @@ service cloud.firestore {
         allow create, update: if isMe(uid) && request.resource.data.size() <= 12;
         allow delete: if false;
       }
+      // lancers sur une personne assise (marteau, âne, rose…) : chacun en son nom, seulement les objets prévus
+      match /throws/{id} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'to', 'kind', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
+          && request.resource.data.to is string && request.resource.data.to.size() <= 128
+          && request.resource.data.kind in ['hammer', 'donkey', 'tomato', 'egg', 'rose', 'clap', 'heart', 'crown']
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
       // mains levées (« demander à parler ») : chacun la sienne ; l'hôte peut les baisser
       match /hands/{uid} {
         allow read: if signedIn();

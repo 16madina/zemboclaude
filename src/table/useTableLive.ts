@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { CHAT0, LIVE_LINES, QUEUE0, SPECTATORS, initialSeats, now, type ChatMsg, type Seat, type TableConfig } from './data';
+import { CHAT0, LIVE_LINES, QUEUE0, SPECTATORS, THROWS, initialSeats, now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { TrackRef } from '../live/media';
 
 export type QueueItem = { id: string; name: string; real?: boolean };
@@ -36,6 +36,15 @@ export type TableLive = {
   flip?: () => void;
   ended?: boolean;
   status?: string;
+  /** lancers en cours (marteau, âne, rose…) */
+  throws: ThrowEvent[];
+  /** lancer quelque chose sur la personne assise à la place n */
+  throwAt: (n: number, kind: string) => void;
+  /** l'hôte donne la parole : micro rallumé, main baissée */
+  giveFloor?: (n: number) => void;
+  /** une personne assise lève (ou baisse) la main */
+  raiseHand?: () => void;
+  myHand?: boolean;
 };
 
 // Un live autour d'une table : qui parle, micros, demandes pour monter, chat
@@ -46,6 +55,8 @@ export function useTableLive(config: TableConfig, host?: { name: string; photo?:
   const [speaking, setSpeaking] = useState<number | null>(0);
   const [chat, setChat] = useState<ChatMsg[]>(CHAT0);
   const [viewers, setViewers] = useState(SPECTATORS.length);
+  const [hands, setHands] = useState<Record<number, boolean>>({});
+  const [throws, setThrows] = useState<ThrowEvent[]>([]);
 
   const occupied = seats.filter((s) => s.name).length;
   const freeSeats = seats.length - occupied;
@@ -74,6 +85,44 @@ export function useTableLive(config: TableConfig, host?: { name: string; photo?:
   const post = useCallback((msg: Omit<ChatMsg, 'id' | 'time'>) => {
     setChat((c) => [...c, { ...msg, id: `${Date.now()}-${Math.random()}`, time: now() }]);
   }, []);
+
+  /** Un lancer vers la place n (il s'efface tout seul après l'animation) */
+  const launch = useCallback(
+    (n: number, kind: string, from: string) => {
+      const seat = seats.find((s) => s.n === n);
+      if (!seat?.name) return;
+      const id = `t-${Date.now()}-${Math.random()}`;
+      setThrows((t) => [...t.slice(-6), { id, n, kind, from }]);
+      setTimeout(() => setThrows((t) => t.filter((x) => x.id !== id)), 3000);
+      post({ name: from, text: `a lancé ${throwOf(kind).emoji} à ${seat.name}`, system: true });
+    },
+    [seats, post],
+  );
+
+  // démo : de temps en temps, un invité lève la main, et un spectateur lance quelque chose
+  useEffect(() => {
+    const t = setInterval(() => {
+      const guests = seats.filter((s) => s.name && !s.host && !hands[s.n]);
+      const up = Object.values(hands).filter(Boolean).length;
+      if (guests.length && up < 2 && Math.random() < 0.6) {
+        const g = guests[Math.floor(Math.random() * guests.length)];
+        setHands((h) => ({ ...h, [g.n]: true }));
+        // personne ne lui donne la parole : la main finit par redescendre
+        setTimeout(() => setHands((h) => ({ ...h, [g.n]: false })), 30000);
+      }
+    }, 17000);
+    return () => clearInterval(t);
+  }, [seats, hands]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const seated = seats.filter((s) => s.name);
+      if (!seated.length) return;
+      const target = seated[Math.floor(Math.random() * seated.length)];
+      const kind = THROWS[Math.floor(Math.random() * THROWS.length)].kind;
+      launch(target.n, kind, SPECTATORS[Math.floor(Math.random() * SPECTATORS.length)]);
+    }, 23000);
+    return () => clearInterval(t);
+  }, [seats, launch]);
 
   /** L'hôte accepte une demande : la personne s'assoit à la première place libre */
   const accept = (name: string) => {
@@ -113,7 +162,6 @@ export function useTableLive(config: TableConfig, host?: { name: string; photo?:
   return useMemo<TableLive>(
     () => ({
       config,
-      seats,
       queue: queue.map((name) => ({ id: name, name })),
       speaking,
       chat,
@@ -127,12 +175,24 @@ export function useTableLive(config: TableConfig, host?: { name: string; photo?:
       isMuted,
       say,
       post,
+      seats: seats.map((s) => (hands[s.n] ? { ...s, hand: true } : s)),
+      throws,
+      throwAt: (n: number, kind: string) => launch(n, kind, 'Deena'),
+      giveFloor: (n: number) => {
+        Haptics.selectionAsync();
+        setHands((h) => ({ ...h, [n]: false }));
+        setMuted((m) => ({ ...m, [n]: false }));
+        const i = seats.findIndex((s) => s.n === n);
+        if (i >= 0) setSpeaking(i);
+        const name = seats[i]?.name;
+        if (name) post({ name, text: 'a la parole 🎤', system: true });
+      },
       role: 'demo',
       real: false,
       spectators: SPECTATORS,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config, seats, queue, speaking, chat, viewers, occupied, freeSeats, isMuted],
+    [config, seats, queue, speaking, chat, viewers, occupied, freeSeats, isMuted, hands, throws, launch],
   );
 }
 
