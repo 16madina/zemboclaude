@@ -66,6 +66,27 @@ export function showMenu(title: string, items: MenuItem[]) {
   }
 }
 
+/**
+ * Appui long sur le message de quelqu'un dans un live :
+ * l'hôte peut l'exclure ; tout le monde peut le signaler ou bloquer son auteur.
+ */
+export function useMessageMenu(room: string | null | undefined, isHost: boolean) {
+  const safety = useContext(SafetyCtx);
+  const { user } = useSession();
+  return useCallback(
+    (m: { id: string | number; uid?: string; user: string; text: string }) => {
+      if (!safety || !m.uid || m.uid === user?.uid) return;
+      const uid = m.uid;
+      showMenu(m.user, [
+        ...(isHost && room ? [{ label: 'Exclure du live', destructive: true, onPress: () => safety.exclude(room, uid, m.user) }] : []),
+        { label: 'Signaler ce message', onPress: () => safety.report({ type: 'message', ref: String(m.id), uid, pseudo: m.user, text: m.text }) },
+        { label: `Bloquer ${m.user}`, destructive: true, onPress: () => safety.block(uid, m.user) },
+      ]);
+    },
+    [safety, user?.uid, isHost, room],
+  );
+}
+
 // ── comptes masqués (bloqués par moi, ou qui m'ont bloqué) : lisibles partout, même hors des écrans ──
 let hidden = new Set<string>();
 const subs = new Set<() => void>();
@@ -95,6 +116,8 @@ type Ctx = {
   isBlocked: (uid: string | undefined) => boolean;
   blocked: Blocked[];
   openBlockedList: () => void;
+  /** l'hôte exclut quelqu'un de son live (sortie immédiate, retour impossible jusqu'à la fin du live) */
+  exclude: (room: string, uid: string, pseudo: string) => void;
 };
 const SafetyCtx = createContext<Ctx | null>(null);
 
@@ -169,11 +192,28 @@ export function SafetyProvider({ children }: { children: React.ReactNode }) {
     await deleteDoc(doc(db, 'users', me, 'blocked', uid));
   }, [me]);
 
+  const exclude = useCallback((room: string, uid: string, pseudo: string) => {
+    if (!room || !uid) return;
+    Alert.alert(`Exclure @${pseudo} du live ?`, 'La personne quitte le live tout de suite et ne pourra pas revenir avant la fin de ce live.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Exclure',
+        style: 'destructive',
+        onPress: () => {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+          setDoc(doc(db, 'lives', room, 'bans', uid), { pseudo: pseudo.slice(0, 40), createdAt: serverTimestamp() }).catch(() =>
+            Alert.alert('Oups', 'L’exclusion n’a pas marché. Réessaie.'),
+          );
+        },
+      },
+    ]);
+  }, []);
+
   const isBlocked = useCallback((uid: string | undefined) => !!uid && blocked.some((b) => b.uid === uid), [blocked]);
 
   const value = useMemo<Ctx>(
-    () => ({ report, block, unblock, isBlocked, blocked, openBlockedList: () => setListOpen(true) }),
-    [report, block, unblock, isBlocked, blocked],
+    () => ({ report, block, unblock, isBlocked, blocked, openBlockedList: () => setListOpen(true), exclude }),
+    [report, block, unblock, isBlocked, blocked, exclude],
   );
 
   return (

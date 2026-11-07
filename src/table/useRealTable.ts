@@ -137,6 +137,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
 
   return {
     room: room ?? undefined,
+    stopped: hostAir.stopped,
     config: { title: config.title, capacity: (stage.stage.length + 1) as TableConfig['capacity'] },
     seats,
     queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true })),

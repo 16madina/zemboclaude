@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import { useHidden } from '../lib/safety';
 import {
   addDoc,
@@ -223,5 +224,26 @@ export function useHostOnAir(
     if (room) void sendLiveMessage(room, opts.pseudo ?? '', text).catch(() => {});
   };
 
-  return { room, viewers: live?.viewers ?? 0, send };
+  // la modération Zembo a arrêté ce live : l'écran du live se ferme (voir `stopped`)
+  const [stopped, setStopped] = useState(false);
+  useEffect(() => {
+    if (!room) return;
+    const since = Date.now() - 5000;
+    let told = false;
+    return onSnapshot(
+      doc(db, 'lives', room),
+      (s) => {
+        const t = s.data()?.stopped;
+        const at = t instanceof Timestamp ? t.toMillis() : 0;
+        if (at > since && !told) {
+          told = true;
+          setStopped(true);
+          Alert.alert('Live arrêté', 'La modération Zembo a arrêté ton live, car il ne respecte pas les règles de la communauté.');
+        }
+      },
+      () => {},
+    );
+  }, [room]);
+
+  return { room, viewers: live?.viewers ?? 0, send, stopped };
 }

@@ -103,6 +103,10 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   const points = useMemo(() => seatPoints(g, config.capacity), [g, config.capacity]);
   // la personne visée par un lancer sent le coup (vibration)
   useThrowHaptics(live.throws, live.seats);
+  // la modération Zembo a arrêté le live : on ferme
+  useEffect(() => {
+    if (live.stopped) onClose();
+  }, [live.stopped, onClose]);
 
   const [menuSeat, setMenuSeat] = useState<number | null>(null);
   const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
@@ -272,7 +276,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
       <View style={styles.chatBox} pointerEvents="box-none">
         {/* les derniers messages, empilés vers le bas : le plus récent juste au-dessus du champ */}
         {[...recent.slice(0, 8)].reverse().map((m, i, arr) => (
-          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} />
+          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} room={live.room} host={live.role === 'host'} />
         ))}
       </View>
 
@@ -330,13 +334,14 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   );
 }
 
-function ChatLine({ m, fade }: { m: ChatMsg; fade: number }) {
+function ChatLine({ m, fade, room, host }: { m: ChatMsg; fade: number; room?: string; host?: boolean }) {
   const safety = useSafety();
   const { user } = useSession();
   // appui long sur le message de quelqu'un d'autre : le signaler, ou bloquer son auteur
   const onLong = () => {
     if (m.system || m.name === 'Deena' || (m.uid && m.uid === user?.uid)) return;
     showMenu(m.name, [
+      ...(host && room && m.uid ? [{ label: 'Exclure du live', destructive: true, onPress: () => safety.exclude(room, m.uid!, m.name) }] : []),
       { label: 'Signaler ce message', onPress: () => safety.report({ type: 'message', ref: m.id, uid: m.uid, pseudo: m.name, text: m.text }) },
       ...(m.uid ? [{ label: `Bloquer ${m.name}`, destructive: true, onPress: () => safety.block(m.uid!, m.name) }] : []),
     ]);

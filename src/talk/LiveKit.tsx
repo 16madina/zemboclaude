@@ -42,15 +42,15 @@ export const faceOf = (name: string, size = 120): string | number => {
 };
 
 // ── Chat en direct ──
-export type LiveMsg = { id: number | string; user: string; text: string; tint: string; me?: boolean; real?: boolean };
+export type LiveMsg = { id: number | string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string };
 
 export function useLiveChat(initial: [string, string][], auto: [string, string][], every = 3200) {
   const seq = useRef(100);
   const [msgs, setMsgs] = useState<LiveMsg[]>(() => initial.map(([user, text], i) => ({ id: i + 1, user, text, tint: TINTS[(i + 1) % TINTS.length] })));
-  const push = (user: string, text: string, me = false) => {
+  const push = (user: string, text: string, me = false, uid?: string) => {
     seq.current += 1;
     const id = seq.current;
-    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me }]);
+    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me, uid }]);
   };
   useEffect(() => {
     if (!auto.length) return; // live réel : pas de commentaires simulés
@@ -67,12 +67,29 @@ export function useLiveChat(initial: [string, string][], auto: [string, string][
   return { msgs, push };
 }
 
-export function LiveChat({ msgs, max = 7, style }: { msgs: LiveMsg[]; max?: number; style?: StyleProp<ViewStyle> }) {
+export function LiveChat({
+  msgs,
+  max = 7,
+  style,
+  onLongPress,
+}: {
+  msgs: LiveMsg[];
+  max?: number;
+  style?: StyleProp<ViewStyle>;
+  /** appui long sur un message (signaler, bloquer, exclure) */
+  onLongPress?: (m: LiveMsg) => void;
+}) {
   const shown = msgs.slice(-max);
   return (
-    <View style={[styles.chat, style]} pointerEvents="none">
+    <View style={[styles.chat, style]} pointerEvents={onLongPress ? 'box-none' : 'none'}>
       {shown.map((m, i) => (
-        <View key={m.id} style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }]}>
+        <Pressable
+          key={m.id}
+          disabled={!onLongPress}
+          onLongPress={() => onLongPress?.(m)}
+          delayLongPress={350}
+          style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }]}
+        >
           {m.real ? (
             <View style={styles.msgAv}>
               <Initial name={m.user} size={styles.msgAv.width as number} />
@@ -84,7 +101,7 @@ export function LiveChat({ msgs, max = 7, style }: { msgs: LiveMsg[]; max?: numb
             <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user} </Text>
             {m.text}
           </Text>
-        </View>
+        </Pressable>
       ))}
     </View>
   );

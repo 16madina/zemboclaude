@@ -189,6 +189,15 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
           )}
         />
       )}
+      {host && live.room && !mine && seat?.uid && !seat.host && (
+        <MenuRow
+          label="Exclure du live"
+          danger
+          onPress={later(() => {
+            safety.exclude(live.room!, seat.uid!, seat.name ?? '');
+          })}
+        />
+      )}
       {!mine && seat?.uid && !safety.isBlocked(seat.uid) && (
         <MenuRow
           label={`Bloquer ${seat.name}`}

@@ -6,6 +6,7 @@ import {
   FlatList,
   Modal,
   PanResponder,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -15,9 +16,12 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
-import { auth } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
+import { isAdmin, stopLive } from '../lib/admin';
 import { TableRoom } from '../table/TableScreen';
 import { MicroReal } from '../talk/MicroOuvertReal';
 import { SlamReal } from '../talk/SlamReal';
@@ -26,7 +30,7 @@ import { LettresDor } from '../games/LettresDor';
 import { DemoPreview, DemoScene } from './DemoLive';
 import { Initial, Viewer } from './LiveViewer';
 import type { OnAirLive } from './onair';
-import { useHidden, useSafety } from '../lib/safety';
+import { showMenu, useHidden, useSafety } from '../lib/safety';
 
 // L'univers des lives, comme sur TikTok : une fois dans un live,
 // - on glisse vers le haut pour passer au live suivant (vers le bas pour revenir au précédent) ;
@@ -60,6 +64,46 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     Alert.alert(mine ? `Tu as bloqué @${who}` : 'Live indisponible', mine ? 'Son live est fermé et tu ne le verras plus.' : 'Tu ne peux plus accéder à ce live.');
     onClose();
   }, [cur, hidden, safety, onClose]);
+
+  // l'hôte m'a exclu(e) de ce live : on sort tout de suite
+  const me = auth.currentUser?.uid;
+  useEffect(() => {
+    if (!cur || cur.demo || !me) return;
+    return onSnapshot(
+      doc(db, 'lives', cur.room, 'bans', me),
+      (s) => {
+        if (!s.exists() || gone.current) return;
+        gone.current = true;
+        Alert.alert('Exclu(e) du live', 'L’hôte t’a exclu(e) de ce live. Tu pourras revenir à son prochain live.');
+        onClose();
+      },
+      () => {},
+    );
+  }, [cur, me, onClose]);
+
+  // modération Zembo : arrêter ce live pour tout le monde
+  const insets = useSafeAreaInsets();
+  const moderate = () => {
+    if (!cur) return;
+    showMenu('Modération Zembo', [
+      {
+        label: 'Arrêter ce live',
+        destructive: true,
+        onPress: () =>
+          Alert.alert(`Arrêter le live de @${cur.pseudo || 'ce membre'} ?`, 'Tout le monde est déconnecté et l’hôte reçoit un message de la modération.', [
+            { text: 'Annuler', style: 'cancel' },
+            {
+              text: 'Arrêter',
+              style: 'destructive',
+              onPress: () =>
+                stopLive(cur.room, 'Arrêté par la modération Zembo')
+                  .then(() => Alert.alert('Live arrêté', 'Le live a été arrêté pour tout le monde.'))
+                  .catch((e: unknown) => Alert.alert('Impossible', e instanceof Error ? e.message : 'Réessaie.')),
+            },
+          ]),
+      },
+    ]);
+  };
 
   // ── glisser de gauche à droite : le live suit le doigt, puis on ressort dans le fil ──
   const x = useRef(new Animated.Value(0)).current;
@@ -114,6 +158,12 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
           )}
         />
       </Animated.View>
+      {isAdmin() && cur && !cur.demo && (
+        <Pressable onPress={moderate} hitSlop={8} style={[styles.modBtn, { top: insets.top + 6 }]} accessibilityLabel="Modération Zembo">
+          <Ionicons name="shield-checkmark" size={15} color="#1D1405" />
+          <Text style={styles.modText}>Modération</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -154,6 +204,18 @@ function Waiting({ live }: { live: OnAirLive }) {
 }
 
 const styles = StyleSheet.create({
+  modBtn: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#E8C766',
+  },
+  modText: { color: '#1D1405', fontSize: 11.5, fontWeight: '900' },
   sheet: { ...StyleSheet.absoluteFill, backgroundColor: '#000', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: { width: -4, height: 0 } },
   center: { alignItems: 'center', justifyContent: 'center' },
   face: { width: 104, height: 104, borderRadius: 52, borderWidth: 3, borderColor: colors.gold },

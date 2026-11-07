@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
-import { useSafety } from '../lib/safety';
+import { useMessageMenu, useSafety } from '../lib/safety';
 import { useSfx } from './sfx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
@@ -376,6 +376,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const liveRoom = !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   const sharedRoom = follower ? follow!.room : liveRoom;
+  // appui long sur un message : exclure (hôte), signaler, bloquer
+  const msgMenu = useMessageMenu(sharedRoom, realHost);
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo });
   useWatching(follower ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
@@ -390,8 +392,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     title: 'Lettres d’Or',
     pseudo: profile?.pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
-    onMessage: (m) => chat.push(m.pseudo, m.text),
+    onMessage: (m) => chat.push(m.pseudo, m.text, false, m.uid),
   });
+  // la modération Zembo a arrêté le live : on ferme
+  useEffect(() => {
+    if (onAir.stopped) onClose();
+  }, [onAir.stopped, onClose]);
   const micsOff = phase === 'play';
   useEffect(() => {
     if (media.status === 'error') toast.show('Caméra indisponible pour le moment. Le jeu continue.');
@@ -901,7 +907,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     for (const m of feed) {
       if (seenMsgs.current.has(m.id)) continue;
       seenMsgs.current.add(m.id);
-      if (m.uid !== myUid) chat.push(m.pseudo, m.text);
+      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feed]);
@@ -1678,7 +1684,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             const mention = m.text.match(/^@\S+/)?.[0];
             return (
               <View key={m.id} style={styles.msg}>
-                <Pressable onPress={() => !m.me && replyTo(m.user)} disabled={m.me} hitSlop={4} style={styles.msgWho}>
+                <Pressable onPress={() => !m.me && replyTo(m.user)} onLongPress={() => msgMenu(m)} delayLongPress={350} disabled={m.me} hitSlop={4} style={styles.msgWho}>
                   <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: GOLD, borderWidth: 1.5 }]} />
                   <Text style={[styles.msgName, m.me && { color: GOLD }]} numberOfLines={1}>
                     {m.user}

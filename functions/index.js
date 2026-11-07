@@ -34,8 +34,13 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
   const owner = dash > 0 ? room.slice(dash + 1) : uid;
   // blocage (dans un sens ou dans l'autre) : pas d'accès au live, même avec le lien
   if (owner !== uid) {
-    const [a, b] = await db.getAll(db.doc(`users/${owner}/blocked/${uid}`), db.doc(`users/${uid}/blocked/${owner}`));
+    const [a, b, ban] = await db.getAll(
+      db.doc(`users/${owner}/blocked/${uid}`),
+      db.doc(`users/${uid}/blocked/${owner}`),
+      db.doc(`lives/${room}/bans/${uid}`),
+    );
     if (a.exists || b.exists) throw new HttpsError('permission-denied', 'Tu ne peux plus accéder à ce live.');
+    if (ban.exists) throw new HttpsError('permission-denied', 'Tu as été exclu(e) de ce live.');
   }
   const live = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -257,6 +262,8 @@ exports.liveEnded = onDocumentDeleted(on('onAir/{room}'), async (e) => {
   const db = getFirestore();
   await db.recursiveDelete(db.collection(`onAir/${e.params.room}/chat`));
   await db.recursiveDelete(db.collection(`onAir/${e.params.room}/viewers`));
+  // les exclusions ne valent que pour ce live
+  await db.recursiveDelete(db.collection(`lives/${e.params.room}/bans`));
 });
 
 /** Compte supprimé : on efface aussi sa fiche publique */
@@ -267,31 +274,57 @@ exports.userRemoved = onDocumentDeleted(on('users/{uid}'), (e) => getFirestore()
 // et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
 const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor'];
 
-/** Sort `who` de tous les lives de `owner` : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
-async function kickFromLives(owner, who) {
+/** Sort `who` d'un live : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
+async function kickFromRoom(room, who, svc) {
   const db = getFirestore();
-  const svc = new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
-  await Promise.all(
-    LIVE_FORMATS.map(async (f) => {
-      const room = `${f}-${owner}`;
-      await svc.removeParticipant(room, who).catch(() => {}); // pas dans ce live : rien à faire
-      await Promise.all([
-        db.doc(`onAir/${room}/viewers/${who}`).delete(),
-        db.doc(`lives/${room}/requests/${who}`).delete(),
-        db.doc(`lives/${room}/hands/${who}`).delete(),
-      ]).catch(() => {});
-      // sa place sur scène redevient libre
-      const ref = db.doc(`lives/${room}`);
-      await db
-        .runTransaction(async (tx) => {
-          const snap = await tx.get(ref);
-          const stage = snap.exists ? snap.data().stage : null;
-          if (Array.isArray(stage) && stage.includes(who)) tx.update(ref, { stage: stage.map((x) => (x === who ? '' : x)) });
-        })
-        .catch(() => {});
-    }),
-  );
+  await svc.removeParticipant(room, who).catch(() => {}); // pas dans ce live : rien à faire
+  await Promise.all([
+    db.doc(`onAir/${room}/viewers/${who}`).delete(),
+    db.doc(`lives/${room}/requests/${who}`).delete(),
+    db.doc(`lives/${room}/hands/${who}`).delete(),
+  ]).catch(() => {});
+  // sa place sur scène redevient libre
+  const ref = db.doc(`lives/${room}`);
+  await db
+    .runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const stage = snap.exists ? snap.data().stage : null;
+      if (Array.isArray(stage) && stage.includes(who)) tx.update(ref, { stage: stage.map((x) => (x === who ? '' : x)) });
+    })
+    .catch(() => {});
 }
+const roomService = () => new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+
+/** Sort `who` de tous les lives de `owner` */
+async function kickFromLives(owner, who) {
+  const svc = roomService();
+  await Promise.all(LIVE_FORMATS.map((f) => kickFromRoom(`${f}-${owner}`, who, svc)));
+}
+
+// ── Modération des lives ──
+
+/** L'hôte exclut quelqu'un de son live (lives/{salle}/bans/{uid}) : sortie immédiate, retour impossible jusqu'à la fin du live */
+exports.liveBanned = onDocumentCreated({ ...on('lives/{room}/bans/{uid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, (e) =>
+  kickFromRoom(e.params.room, e.params.uid, roomService()),
+);
+
+// Modérateurs Zembo (peuvent arrêter un live à distance). Plus tard : une liste gérée depuis la console de modération.
+const ADMINS = ['BgoBWzMg8JMhBeM0p4ovVvYa0PF2'];
+
+/** Zembo arrête un live : tout le monde est déconnecté, le live disparaît, l'hôte voit un message */
+exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid || !ADMINS.includes(uid)) throw new HttpsError('permission-denied', 'Réservé à la modération Zembo.');
+  const room = String(req.data?.room ?? '');
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
+  const reason = String(req.data?.reason ?? '').slice(0, 200);
+  const db = getFirestore();
+  await db.doc(`lives/${room}`).set({ stopped: FieldValue.serverTimestamp(), stopReason: reason, stoppedBy: uid }, { merge: true });
+  await roomService().deleteRoom(room).catch(() => {});
+  await db.doc(`onAir/${room}`).delete().catch(() => {});
+  await db.collection('modActions').add({ by: uid, action: 'stop_live', room, reason, createdAt: FieldValue.serverTimestamp() });
+  return { ok: true };
+});
 
 exports.blockAdded = onDocumentCreated({ ...on('users/{uid}/blocked/{bid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
   const { uid, bid } = e.params;

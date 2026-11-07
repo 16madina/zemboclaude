@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSafety } from '../lib/safety';
+import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -64,6 +64,10 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
   const stage = useStage(room, { host: isHost, slots: 4, pseudo, capacity: 5 });
   const hostAir = useHostOnAir('openmic', { active: isHost, title: SUBJECT, pseudo, name: [profile?.prenom, profile?.nom].filter(Boolean).join(' ') });
   useWatching(isHost ? null : room);
+  // la modération Zembo a arrêté le live : on ferme
+  useEffect(() => {
+    if (hostAir.stopped) onClose();
+  }, [hostAir.stopped, onClose]);
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
   const subject = (isHost ? SUBJECT : air?.title || start?.title) ?? SUBJECT;
@@ -102,8 +106,10 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 30);
+  const safety = useSafety();
+  const msgMenu = useMessageMenu(room, isHost);
   const msgs: LiveMsg[] = useMemo(
-    () => feed.map((m, i) => ({ id: m.id, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
+    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
     [feed, me],
   );
   const send = (t: string) => {
@@ -136,7 +142,12 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
     toast.show(`${name ?? 'L’invité'} a la parole 🎤`);
   };
   const refuse = (uid: string) => run(stage.lowerHand(uid));
-  const kick = (uid: string, name: string | null) => {
+  const kick = (uid: string, name: string | null) =>
+    showMenu(name ?? 'Invité', [
+      { label: 'Faire descendre de la scène', onPress: () => lower(uid, name) },
+      { label: 'Exclure du live', destructive: true, onPress: () => room && safety.exclude(room, uid, name ?? 'Invité') },
+    ]);
+  const lower = (uid: string, name: string | null) => {
     run(stage.remove(uid));
     run(stage.lowerHand(uid));
     toast.show(`${name} est redescendu·e`);
@@ -156,7 +167,6 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
     toast.show('Tu es redescendu·e 👁 Spectateur');
   };
 
-  const safety = useSafety();
   const reportLive = () => safety.report({ type: 'live', ref: room ?? 'openmic', uid: stage.hostUid, pseudo: hostName });
   const moreItems =
     role === 'host'
@@ -345,7 +355,7 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
 
       {/* chat + saisie + barre du bas */}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
-        <LiveChat msgs={msgs} max={5} />
+        <LiveChat msgs={msgs} max={5} onLongPress={msgMenu} />
         <ChatInput ref={input} onSend={send} />
         {role !== 'viewer' && (
           <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom - 18, 6) }]}>

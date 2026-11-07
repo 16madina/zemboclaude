@@ -9,6 +9,8 @@ export type QueueItem = { id: string; name: string; real?: boolean };
 export type TableLive = {
   /** salle du live (vraies tables) : pour les signalements */
   room?: string;
+  /** la modération Zembo a arrêté ce live */
+  stopped?: boolean;
   config: TableConfig;
   seats: Seat[];
   queue: QueueItem[];

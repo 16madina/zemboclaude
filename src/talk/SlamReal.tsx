@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSafety } from '../lib/safety';
+import { useMessageMenu, useSafety } from '../lib/safety';
 import {
   Animated,
   Easing,
@@ -67,6 +67,10 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
   const stage = useStage(room, { host: isHost, slots: 1, pseudo, capacity: 2 });
   const hostAir = useHostOnAir('slam', { active: isHost, title: 'Des mots pour guérir', pseudo, name: [profile?.prenom, profile?.nom].filter(Boolean).join(' ') });
   useWatching(isHost ? null : room);
+  // la modération Zembo a arrêté le live : on ferme
+  useEffect(() => {
+    if (hostAir.stopped) onClose();
+  }, [hostAir.stopped, onClose]);
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
@@ -154,8 +158,9 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 20);
+  const msgMenu = useMessageMenu(room, isHost);
   const msgs = useMemo(
-    () => feed.map((m, i) => ({ id: m.id, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me })),
+    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me })),
     [feed, me],
   );
   const [draft, setDraft] = useState('');
@@ -444,9 +449,14 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
 
       {/* chat + saisie */}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
-        <View style={styles.chat} pointerEvents="none">
+        <View style={styles.chat} pointerEvents="box-none">
           {msgs.slice(-4).map((m, i, arr) => (
-            <View key={m.id} style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}>
+            <Pressable
+              key={m.id}
+              onLongPress={() => msgMenu(m)}
+              delayLongPress={350}
+              style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}
+            >
               <View style={styles.msgAv}>
                 <Initial name={m.user} size={(styles.msgAv as { width: number }).width} />
               </View>
@@ -454,7 +464,7 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
                 <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user} </Text>
                 {m.text}
               </Text>
-            </View>
+            </Pressable>
           ))}
         </View>
         {/* la personne au mic peut finir plus tôt ; l'hôte peut arrêter un passage */}
