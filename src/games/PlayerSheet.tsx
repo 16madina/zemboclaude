@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { GIFTS } from '../lib/features';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -56,7 +57,7 @@ export function PlayerSheet({
             </View>
           </View>
           <View style={styles.row}>
-            <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />
+            {GIFTS && <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />}
             <Action
               icon="hand-left"
               label="Applaudir"

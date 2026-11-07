@@ -3,7 +3,7 @@ import { useSafety } from '../lib/safety';
 import { isAdmin } from '../lib/admin';
 import { AdminScreen } from '../admin/AdminScreen';
 import { HelpScreen } from './HelpScreen';
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -174,16 +174,6 @@ function ProfileView({
                 <Ionicons name="chevron-forward" size={16} color={colors.gold} />
               </LinearGradient>
             </Pressable>
-            <Pressable onPress={() => flash('Recharge de Zems bientôt disponible')} style={{ flex: 1 }}>
-              <View style={[styles.shortcut, { backgroundColor: colors.surface }]}>
-                <Text style={{ fontSize: 17 }}>🪙</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.shortcutTitle}>850 Zems</Text>
-                  <Text style={styles.shortcutSub}>Mon portefeuille</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.textDim} />
-              </View>
-            </Pressable>
           </View>
         </View>
 
@@ -253,19 +243,27 @@ function ProfileView({
       <AdminScreen open={adminOpen} onClose={() => setAdminOpen(false)} />
       <HelpScreen open={helpOpen} onClose={() => setHelpOpen(false)} />
       <Sheet visible={menu} onClose={() => setMenu(false)} title="PARAMÈTRES">
-        {[
-          ['person-circle-outline', 'Compte'],
-          ['lock-closed-outline', 'Confidentialité'],
-          ['wallet-outline', 'Solde de Zems'],
-          ['qr-code-outline', 'Mon code QR'],
-          ['notifications-outline', 'Notifications'],
-          ['help-circle-outline', 'Aide'],
-        ].map(([icon, label]) => (
-          <Pressable key={label} style={styles.menuRow} onPress={() => setMenu(false)}>
-            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.text} />
-            <Text style={styles.menuText}>{label}</Text>
-          </Pressable>
-        ))}
+        {/* réglages qui ouvrent quelque chose de réel */}
+        <Pressable
+          style={styles.menuRow}
+          onPress={() => {
+            setMenu(false);
+            void Linking.openSettings().catch(() => {});
+          }}
+        >
+          <Ionicons name="notifications-outline" size={22} color={colors.text} />
+          <Text style={styles.menuText}>Notifications</Text>
+        </Pressable>
+        <Pressable
+          style={styles.menuRow}
+          onPress={() => {
+            setMenu(false);
+            void Linking.openURL('https://zembo-claude.web.app/privacy').catch(() => {});
+          }}
+        >
+          <Ionicons name="lock-closed-outline" size={22} color={colors.text} />
+          <Text style={styles.menuText}>Confidentialité</Text>
+        </Pressable>
         {isAdmin() && (
           <Pressable
             style={styles.menuRow}

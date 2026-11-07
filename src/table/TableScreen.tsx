@@ -26,6 +26,7 @@ import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
 import { useTableLive, type TableLive } from './useTableLive';
 import { useRealTable } from './useRealTable';
 import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
+import { GIFTS } from '../lib/features';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
@@ -319,11 +320,13 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
             </Pressable>
           ) : null}
         </View>
-        <Pressable onPress={onGift} style={styles.roundBtn}>
-          <LinearGradient colors={goldGradient} style={styles.roundFill}>
-            <Ionicons name="gift" size={20} color={colors.bg} />
-          </LinearGradient>
-        </Pressable>
+        {GIFTS && (
+          <Pressable onPress={onGift} style={styles.roundBtn}>
+            <LinearGradient colors={goldGradient} style={styles.roundFill}>
+              <Ionicons name="gift" size={20} color={colors.bg} />
+            </LinearGradient>
+          </Pressable>
+        )}
         <Pressable onPress={react} style={styles.roundBtn}>
           <View style={[styles.roundFill, styles.roundDark]}>
             <Ionicons name="heart" size={20} color={colors.gold} />

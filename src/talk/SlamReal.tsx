@@ -28,6 +28,7 @@ import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { Initial } from '../live/LiveViewer';
+import { GIFTS } from '../lib/features';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 
@@ -432,19 +433,21 @@ export function SlamReal({ onClose, hostRoom, start }: { onClose: () => void; ho
         {(isHost || imOnStage) && (
           <Action icon={myCam ? 'videocam' : 'videocam-off'} label="Caméra" onPress={() => setMyCam((c) => !c)} />
         )}
-        <Action icon="gift" label="Cadeau" color={colors.gold} onPress={() => setSheet('gift')} />
-        <Pressable
-          onPress={() => {
-            tap();
-            setSheet('zems');
-          }}
-          style={styles.actionItem}
-        >
-          <LinearGradient colors={goldGradient} style={styles.zemsBtn}>
-            <Text style={styles.zemsZ}>Z</Text>
-          </LinearGradient>
-          <Text style={styles.actionLabel}>Zems</Text>
-        </Pressable>
+        {GIFTS && <Action icon="gift" label="Cadeau" color={colors.gold} onPress={() => setSheet('gift')} />}
+        {GIFTS && (
+          <Pressable
+            onPress={() => {
+              tap();
+              setSheet('zems');
+            }}
+            style={styles.actionItem}
+          >
+            <LinearGradient colors={goldGradient} style={styles.zemsBtn}>
+              <Text style={styles.zemsZ}>Z</Text>
+            </LinearGradient>
+            <Text style={styles.actionLabel}>Zems</Text>
+          </Pressable>
+        )}
       </View>
 
       {/* chat + saisie */}

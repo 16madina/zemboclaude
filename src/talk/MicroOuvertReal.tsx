@@ -28,6 +28,7 @@ import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { Initial } from '../live/LiveViewer';
+import { GIFTS as GIFTS_ON } from '../lib/features';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
@@ -350,7 +351,7 @@ export function MicroReal({ onClose, hostRoom, start }: { onClose: () => void; h
           />
         )}
         {role === 'guest' && <SideAction icon="hand-right" accent={myHand ? colors.gold : '#2EC4A6'} label={myHand ? 'Main levée' : 'Parler'} onPress={toggleMyHand} />}
-        <SideAction icon="Z" label="Zems" gold onPress={() => setSheet('gifts')} />
+        {GIFTS_ON && <SideAction icon="Z" label="Zems" gold onPress={() => setSheet('gifts')} />}
       </View>
 
       {/* chat + saisie + barre du bas */}

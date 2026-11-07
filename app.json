@@ -23,7 +23,10 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.zembo.app",
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "blockedPermissions": [
+        "com.google.android.gms.permission.AD_ID"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

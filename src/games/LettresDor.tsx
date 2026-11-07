@@ -1247,7 +1247,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         {!training && (
           <View style={styles.prize}>
             <Text style={{ fontSize: 15 }}>🏆</Text>
-            <Text style={styles.prizeText}>500 Zems</Text>
+            <Text style={styles.prizeText}>Titre de champion</Text>
           </View>
         )}
         <Pressable onPress={() => toast.show('Lien du live copié')} hitSlop={8} style={[styles.roundBtn, { marginLeft: 8 }]}>
@@ -2451,7 +2451,7 @@ function LeagueEndCard({
     <Cover top={top}>
       <Text style={{ fontSize: 44, textAlign: 'center' }}>🏆</Text>
       <Text style={styles.finalTitle}>{c.who.me ? 'Tu remportes le championnat !' : `${c.who.name} remporte le championnat !`}</Text>
-      <Text style={styles.finalSub}>Grande finale terminée · 500 Zems pour le champion</Text>
+      <Text style={styles.finalSub}>Grande finale terminée · le titre pour le champion</Text>
       <RankList ranking={c.ranking} highlight={c.who.id} />
       <Text style={styles.sectionTitle}>📊 Classement des rondes</Text>
       <StandingsList general={general} limit={8} />
@@ -2544,7 +2544,7 @@ function EndCard({ o, crowns, top, onRelaunch, onClose }: { o: Overlay; crowns: 
       <Text style={{ fontSize: 44, textAlign: 'center' }}>🏆</Text>
       <Text style={styles.finalTitle}>Fin du tournoi !</Text>
       <Text style={styles.finalSub}>
-        {champ.me ? 'Tu remportes' : `${champName} remporte`} le tournoi avec {best} couronne{best > 1 ? 's' : ''} et les 500 Zems.
+        {champ.me ? 'Tu remportes' : `${champName} remporte`} le tournoi avec {best} couronne{best > 1 ? 's' : ''}.
       </Text>
       <Text style={styles.outText}>Le dernier gagnant peut relancer le tournoi, ou l’hôte peut terminer le live.</Text>
       <Pressable onPress={onRelaunch}>
