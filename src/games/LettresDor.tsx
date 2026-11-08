@@ -212,8 +212,8 @@ const worldPlayer = (id: string, level: BotLevel): Player => {
 };
 // quand l'hôte présente sans jouer, cette joueuse prend sa place sur scène
 const HOST_SEAT: Player = { id: 'v-sarah', name: 'Sarah', photo: faceOf('Sarah', 300), level: LEVELS[3], score: 0, last: 0 };
-/** Salle d'attente d'un vrai live : le temps laissé aux vrais joueurs pour demander une place */
-const LOBBY_MS = 90_000;
+/** Salle d'attente d'un vrai live : le temps laissé aux vrais joueurs pour prendre une place libre */
+const LOBBY_MS = 40_000;
 /** Les joueurs IA qui complètent les places restées libres */
 const botSeats = () => [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), HOST_SEAT];
 const ME: Player = { id: 'me', name: 'Toi', photo: DEENA_PHOTO, me: true, level: LEVELS[0], score: 0, last: 0 };
@@ -843,7 +843,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       if (seenRequests.current.has(r.uid)) continue;
       seenRequests.current.add(r.uid);
       void hx.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-      toast.show(phase === 'lobby' ? `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer : accepte-le dans la salle d’attente` : `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer : il montera à la prochaine place libre`);
+      if (phase !== 'lobby') toast.show(`🙋 ${r.pseudo || 'Quelqu’un'} veut jouer : il montera à la prochaine place libre`);
     }
     setQueue((q) => {
       const ids = new Set(st.requests.map((r) => r.uid));
@@ -1129,22 +1129,26 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     setEpreuve(0);
     setPhase('intro');
   };
-  const acceptPlayer = (p: Player) => {
-    tap();
-    if (stage.length >= 4) return toast.show('Toutes les places sont prises');
-    const next = [...stage, fresh(p)];
+  // salle d'attente : une place libre touchée = la personne s'assoit, sans validation de l'hôte
+  useEffect(() => {
+    if (phase !== 'lobby' || follower) return;
+    const waiting = queue.filter((p) => p.real && !stage.some((x) => x.id === p.id));
+    if (!waiting.length || stage.length >= 4) return;
+    const add = waiting.slice(0, 4 - stage.length).map(fresh);
+    const next = [...stage, ...add];
     setStage(next);
-    setQueue((q) => q.filter((x) => x.id !== p.id));
-    // le serveur lui donne le droit d'envoyer sa caméra, et sa demande est retirée
-    if (liveRoom)
-      st.setStageList(next.filter((x) => x.real).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
-    chat.push('Zembo', `✅ ${p.name} rejoint la partie`);
-  };
-  const declinePlayer = (p: Player) => {
-    tap();
-    setQueue((q) => q.filter((x) => x.id !== p.id));
-    st.decline(p.id).catch(() => {});
-  };
+    setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.id)));
+    if (liveRoom) st.setStageList(next.filter((x) => x.real).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
+    add.forEach((a) => chat.push('Zembo', `✅ ${a.name} prend une place`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, queue]);
+  // toutes les places prises par de vrais joueurs : on commence sans attendre la fin du compte à rebours
+  useEffect(() => {
+    if (phase !== 'lobby' || follower || stage.length < 4) return;
+    const t = setTimeout(() => startFromLobby(), 3000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, stage.length]);
   // compte à rebours de la salle d'attente ; à zéro, la partie commence (côté hôte)
   useEffect(() => {
     if (phase !== 'lobby') return;
@@ -1261,7 +1265,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   };
 
   // ── mise en page ──
-  const n = stage.length;
+  const n = phase === 'lobby' ? 4 : stage.length;
   const card4 = (width - 24 - 3 * 8) / 4;
   const camW = (width - 24 - (n - 1) * 8) / n;
   const boardInner = width - 24 - 4 - 24;
@@ -1701,6 +1705,25 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             </Pressable>
           );
         })}
+        {/* salle d'attente : les places libres ; on touche pour monter jouer */}
+        {phase === 'lobby' &&
+          Array.from({ length: Math.max(0, 4 - stage.length) }, (_, i) => (
+            <Pressable
+              key={`libre-${i}`}
+              style={{ width: camW }}
+              onPress={() => {
+                if (!follower) return toast.show('Les spectateurs touchent une place libre pour venir jouer');
+                if (meOnStage) return;
+                if (st.role === 'requested') return toast.show('Tu montes dans un instant…');
+                requestStage();
+              }}
+            >
+              <View style={[styles.cam, styles.camFree, { height: card4 * 1.6 }]}>
+                <Text style={styles.camFreePlus}>+</Text>
+                <Text style={styles.camFreeText}>{follower && !meOnStage ? (st.role === 'requested' ? 'Tu montes…' : 'Jouer') : 'Place libre'}</Text>
+              </View>
+            </Pressable>
+          ))}
       </View>
 
       {/* ── réponses cachées ── */}
@@ -1904,27 +1927,17 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         />
       )}
       {phase === 'lobby' && (
-        <LobbyCard
-          top={T + 70}
-          seats={stage}
-          left={Math.max(0, Math.ceil((lobbyUntil - lobbyNow) / 1000))}
-          host={!follower}
-          requests={queue.filter((p) => p.real)}
-          meOnStage={meOnStage}
-          requested={st.role === 'requested'}
-          onAccept={acceptPlayer}
-          onDecline={declinePlayer}
-          onStart={() => {
-            tap();
-            startFromLobby();
-          }}
-          onMore={() => {
-            tap();
-            setLobbyUntil((u) => u + 30_000);
-          }}
-          onRequest={requestStage}
-          onClose={onClose}
-        />
+        <View style={[styles.lobbyBanner, { top: T + 58 }]} pointerEvents="none">
+          <Text style={styles.lobbyBannerTitle}>
+            ⏳ En attente de joueurs · {Math.floor(Math.max(0, Math.ceil((lobbyUntil - lobbyNow) / 1000)) / 60)}:
+            {String(Math.max(0, Math.ceil((lobbyUntil - lobbyNow) / 1000)) % 60).padStart(2, '0')}
+          </Text>
+          <Text style={styles.lobbyBannerSub}>
+            {follower && !meOnStage
+              ? 'Touche une place libre pour jouer. Les places restantes seront prises par des joueurs IA.'
+              : 'La partie commence bientôt. Les places restantes seront prises par des joueurs IA.'}
+          </Text>
+        </View>
       )}
       {phase === 'trainEnd' && overlay && (
         <TrainEndCard
@@ -2316,102 +2329,6 @@ function StartForm({
       </Pressable>
       <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
         <Text style={styles.quitText}>Annuler</Text>
-      </Pressable>
-    </Cover>
-  );
-}
-
-/** Salle d'attente d'un vrai live : les places, les demandes, le compte à rebours */
-function LobbyCard({
-  top,
-  seats,
-  left,
-  host,
-  requests,
-  meOnStage,
-  requested,
-  onAccept,
-  onDecline,
-  onStart,
-  onMore,
-  onRequest,
-  onClose,
-}: {
-  top: number;
-  seats: Player[];
-  left: number;
-  host: boolean;
-  requests: Player[];
-  meOnStage: boolean;
-  requested: boolean;
-  onAccept: (p: Player) => void;
-  onDecline: (p: Player) => void;
-  onStart: () => void;
-  onMore: () => void;
-  onRequest: () => void;
-  onClose: () => void;
-}) {
-  const mm = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  const free = Math.max(0, 4 - seats.length);
-  return (
-    <Cover top={top}>
-      <Text style={styles.finalTitle}>Salle d’attente</Text>
-      <Text style={styles.finalSub}>
-        {free === 0 ? 'Toutes les places sont prises !' : `La partie commence dans ${mm}. Les places encore libres seront prises par des joueurs IA.`}
-      </Text>
-      <View style={styles.lobbySeats}>
-        {Array.from({ length: 4 }, (_, i) => {
-          const p = seats[i];
-          return (
-            <View key={i} style={styles.lobbySeat}>
-              {p ? <Face p={p} style={styles.lobbyFace} /> : <View style={[styles.lobbyFace, styles.lobbyEmpty]}><Text style={styles.lobbyPlus}>+</Text></View>}
-              <Text style={styles.upName} numberOfLines={1}>
-                {p ? (p.me ? (host ? 'Toi' : 'Toi') : p.name) : 'Place libre'}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
-      {host ? (
-        <>
-          <Text style={styles.formLabel}>{requests.length ? `Demandes (${requests.length})` : 'Demandes'}</Text>
-          {requests.length === 0 && <Text style={styles.formHint}>Les spectateurs qui touchent « Je veux jouer » apparaissent ici.</Text>}
-          {requests.map((p) => (
-            <View key={p.id} style={styles.lobbyReq}>
-              <Face p={p} style={styles.lobbyReqFace} />
-              <Text style={styles.lobbyReqName} numberOfLines={1}>
-                {p.name}
-              </Text>
-              <Pressable onPress={() => onDecline(p)} hitSlop={6} style={styles.lobbyNo}>
-                <Text style={styles.lobbyNoText}>Refuser</Text>
-              </Pressable>
-              <Pressable onPress={() => onAccept(p)} hitSlop={6} disabled={free === 0} style={[styles.lobbyYes, free === 0 && { opacity: 0.4 }]}>
-                <Text style={styles.lobbyYesText}>Accepter</Text>
-              </Pressable>
-            </View>
-          ))}
-          <Pressable onPress={onStart} style={{ marginTop: 14 }}>
-            <LinearGradient colors={goldGradient} style={styles.replay}>
-              <Text style={styles.replayText}>Commencer maintenant</Text>
-            </LinearGradient>
-          </Pressable>
-          {free > 0 && (
-            <Pressable onPress={onMore} style={{ alignSelf: 'center', marginTop: 10, padding: 6 }}>
-              <Text style={styles.quitText}>Attendre 30 s de plus</Text>
-            </Pressable>
-          )}
-        </>
-      ) : meOnStage ? (
-        <Text style={[styles.formHint, { marginTop: 12, color: GOLD }]}>✅ Tu as une place : la partie commence bientôt.</Text>
-      ) : (
-        <Pressable onPress={onRequest} style={{ marginTop: 14 }} disabled={free === 0 && !requested}>
-          <LinearGradient colors={goldGradient} style={[styles.replay, free === 0 && !requested && { opacity: 0.4 }]}>
-            <Text style={styles.replayText}>{requested ? 'Demande envoyée · Annuler' : free === 0 ? 'Partie complète' : '🙋 Je veux jouer'}</Text>
-          </LinearGradient>
-        </Pressable>
-      )}
-      <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 10, padding: 6 }}>
-        <Text style={styles.quitText}>{host ? 'Annuler le live' : 'Quitter'}</Text>
       </Pressable>
     </Cover>
   );
@@ -3506,6 +3423,12 @@ const styles = StyleSheet.create({
   upTitle: { color: GREEN, fontSize: 13.5, fontWeight: '900' },
   upAv: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: GREEN },
   upName: { color: '#fff', fontSize: 12.5, fontWeight: '800', marginTop: 4 },
+  camFree: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  camFreePlus: { color: GOLD, fontSize: 34, fontWeight: '700', lineHeight: 38 },
+  camFreeText: { color: '#fff', fontSize: 13, fontWeight: '900', marginTop: 2 },
+  lobbyBanner: { position: 'absolute', left: 16, right: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(14,16,52,0.88)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.45)', alignItems: 'center' },
+  lobbyBannerTitle: { color: GOLD, fontSize: 15, fontWeight: '900' },
+  lobbyBannerSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 4 },
   lobbySeats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 14, marginBottom: 6 },
   lobbySeat: { alignItems: 'center', width: '24%' },
   lobbyFace: { width: 58, height: 58, borderRadius: 29, borderWidth: 2, borderColor: GOLD },
