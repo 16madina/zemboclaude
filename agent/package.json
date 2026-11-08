@@ -1,0 +1,25 @@
+{
+  "name": "zembo-subtitles-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sous-titres en direct de Mic d'Or Thérapie : écoute la voix de la personne au mic (LiveKit) et la transcrit avec Deepgram",
+  "type": "module",
+  "main": "dist/agent.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/agent.js start",
+    "dev": "node dist/agent.js dev"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@livekit/agents": "^1.9.5",
+    "@livekit/agents-plugin-deepgram": "^1.9.5",
+    "@livekit/rtc-node": "^1.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}

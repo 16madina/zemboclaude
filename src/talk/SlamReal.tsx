@@ -36,6 +36,7 @@ import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
 import { useMicSpot } from './micTracking';
+import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
@@ -308,6 +309,18 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const micFx = !!perf && perf.micFx !== false;
   // le micro suit la personne au mic (son téléphone trouve son visage et envoie la place à tout le live)
   const micSpot = useMicSpot(media, { tracking: imOnStage && micFx, performer: perf?.uid ?? null, mirror: media.facing === 'user' });
+  // sous-titres en direct de ce que dit la personne au mic (chacun peut les cacher pour lui)
+  const subs = useLiveSubtitles(media, perf?.uid ?? null, !!perf);
+  const [subsOn, setSubsOn] = useState(true);
+  // la personne au mic : un conseil pour des sous-titres plus justes
+  const tipFor = useRef(0);
+  useEffect(() => {
+    if (imOnStage && perf && tipFor.current !== perf.startAt) {
+      tipFor.current = perf.startAt;
+      showToast('🎧 Avec des écouteurs, tes sous-titres seront plus précis');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imOnStage, perf?.startAt]);
   const canMicFx = !!perf && (imOnStage || isHost);
   const toggleMicFx = () => {
     tap();
@@ -468,6 +481,18 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         {perf && (
           <View style={{ alignItems: 'center', gap: 8 }}>
             <TimerRing ratio={ratio} urgent={urgent} label={`${mm}:${ss}`} sub={`/ ${fmtDur(perf.duration === 1 ? 1 : 3)}`} />
+            <Pressable
+              onPress={() => {
+                tap();
+                setSubsOn((v) => !v);
+                showToast(subsOn ? 'Sous-titres cachés pour toi' : 'Sous-titres affichés');
+              }}
+              hitSlop={6}
+              style={[micPill, subsOn && micPillOn]}
+            >
+              <Ionicons name={subsOn ? 'chatbox-ellipses' : 'chatbox-outline'} size={12} color={subsOn ? '#1D1405' : colors.text} />
+              <Text style={[micPillText, subsOn && { color: '#1D1405' }]}>Sous-titres</Text>
+            </Pressable>
             {isHost && (
               <Pressable
                 onPress={() => {
@@ -568,6 +593,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
       {/* chat + saisie */}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+        {/* sous-titres en direct, au-dessus des commentaires */}
+        <LiveSubtitles subs={subs} visible={!!perf && subsOn} />
         <View style={styles.chat} pointerEvents="box-none">
           {msgs.slice(-4).map((m, i, arr) => (
             <Pressable

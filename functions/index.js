@@ -183,6 +183,38 @@ async function strike(uid, sample, where) {
   });
 }
 
+// ── Sous-titres en direct de Mic d'Or Thérapie ──
+// Un passage commence (lives/slam-…/perf) : on appelle l'agent « zembo-subtitles » (LiveKit Cloud) dans la salle.
+// Il écoute seulement la personne au mic et renvoie le texte à tout le live. Fin du passage : on le renvoie.
+const { AgentDispatchClient } = require('livekit-server-sdk');
+const SUBTITLES_AGENT = 'zembo-subtitles';
+
+exports.slamSubtitles = onDocumentUpdated(
+  { document: 'lives/{room}', region: 'europe-west1', secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] },
+  async (e) => {
+    const room = e.params.room;
+    if (!room.startsWith('slam-')) return;
+    const before = e.data?.before.data()?.perf || null;
+    const after = e.data?.after.data()?.perf || null;
+    const id = (p) => (p && p.uid ? `${p.uid}:${p.startAt}` : '');
+    // changement de musique, de paroles ou du filtre micro : même passage, rien à faire
+    if (id(before) === id(after)) return;
+    const client = new AgentDispatchClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+    if (before) {
+      const old = await client.listDispatch(room).catch(() => []);
+      await Promise.all(old.filter((d) => d.agentName === SUBTITLES_AGENT).map((d) => client.deleteDispatch(d.id, room).catch(() => {})));
+    }
+    if (after && after.uid) {
+      // décompte + durée du passage + marge : l'agent s'arrête de lui-même au plus tard à ce moment-là
+      const wait = Math.max(0, (Number(after.startAt) || Date.now()) - Date.now()) / 1000;
+      const maxSeconds = Math.round(wait + (after.duration === 1 ? 60 : 180) + 30);
+      await client
+        .createDispatch(room, SUBTITLES_AGENT, { metadata: JSON.stringify({ performer: after.uid, language: 'fr', maxSeconds }) })
+        .catch((err) => console.warn('subtitles dispatch', err.message));
+    }
+  },
+);
+
 // ── Notifications push (service Expo) : users/{uid}.pushTokens = adresses des téléphones ──
 
 const pseudoOf = async (uid) => {
