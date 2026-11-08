@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Met en ligne l'agent des sous-titres de Mic d'Or sur le projet LiveKit Cloud de Zembo (zembo-natif).
-# La clé Deepgram est tapée ici, cachée ; elle part directement dans les secrets de LiveKit Cloud.
+# La clé (AssemblyAI ou Deepgram) est tapée ici, cachée ; elle part directement dans les secrets de LiveKit Cloud.
 set -e
 cd "$(dirname "$0")"
 SUB=zembo-natif-xkioeu01
@@ -19,27 +19,27 @@ if ! lk project list 2>/dev/null | grep -q "$SUB"; then
 fi
 
 echo ""
-echo "2/2 · Colle ta clé Deepgram puis appuie sur Entrée (elle ne s'affiche pas) :"
-read -rs "KEY?Clé Deepgram : "
+echo "2/2 · Colle ta clé (AssemblyAI ou Deepgram) puis appuie sur Entrée (elle ne s'affiche pas) :"
+read -rs "KEY?Clé : "
 echo ""
 KEY="${KEY//[[:space:]]/}"
 KEY="${KEY#Token}"
-# vérification directe auprès de Deepgram (la clé n'est jamais affichée)
-CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Token $KEY" https://api.deepgram.com/v1/projects)
-if [[ "$CODE" != "200" ]]; then
-  echo "❌ Deepgram refuse cette clé (code $CODE, ${#KEY} caractères)."
-  if [[ "$KEY" == *-* ]]; then
-    echo "   Elle contient des tirets : c'est sans doute l'identifiant de la clé ou du projet, pas la clé secrète."
-  fi
-  echo "   Crée une nouvelle clé (API Keys → Create a New API Key) et copie-la avec le bouton Copy de la fenêtre qui s'ouvre."
+# on demande à chaque service s'il reconnaît la clé (elle n'est jamais affichée)
+NAME=""
+if [[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: $KEY" "https://api.assemblyai.com/v2/transcript?limit=1")" == "200" ]]; then
+  NAME=ASSEMBLYAI_API_KEY; echo "✓ AssemblyAI accepte la clé."
+elif [[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Token $KEY" https://api.deepgram.com/v1/projects)" == "200" ]]; then
+  NAME=DEEPGRAM_API_KEY; echo "✓ Deepgram accepte la clé."
+else
+  echo "❌ Ni AssemblyAI ni Deepgram n'acceptent cette clé (${#KEY} caractères)."
+  echo "   Vérifie que tu as copié la clé en entier, depuis la page des clés (API Keys) du service."
   exit 1
 fi
-echo "✓ Deepgram accepte la clé."
 
 if [[ -f livekit.toml ]]; then
-  lk agent update-secrets --subdomain "$SUB" --secrets "DEEPGRAM_API_KEY=$KEY" --overwrite . && lk agent deploy --subdomain "$SUB" .
+  lk agent update-secrets --subdomain "$SUB" --secrets "$NAME=$KEY" . && lk agent deploy --subdomain "$SUB" .
 else
-  lk agent create --subdomain "$SUB" --secrets "DEEPGRAM_API_KEY=$KEY" .
+  lk agent create --subdomain "$SUB" --secrets "$NAME=$KEY" .
 fi
 unset KEY
 echo ""

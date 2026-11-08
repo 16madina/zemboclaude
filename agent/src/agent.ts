@@ -2,11 +2,12 @@
 //
 // Quand un passage commence, le serveur Zembo (fonction slamSubtitles) appelle cet agent dans la salle du live.
 // L'agent entre sans se montrer, écoute SEULEMENT la voix de la personne au mic (la mélodie n'est pas dans
-// ce son : chaque téléphone la joue lui-même), l'envoie à Deepgram (français) et renvoie le texte à tout le live
+// ce son : chaque téléphone la joue lui-même), l'envoie à AssemblyAI ou Deepgram (français) et renvoie le texte à tout le live
 // par le canal de données (sujet « zembo-subs ») : d'abord des mots provisoires, puis la phrase confirmée.
 // Il s'arrête quand la personne n'est plus au mic, ou au plus tard à la fin prévue du passage.
 
 import { AutoSubscribe, ServerOptions, WorkerPermissions, cli, defineAgent, stt, type JobContext } from '@livekit/agents';
+import * as assemblyai from '@livekit/agents-plugin-assemblyai';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { AudioStream, RoomEvent, TrackKind, type RemoteParticipant, type RemoteTrack, type RemoteTrackPublication } from '@livekit/rtc-node';
 import { fileURLToPath } from 'node:url';
@@ -45,20 +46,31 @@ export default defineAgent({
       if (running) return;
       running = true;
       console.info('sous-titres : écoute de la personne au mic', { room: room.name });
-      const recognizer = new deepgram.STT({
-        model: 'nova-3',
-        language,
-        interimResults: true,
-        punctuate: true,
-        smartFormat: true,
-        // une pause d'environ 0,4 s termine une phrase (le slam a des respirations)
-        endpointing: 400,
-        fillerWords: false,
-        keyterm: ['Zembo', 'slam', "Mic d'Or"],
-      });
+      // service de reconnaissance : AssemblyAI si sa clé est fournie, sinon Deepgram
+      const recognizer = process.env.ASSEMBLYAI_API_KEY
+        ? new assemblyai.STT({
+            // modèle multilingue en direct (français, anglais, espagnol, portugais…)
+            speechModel: 'universal-streaming-multilingual',
+            // isole la voix principale et atténue le fond sonore (la mélodie qui sort du haut-parleur)
+            voiceFocus: 'near-field',
+            formatTurns: true,
+            // une pause d'environ 0,6 s termine une phrase (le slam a des respirations)
+            minTurnSilence: 600,
+          })
+        : new deepgram.STT({
+            model: 'nova-3',
+            language,
+            interimResults: true,
+            punctuate: true,
+            smartFormat: true,
+            endpointing: 400,
+            fillerWords: false,
+            keyterm: ['Zembo', 'slam', "Mic d'Or"],
+          });
+      console.info('sous-titres : service', { service: process.env.ASSEMBLYAI_API_KEY ? 'assemblyai' : 'deepgram' });
       // les erreurs de Deepgram (clé refusée, réglage non pris en charge…) arrivent ici
       recognizer.on('error', (e: { error?: unknown; recoverable?: boolean }) =>
-        console.warn('sous-titres : Deepgram a refusé', { error: String(e?.error ?? e), recoverable: e?.recoverable }),
+        console.warn('sous-titres : le service de reconnaissance a refusé', { error: String(e?.error ?? e), recoverable: e?.recoverable }),
       );
       const stream = recognizer.stream();
       const audio = new AudioStream(track, 16000, 1);
