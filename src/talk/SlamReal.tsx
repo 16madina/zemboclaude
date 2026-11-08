@@ -165,9 +165,11 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const player = useAudioPlayer(null);
   const fileRef = useRef<string | undefined>(undefined);
   const [flow, setFlow] = useState<'request' | 'confirm' | 'notice' | null>(null);
+  // micro ouvert (hôte, personne au mic) : lecture + enregistrement ; spectateurs : lecture seule (pas de demande d'accès au micro)
+  const audioMode = publishing ? LIVE_AUDIO : VIEW_AUDIO;
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-  }, []);
+    setAudioModeAsync(audioMode).catch(() => {});
+  }, [audioMode]);
   useEffect(() => {
     const shouldPlay = !!stageFile && musicOn && running && !thanks && flow !== 'request';
     try {
@@ -176,11 +178,19 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         if (stageFile) {
           player.replace(stageFile);
           player.loop = true;
-          player.volume = 0.55;
+          player.volume = 0.85;
         }
       }
-      if (shouldPlay) player.play();
-      else player.pause();
+      if (shouldPlay) {
+        // le micro du live a pu changer la session audio : on la remet en lecture + enregistrement avant de jouer
+        void setAudioModeAsync(audioMode)
+          .catch(() => {})
+          .finally(() => {
+            try {
+              player.play();
+            } catch {}
+          });
+      } else player.pause();
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player, fileKey, musicOn, running, thanks, flow]);
@@ -455,6 +465,19 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         {perf && (
           <View style={{ alignItems: 'center', gap: 8 }}>
             <TimerRing ratio={ratio} urgent={urgent} label={`${mm}:${ss}`} sub={`/ ${fmtDur(perf.duration === 1 ? 1 : 3)}`} />
+            {isHost && (
+              <Pressable
+                onPress={() => {
+                  tap();
+                  setHostSheet('lyrics');
+                }}
+                hitSlop={6}
+                style={[micPill, !!perf.lyrics && micPillOn]}
+              >
+                <Ionicons name="text" size={12} color={perf.lyrics ? '#1D1405' : colors.text} />
+                <Text style={[micPillText, !!perf.lyrics && { color: '#1D1405' }]}>Paroles</Text>
+              </Pressable>
+            )}
             {canMicFx && (
               <Pressable onPress={toggleMicFx} hitSlop={6} style={[micPill, micFx && micPillOn]}>
                 <Ionicons name={micFx ? 'mic' : 'mic-off'} size={12} color={micFx ? '#1D1405' : colors.text} />
@@ -813,3 +836,7 @@ const micPillOn = { backgroundColor: '#F3C24A', borderColor: '#F3C24A' };
 const micPillText = { color: colors.text, fontSize: 11.5, fontWeight: '800' as const };
 const takeMicStyle = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18 };
 const takeMicText = { color: '#1D1405', fontSize: 13, fontWeight: '900' as const };
+
+/** Musique du passage pendant que le micro du live est ouvert : lecture + enregistrement, haut-parleur, sans couper le reste */
+const LIVE_AUDIO = { playsInSilentMode: true, allowsRecording: true, interruptionMode: 'mixWithOthers' as const, shouldRouteThroughEarpiece: false };
+const VIEW_AUDIO = { playsInSilentMode: true, allowsRecording: false, interruptionMode: 'mixWithOthers' as const };

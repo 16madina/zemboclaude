@@ -8,6 +8,7 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { Initial } from '../live/LiveViewer';
+import { MELODIES } from './melodies';
 import { KINDS, MOODS, OWN_MOOD, SLAM_GIFTS, ZEM_AMOUNTS, avatarOf, fmtDur, moodOf, soundsFor, type SlamDuration, type Slot, type Sound } from './slamData';
 import { requireOptionalNativeModule } from 'expo';
 import { auth } from '../lib/firebase';
@@ -47,9 +48,15 @@ export type Passage = {
   own: OwnMusic | null;
   lyrics: string;
 };
+const MELODY_MOODS_READY = new Set(MELODIES.filter((m) => m.file).map((m) => m.mood));
 export const EMPTY_PASSAGE: Passage = { kind: null, duration: null, mood: null, sound: null, own: null, lyrics: '' };
 export const passageReady = (p: Passage, needKind = true) =>
-  (!needKind || !!p.kind) && p.duration !== null && p.mood !== null && (p.mood !== OWN_MOOD.id || !!p.own);
+  (!needKind || !!p.kind) &&
+  p.duration !== null &&
+  p.mood !== null &&
+  (p.mood === 'aucune' || (p.mood === OWN_MOOD.id ? !!p.own : !!p.sound?.file));
+/** Une ambiance qui a au moins un morceau prêt à jouer */
+const playable = (mood: string) => MELODY_MOODS_READY.has(mood);
 /** Ce qui part dans Firestore pour la musique du passage */
 export const musicOf = (p: Passage) => ({
   mood: p.mood ?? 'aucune',
@@ -196,7 +203,7 @@ export function PassageFields({
                   key={d}
                   onPress={() => {
                     tap();
-                    set({ duration: d, sound: null });
+                    set({ duration: d, sound: p.mood ? (soundsFor(p.mood, d).find((x) => x.file) ?? null) : null });
                     stopPreview();
                   }}
                   style={[styles.durBtn, on && styles.durOn]}
@@ -216,18 +223,23 @@ export function PassageFields({
       <View style={styles.wrap}>
         {MOODS.map((m) => {
           const on = p.mood === m.id;
+          const soon = m.id !== 'aucune' && !playable(m.id);
           return (
             <Pressable
               key={m.id}
               onPress={() => {
                 tap();
-                set({ mood: m.id, sound: null });
                 stopPreview();
+                if (soon) return setOwnError(`Les morceaux ${m.label} arrivent bientôt. Choisis Piano, Lo-fi ou Afro douce${allowOwn ? ', ou ta musique' : ''}.`);
+                setOwnError(null);
+                const first = soundsFor(m.id, p.duration).find((x) => x.file) ?? null;
+                set({ mood: m.id, sound: first });
               }}
-              style={[styles.chip, on && styles.chipOn]}
+              style={[styles.chip, on && styles.chipOn, soon && { opacity: 0.45 }]}
             >
               <Text style={[styles.chipText, on && { color: '#1D1405' }]}>
                 {m.emoji} {m.label}
+                {soon ? ' · bientôt' : ''}
               </Text>
             </Pressable>
           );
@@ -253,7 +265,9 @@ export function PassageFields({
           <Text style={styles.label}>
             INSTRUMENTALES {moodOf(p.mood!).label.toUpperCase()} · {p.duration} MIN
           </Text>
-          <Text style={[styles.hint, { marginTop: -2, marginBottom: 8 }]}>Écoute les aperçus, puis touche un morceau pour le choisir.</Text>
+          <Text style={[styles.hint, { marginTop: -2, marginBottom: 8 }]}>
+            {p.sound ? `✓ ${p.sound.name} choisi — touche un autre morceau pour changer.` : 'Touche un morceau pour le choisir. Ceux marqués « Bientôt » ne sont pas encore prêts.'}
+          </Text>
           <View style={{ gap: 8 }}>
             {tracks.map((s) => {
               const on = p.sound?.id === s.id;
@@ -267,7 +281,8 @@ export function PassageFields({
                       style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}
                       onPress={() => {
                         tap();
-                        set({ sound: on ? null : s });
+                        if (!s.file) return togglePreview(s);
+                        set({ sound: s });
                       }}
                     >
                       <View style={[styles.check, on && { backgroundColor: colors.gold, borderColor: colors.gold }]}>
