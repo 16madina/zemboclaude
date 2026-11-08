@@ -14,13 +14,19 @@ import { useUserPosts } from './posts';
 import { setFollow, useFollows, useStats } from './social';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
 import { FORMAT_LABEL, useOnAirLives } from '../live/onair';
-import { LiveSwiper } from '../live/LiveSwiper';
+import { Avatar, usePublicProfile } from '../lib/profiles';
 
 // Profil public d'un membre, ouvert en touchant sa photo sur une publication
 
 export type ProfileTarget = { uid: string; pseudo: string; name: string };
 
-const AVATAR = require('../../assets/icon.png');
+
+/** Le live d'un membre ouvert depuis son profil (chargé seulement à ce moment : évite une boucle d'imports avec les jeux) */
+function LiveFromProfile({ live, onClose }: { live: NonNullable<ReturnType<typeof useOnAirLives>[number]>; onClose: () => void }) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { LiveSwiper } = require('../live/LiveSwiper') as typeof import('../live/LiveSwiper');
+  return <LiveSwiper lives={[live]} start={0} onClose={onClose} />;
+}
 
 export function UserProfile({ target, onClose }: { target: ProfileTarget | null; onClose: () => void }) {
   return (
@@ -38,6 +44,9 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
   const posts = useUserPosts(target.uid);
   const stats = useStats(target.uid);
   const follows = useFollows(me, target.uid);
+  // amis = on s'est ajoutés tous les deux
+  const followsMe = useFollows(target.uid, me);
+  const pub = usePublicProfile(target.uid);
   const [viewer, setViewer] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const isMe = me === target.uid;
@@ -60,6 +69,15 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
     ]);
 
   const toggle = async () => {
+    if (me && follows && !busy) {
+      return Alert.alert(followsMe ? `Retirer @${target.pseudo} de tes amis ?` : `Ne plus suivre @${target.pseudo} ?`, undefined, [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Retirer', style: 'destructive', onPress: () => void doToggle() },
+      ]);
+    }
+    return doToggle();
+  };
+  const doToggle = async () => {
     if (!me) {
       if (guest) Alert.alert('Crée ton compte', 'En mode test sans compte, tu ne peux pas t’abonner.');
       else requireAuth('Connecte-toi pour t’abonner.');
@@ -93,9 +111,12 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 30 }} showsVerticalScrollIndicator={false}>
         <View style={styles.head}>
           <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.ring}>
-            <Image source={AVATAR} style={styles.avatar} />
+            <View style={styles.avatar}>
+              <Avatar uid={target.uid} name={pub?.name || target.name || target.pseudo} size={92} />
+            </View>
           </LinearGradient>
           <Text style={styles.handle}>@{target.pseudo}</Text>
+          {!off && !!pub?.bio && <Text style={styles.bio}>{pub.bio}</Text>}
 
           <View style={styles.stats}>
             <Stat n={stats.following} label="Abonnements" />
@@ -141,13 +162,13 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
             <Pressable onPress={toggle} disabled={busy} style={({ pressed }) => [{ marginTop: 16 }, pressed && { opacity: 0.85 }]}>
               {follows ? (
                 <View style={[styles.followBtn, styles.followingBtn]}>
-                  <Ionicons name="checkmark" size={18} color={colors.text} />
-                  <Text style={[styles.followText, { color: colors.text }]}>Abonné·e</Text>
+                  <Ionicons name={followsMe ? 'heart' : 'checkmark'} size={18} color={followsMe ? colors.gold : colors.text} />
+                  <Text style={[styles.followText, { color: colors.text }]}>{followsMe ? 'Amis' : 'Ajouté·e'}</Text>
                 </View>
               ) : (
                 <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.followBtn}>
                   <Ionicons name="person-add" size={16} color={colors.bg} />
-                  <Text style={styles.followText}>S’abonner</Text>
+                  <Text style={styles.followText}>{followsMe ? 'Ajouter en retour' : 'Ajouter en ami'}</Text>
                 </LinearGradient>
               )}
             </Pressable>
@@ -177,7 +198,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
       </ScrollView>
 
       <VideoViewer posts={off ? [] : posts} start={viewer} onClose={() => setViewer(null)} />
-      {live && <LiveSwiper lives={[live]} start={watching ? 0 : null} onClose={() => setWatching(false)} />}
+      {live && watching && <LiveFromProfile live={live} onClose={() => setWatching(false)} />}
     </View>
   );
 }
@@ -192,6 +213,7 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 const styles = StyleSheet.create({
+  bio: { color: colors.text, fontSize: 14, textAlign: 'center', lineHeight: 19, marginTop: 8, paddingHorizontal: 30 },
   liveBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -230,7 +252,7 @@ const styles = StyleSheet.create({
   topName: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 17, fontWeight: '800' },
   head: { alignItems: 'center', paddingTop: 10, paddingBottom: 18 },
   ring: { width: 100, height: 100, borderRadius: 50, alignItems: 'center', justifyContent: 'center' },
-  avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: colors.surface },
+  avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: colors.surface, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   handle: { color: colors.text, fontSize: 17, fontWeight: '800', marginTop: 10 },
   stats: { flexDirection: 'row', alignItems: 'center', marginTop: 16 },
   sep: { width: StyleSheet.hairlineWidth, height: 26, backgroundColor: colors.border },

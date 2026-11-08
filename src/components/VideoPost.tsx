@@ -177,7 +177,12 @@ export const VideoPost = memo(function VideoPost({ post, height, isActive, onCom
         <BigHeart key={h.id} {...h} onDone={() => setHearts((all) => all.filter((x) => x.id !== h.id))} />
       ))}
 
-      <PostInfo post={post} active={isActive && !paused} onOpenLive={() => onOpenLive(post)} />
+      <PostInfo
+        post={post}
+        active={isActive && !paused}
+        onOpenLive={() => onOpenLive(post)}
+        onProfile={!isLive && real && onProfile ? () => onProfile(post) : undefined}
+      />
       <ActionRail
         post={post}
         liked={liked}

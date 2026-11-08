@@ -34,6 +34,15 @@ service firebase.storage {
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
 
+    // Photos de profil : avatars/{uid}/{fichier}
+    // Visibles par tout le monde (comme le profil) ; seule la personne envoie ou supprime les siennes.
+    match /avatars/{uid}/{file} {
+      allow read: if true;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.contentType.matches('image/.*') && request.resource.size < 8 * 1024 * 1024;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
     // Tout le reste est fermé
     match /{allPaths=**} {
       allow read, write: if false;

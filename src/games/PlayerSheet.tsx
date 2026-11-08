@@ -10,7 +10,8 @@ import { GiftGrid, Sheet, type Gift } from '../talk/LiveKit';
 
 const GOLD = '#F3D27A';
 
-export type SheetPlayer = { name: string; photo: number | string; me?: boolean };
+/** uid : une vraie personne (on peut ouvrir son vrai profil et l'ajouter en ami) */
+export type SheetPlayer = { name: string; photo: number | string; me?: boolean; uid?: string };
 
 export function PlayerSheet({
   player,
@@ -21,6 +22,7 @@ export function PlayerSheet({
   onClose,
   onGift,
   onApplaud,
+  onOpenProfile,
 }: {
   player: SheetPlayer | null;
   stats: string[];
@@ -31,6 +33,8 @@ export function PlayerSheet({
   onClose: () => void;
   onGift: (g: Gift) => void;
   onApplaud: () => void;
+  /** vrai profil d'une vraie personne (photo, bio, « Ajouter en ami ») */
+  onOpenProfile?: (uid: string, name: string) => void;
 }) {
   const [view, setView] = useState<'menu' | 'gift' | 'profile'>('menu');
   useEffect(() => {
@@ -66,7 +70,17 @@ export function PlayerSheet({
                 onClose();
               }}
             />
-            <Action icon="person-circle" label="Profil" onPress={() => setView('profile')} />
+            <Action
+              icon="person-circle"
+              label="Profil"
+              onPress={() => {
+                if (player.uid && onOpenProfile) {
+                  onClose();
+                  return onOpenProfile(player.uid, player.name);
+                }
+                setView('profile');
+              }}
+            />
           </View>
         </>
       )}

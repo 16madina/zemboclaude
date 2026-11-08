@@ -7,6 +7,7 @@ import { colors, goldGradient, textShadow } from '../theme';
 import { formatCount } from '../utils/format';
 import type { Post } from '../data/feed';
 import { usePostActions } from '../post/sounds';
+import { usePublicProfile } from '../lib/profiles';
 
 type Props = {
   post: Post;
@@ -43,6 +44,9 @@ export function ActionRail({
 }: Props) {
   const isLive = post.kind === 'live';
   const { openSound } = usePostActions();
+  // la vraie photo de profil de l'auteur, s'il en a mis une
+  const pub = usePublicProfile(post.uid);
+  const face = pub?.photo ?? post.user.avatar;
 
   return (
     <View style={styles.rail} pointerEvents="box-none">
@@ -50,10 +54,10 @@ export function ActionRail({
       <Pressable onPress={onAvatar} style={styles.avatarWrap}>
         {isLive ? (
           <LinearGradient colors={goldGradient} style={styles.liveRing}>
-            <Image source={post.user.avatar} style={styles.avatarLive} />
+            <Image source={face} style={styles.avatarLive} />
           </LinearGradient>
         ) : (
-          <Image source={post.user.avatar} style={styles.avatar} />
+          <Image source={face} style={styles.avatar} />
         )}
         {isLive ? (
           <LinearGradient colors={goldGradient} style={styles.liveBadge}>

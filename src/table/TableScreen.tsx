@@ -28,6 +28,7 @@ import { useRealTable } from './useRealTable';
 import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
 import { GIFTS } from '../lib/features';
 import { useKeyboardOpen } from '../lib/keyboard';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
@@ -111,6 +112,8 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   }, [live.stopped, onClose]);
 
   const [menuSeat, setMenuSeat] = useState<number | null>(null);
+  // vrai profil d'une personne à la table (pour l'ajouter en ami)
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
   const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
   const host = live.role === 'host' || live.role === 'demo';
@@ -232,7 +235,8 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       <SpectatorsSheet live={live} visible={sheet === 'spectators'} onClose={() => setSheet(null)} />
       <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
       <GiftSheet live={live} visible={sheet === 'gift'} onClose={() => setSheet(null)} onGift={(emoji) => setBurst({ key: Date.now(), emoji })} />
-      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} />
+      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
 
       {live.ended && (
         <View style={styles.endWrap}>

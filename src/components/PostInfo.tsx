@@ -9,7 +9,7 @@ import { useOpenHashtag } from '../post/hashtags';
 import { usePostActions } from '../post/sounds';
 
 // Bloc en bas à gauche : pseudo, légende, son
-export function PostInfo({ post, active, onOpenLive }: { post: Post; active: boolean; onOpenLive?: () => void }) {
+export function PostInfo({ post, active, onOpenLive, onProfile }: { post: Post; active: boolean; onOpenLive?: () => void; onProfile?: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const isLive = post.kind === 'live';
   const openTag = useOpenHashtag();
@@ -28,10 +28,12 @@ export function PostInfo({ post, active, onOpenLive }: { post: Post; active: boo
         </View>
       )}
 
-      <View style={styles.nameRow}>
+      {/* toucher le nom ouvre le profil de l'auteur */}
+      <Pressable onPress={onProfile} disabled={!onProfile} hitSlop={6} style={styles.nameRow}>
         <Text style={styles.name}>{post.user.name}</Text>
         {post.user.verified && <Ionicons name="checkmark-circle" size={14} color={colors.gold} style={{ marginLeft: 4 }} />}
-      </View>
+        {!!post.user.handle && post.user.handle !== post.user.name && <Text style={styles.handleInline}> @{post.user.handle}</Text>}
+      </Pressable>
 
       <Pressable onPress={() => setExpanded((e) => !e)}>
         <Text style={styles.caption} numberOfLines={expanded ? undefined : 2}>
@@ -96,6 +98,7 @@ function Marquee({ text, running }: { text: string; running: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  handleInline: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
   wrap: { position: 'absolute', left: 12, right: 84, bottom: 18 },
   liveRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   livePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, marginRight: 8 },

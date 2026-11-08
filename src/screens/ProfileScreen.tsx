@@ -11,6 +11,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { thumbOf, type Post } from '../data/feed';
 import { Initial } from '../live/LiveViewer';
+import { Avatar, usePublicProfile } from '../lib/profiles';
+import { EditProfile } from './EditProfile';
 import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
 import { Sheet } from '../table/TableSheets';
@@ -91,6 +93,9 @@ function ProfileView({
   const [viewer, setViewer] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const pub = usePublicProfile(uid);
+  const invite = () => void Share.share({ message: `Rejoins-moi sur Zembo ! Ajoute-moi en ami : @${handle} 👋 https://zembo-claude.web.app` }).catch(() => {});
 
   const mine = useUserPosts(uid);
   const liked = useMyLikedPosts(uid);
@@ -121,13 +126,14 @@ function ProfileView({
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* barre du haut */}
       <View style={styles.top}>
-        <Ionicons name="person-add-outline" size={23} color={colors.text} />
+        <Pressable onPress={invite} hitSlop={8} accessibilityLabel="Inviter des amis">
+          <Ionicons name="person-add-outline" size={23} color={colors.text} />
+        </Pressable>
         <View style={styles.topName}>
           <Text style={styles.topNameText}>{name}</Text>
           <Ionicons name="chevron-down" size={16} color={colors.text} />
         </View>
         <View style={{ flexDirection: 'row', gap: 18 }}>
-          <Ionicons name="footsteps-outline" size={23} color={colors.text} />
           <Pressable onPress={() => setMenu(true)} hitSlop={8}>
             <Ionicons name="menu" size={26} color={colors.text} />
           </Pressable>
@@ -137,13 +143,18 @@ function ProfileView({
       <ScrollView stickyHeaderIndices={[1]} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
         {/* en-tête du profil */}
         <View style={styles.head}>
-          <View>
+          <Pressable onPress={() => uid && setEditOpen(true)}>
             <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.avatarRing}>
               <View style={styles.avatar}>
-                <Initial name={name || handle} size={88} />
+                {uid ? <Avatar uid={uid} name={name || handle} size={88} /> : <Initial name={name || handle} size={88} />}
               </View>
             </LinearGradient>
-          </View>
+            {uid && (
+              <View style={styles.camBadge}>
+                <Ionicons name="camera" size={13} color={colors.bg} />
+              </View>
+            )}
+          </Pressable>
           <View style={styles.handleRow}>
             <Text style={styles.handle}>@{handle}</Text>
           </View>
@@ -156,7 +167,14 @@ function ProfileView({
             <Stat n={stats.likes} label="J’aime" />
           </View>
 
+          {!!pub?.bio && <Text style={styles.bio}>{pub.bio}</Text>}
+
           <View style={styles.buttons}>
+            {uid && (
+              <Pressable style={styles.btn} onPress={() => setEditOpen(true)}>
+                <Text style={styles.btnText}>Modifier le profil</Text>
+              </Pressable>
+            )}
             <Pressable style={styles.btn} onPress={() => void Share.share({ message: `Retrouve-moi sur Zembo : @${handle} 👋` }).catch(() => {})}>
               <Text style={styles.btnText}>Partager mon profil</Text>
             </Pressable>
@@ -319,6 +337,7 @@ function ProfileView({
         </Pressable>
       </Sheet>
       {removal.modal}
+      <EditProfile visible={editOpen} onClose={() => setEditOpen(false)} />
     </View>
   );
 }
@@ -333,6 +352,7 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 const styles = StyleSheet.create({
+  camBadge: { position: 'absolute', right: 0, bottom: 2, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.bg },
   root: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 },
   topName: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 40 },

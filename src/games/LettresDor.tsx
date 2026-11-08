@@ -21,6 +21,7 @@ import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live
 import { filterText } from '../lib/moderation';
 import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
@@ -373,6 +374,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const [trainBots, setTrainBots] = useState<Player[]>(() => pickBots('difficile'));
   const [hostPlays, setHostPlays] = useState(!preview); // l'hôte prend une des 4 places, ou présente sans jouer
   const [focus, setFocus] = useState<Player | null>(null);
+  // vrai profil d'un vrai joueur (pour l'ajouter en ami)
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const rondes = RONDES[lgSize] ?? 4;
   const general = sortStandings(standings);
   const rankOf = (id: string) => general.findIndex((x) => x.p.id === id) + 1;
@@ -2133,8 +2136,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           }}
         />
       </Sheet>
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
       <PlayerSheet
-        player={focus}
+        player={focus ? { ...focus, uid: focus.real && !focus.me ? focus.id : undefined } : null}
+        onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}
         about={focus ? (aboutOf(focus.id) ?? (focus.me ? undefined : 'Joueur Zembo')) : undefined}
         stats={
           focus

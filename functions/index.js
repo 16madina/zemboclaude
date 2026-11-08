@@ -570,6 +570,11 @@ async function wipeAccount(uid) {
     .bucket()
     .deleteFiles({ prefix: `posts/${uid}/` })
     .catch((err) => console.warn('storage', err.message));
+  // photos de profil
+  await getStorage()
+    .bucket()
+    .deleteFiles({ prefix: `avatars/${uid}/` })
+    .catch((err) => console.warn('storage', err.message));
   // musiques envoyées pour Mic d'Or Thérapie
   await getStorage()
     .bucket()

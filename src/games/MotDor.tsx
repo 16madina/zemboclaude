@@ -33,6 +33,7 @@ import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live
 import { filterText } from '../lib/moderation';
 import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
 import { isWord } from './engine';
@@ -232,6 +233,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   levelRef.current = level;
   const [trio, setTrio] = useState<P[]>(() => pickTrio('difficile'));
   const [focus, setFocus] = useState<P | null>(null); // fiche d'un joueur (cadeau, applaudir, profil)
+  // vrai profil d'un vrai joueur (pour l'ajouter en ami)
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const training = mode === 'training';
   const [hostPlays, setHostPlays] = useState(!preview);
   const [stage, setStage] = useState<P[]>([]);
@@ -1481,8 +1484,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           </FadeIn>
         </View>
       )}
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
       <PlayerSheet
-        player={focus}
+        player={focus ? { ...focus, uid: focus.real && !focus.me ? focus.id : undefined } : null}
+        onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}
         about={focus?.about ?? (focus && !focus.me ? 'Joueur Zembo' : undefined)}
         stats={
           focus

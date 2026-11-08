@@ -123,9 +123,23 @@ service cloud.firestore {
     }
 
     // Fiche publique d'un membre : compteurs (abonnés, abonnements, j'aime reçus), tenue par le serveur
+    // Fiche publique : compteurs tenus par le serveur ; la personne change seulement sa photo, sa bio et son nom affiché
+    function myAvatar(url) {
+      return url is string
+        && url.matches('https://firebasestorage[.]googleapis[.]com/v0/b/zembo-claude[.]firebasestorage[.]app/o/avatars%2F' + request.auth.uid + '%2F.*');
+    }
+    function publicProfileOk() {
+      let before = resource == null ? {} : resource.data;
+      let d = request.resource.data;
+      return d.diff(before).affectedKeys().hasOnly(['photo', 'bio', 'name'])
+        && (!('photo' in d) || d.photo == null || myAvatar(d.photo))
+        && (!('bio' in d) || (d.bio is string && d.bio.size() <= 120))
+        && (!('name' in d) || (d.name is string && d.name.size() <= 60));
+    }
     match /profiles/{uid} {
       allow read: if true;
-      allow write: if false;
+      allow create, update: if isMe(uid) && publicProfileOk();
+      allow delete: if false;
     }
 
     // Hashtags : nombre de publications par hashtag, tenu par le serveur

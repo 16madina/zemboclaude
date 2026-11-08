@@ -122,7 +122,20 @@ export function GiftSheet({ live, visible, onClose, onGift }: { live: TableLive;
   );
 }
 
-export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLive; seatN: number | null; onClose: () => void; onQuit: () => void }) {
+export function SeatMenuSheet({
+  live,
+  seatN,
+  onClose,
+  onQuit,
+  onProfile,
+}: {
+  live: TableLive;
+  seatN: number | null;
+  onClose: () => void;
+  onQuit: () => void;
+  /** ouvre le vrai profil d'une vraie personne (pour l'ajouter en ami) */
+  onProfile?: (uid: string, name: string) => void;
+}) {
   const seat = live.seats.find((s) => s.n === seatN);
   const host = live.role === 'host' || live.role === 'demo';
   const run = (fn?: () => void) => () => {
@@ -167,7 +180,15 @@ export function SeatMenuSheet({ live, seatN, onClose, onQuit }: { live: TableLiv
       {mine && live.role === 'stage' && live.raiseHand && (
         <MenuRow label={live.myHand ? 'Baisser la main' : '✋ Lever la main pour parler'} onPress={run(live.raiseHand)} />
       )}
-      {!mine && <MenuRow label="Voir le profil" onPress={onClose} />}
+      {!mine && seat?.uid && onProfile && (
+        <MenuRow
+          label="Voir le profil"
+          onPress={() => {
+            onClose();
+            onProfile(seat.uid!, seat.name ?? '');
+          }}
+        />
+      )}
       {/* l'hôte gère les invités */}
       {host && seat && (!mine || !live.real) && (
         <MenuRow label={live.isMuted(seat) ? 'Réactiver le micro' : 'Couper le micro'} onPress={run(() => live.toggleMute(seat.n))} />
