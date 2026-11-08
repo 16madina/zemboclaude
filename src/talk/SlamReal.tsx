@@ -310,7 +310,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
     tap();
     const on = !micFx;
     run(stage.setMicFx(on));
-    showToast(on ? '🎙 Micro Zembo affiché' : 'Micro Zembo retiré');
+    showToast(on ? '🎙 Filtre micro affiché (ton son ne change pas)' : 'Filtre micro retiré (ton son ne change pas)');
   };
 
   return (
@@ -481,7 +481,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
             {canMicFx && (
               <Pressable onPress={toggleMicFx} hitSlop={6} style={[micPill, micFx && micPillOn]}>
                 <Ionicons name={micFx ? 'mic' : 'mic-off'} size={12} color={micFx ? '#1D1405' : colors.text} />
-                <Text style={[micPillText, micFx && { color: '#1D1405' }]}>Micro</Text>
+                <Text style={[micPillText, micFx && { color: '#1D1405' }]}>Filtre micro</Text>
               </Pressable>
             )}
           </View>
