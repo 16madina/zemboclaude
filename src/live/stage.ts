@@ -35,6 +35,8 @@ export type Perf = {
   duration: number;
   /** début du passage (ms) ; 0 = décompte pas encore lancé */
   startAt: number;
+  /** micro de studio Zembo affiché devant la personne (faux = retiré par elle ou par l'hôte) */
+  micFx?: boolean;
 };
 
 /** Une personne dans la file d'attente de Mic d'Or Thérapie */
@@ -229,6 +231,11 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     const perf: Perf = { uid: s.uid, pseudo: s.pseudo, title: s.title, mood: s.mood, melody: s.sound, lyrics: s.lyrics ?? null, duration: s.duration, startAt: Date.now() + countdown * 1000 };
     await updateDoc(ref(), { perf, stage: [s.uid], queue: queue.filter((x) => x.uid !== s.uid), [`names.${s.uid}`]: s.pseudo });
   };
+  /** Afficher ou retirer le micro Zembo devant la personne au mic (elle-même ou l'hôte) */
+  const setMicFx = async (on: boolean) => {
+    if (!room) return;
+    await updateDoc(ref(), { 'perf.micFx': on });
+  };
   /** Fin du passage : retour en spectateur */
   const endPerf = async () => {
     if (!room) return;
@@ -248,6 +255,7 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
   };
 
   return {
+    setMicFx,
     ready: opts.host ? ready : !!live,
     hands,
     raiseHand,

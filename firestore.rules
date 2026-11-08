@@ -288,6 +288,12 @@ service cloud.firestore {
           && request.resource.data.host == resource.data.host
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since'])
           && stageOk())
+        // Mic d'Or : la personne au mic affiche ou retire le micro Zembo devant elle (rien d'autre)
+        || (resource.data.get('perf', null) != null
+          && resource.data.perf.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['perf'])
+          && request.resource.data.perf.diff(resource.data.perf).affectedKeys().hasOnly(['micFx'])
+          && request.resource.data.perf.micFx is bool)
         // une personne sur scène qui redescend d'elle-même (sans toucher aux autres places)
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage'])
           && request.auth.uid in resource.data.stage

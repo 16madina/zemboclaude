@@ -32,6 +32,7 @@ import { GIFTS } from '../lib/features';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
+import { StageMic } from './StageMic';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
 // L'hôte accepte les demandes et lance les passages ; le décompte, le chrono, la mélodie et les paroles
@@ -261,6 +262,14 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const mm = String(Math.floor(left / 60)).padStart(2, '0');
   const ss = String(left % 60).padStart(2, '0');
   const perfName = perf?.pseudo || hostName;
+  const micFx = !!perf && perf.micFx !== false;
+  const canMicFx = !!perf && (imOnStage || isHost);
+  const toggleMicFx = () => {
+    tap();
+    const on = !micFx;
+    run(stage.setMicFx(on));
+    showToast(on ? '🎙 Micro Zembo affiché' : 'Micro Zembo retiré');
+  };
 
   return (
     <View style={{ flex: 1 }}>
@@ -279,6 +288,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       )}
       <LinearGradient colors={['rgba(0,0,0,0.75)', 'rgba(0,0,0,0.05)']} style={[styles.shade, { top: 0, height: 260 }]} />
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.92)']} style={[styles.shade, { bottom: 0, height: 420 }]} />
+      {/* micro de studio Zembo devant la personne au mic (vu par tout le monde) */}
+      <StageMic visible={micFx} />
       <Pressable style={StyleSheet.absoluteFill} onPress={onSceneTap} />
       {hearts.map((h) => (
         <Animated.Text
@@ -385,7 +396,17 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
             </Pressable>
           )}
         </View>
-        {perf && <TimerRing ratio={ratio} urgent={urgent} label={`${mm}:${ss}`} sub={`/ ${fmtDur(perf.duration === 1 ? 1 : 3)}`} />}
+        {perf && (
+          <View style={{ alignItems: 'center', gap: 8 }}>
+            <TimerRing ratio={ratio} urgent={urgent} label={`${mm}:${ss}`} sub={`/ ${fmtDur(perf.duration === 1 ? 1 : 3)}`} />
+            {canMicFx && (
+              <Pressable onPress={toggleMicFx} hitSlop={6} style={[micPill, micFx && micPillOn]}>
+                <Ionicons name={micFx ? 'mic' : 'mic-off'} size={12} color={micFx ? '#1D1405' : colors.text} />
+                <Text style={[micPillText, micFx && { color: '#1D1405' }]}>Micro</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
 
       {/* vignette de l'hôte pendant un passage */}
@@ -702,3 +723,17 @@ const endStyles = StyleSheet.create({
 });
 
 const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingTop: 8 };
+
+const micPill = {
+  flexDirection: 'row' as const,
+  alignItems: 'center' as const,
+  gap: 4,
+  paddingHorizontal: 10,
+  paddingVertical: 5,
+  borderRadius: 14,
+  backgroundColor: 'rgba(0,0,0,0.55)',
+  borderWidth: 1,
+  borderColor: 'rgba(243,194,74,0.6)',
+};
+const micPillOn = { backgroundColor: '#F3C24A', borderColor: '#F3C24A' };
+const micPillText = { color: colors.text, fontSize: 11.5, fontWeight: '800' as const };
