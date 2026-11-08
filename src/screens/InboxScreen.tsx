@@ -36,7 +36,11 @@ const LINE: Record<Item['kind'], string> = {
   zembo: '',
 };
 
+type Seg = 'activity' | 'messages';
+
 export function InboxScreen({ onUnread, focused = false }: { onUnread: (n: number) => void; focused?: boolean }) {
+  // l'onglet Messages contient deux parties : l'activité (j'aime, commentaires, abonnés) et les messages privés
+  const [seg, setSeg] = useState<Seg>('activity');
   const insets = useSafeAreaInsets();
   const { user, requireAuth } = useSession();
   const me = user?.uid ?? null;
@@ -105,14 +109,14 @@ export function InboxScreen({ onUnread, focused = false }: { onUnread: (n: numbe
 
   // onglet ouvert : tout passe en « lu » après un instant
   useEffect(() => {
-    if (!focused || !me || !unread) return;
+    if (!focused || seg !== 'activity' || !me || !unread) return;
     const t = setTimeout(() => {
       const b = writeBatch(db);
       (mine ?? []).filter((a) => !a.read).forEach((a) => b.update(doc(db, 'users', me, 'activity', a.id), { read: true }));
       void b.commit().catch(() => {});
     }, 1500);
     return () => clearTimeout(t);
-  }, [focused, me, unread, mine]);
+  }, [focused, seg, me, unread, mine]);
 
   const open = async (a: Item) => {
     if (a.kind === 'follow' && a.from) return setProfileOf({ uid: a.from, pseudo: a.pseudo, name: a.pseudo });
@@ -125,10 +129,29 @@ export function InboxScreen({ onUnread, focused = false }: { onUnread: (n: numbe
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Activité</Text>
+        <Text style={styles.headerTitle}>Messages</Text>
+      </View>
+      <View style={styles.segs}>
+        {(
+          [
+            ['activity', 'Activité'],
+            ['messages', 'Messages'],
+          ] as [Seg, string][]
+        ).map(([k, label]) => (
+          <Pressable key={k} onPress={() => setSeg(k)} style={[styles.seg, seg === k && styles.segOn]}>
+            <Text style={[styles.segText, seg === k && styles.segTextOn]}>{label}</Text>
+            {k === 'activity' && unread > 0 && seg !== 'activity' && <View style={styles.segDot} />}
+          </Pressable>
+        ))}
       </View>
 
-      {!me ? (
+      {seg === 'messages' ? (
+        <View style={styles.empty}>
+          <Ionicons name="chatbubbles-outline" size={44} color={colors.gold} />
+          <Text style={styles.emptyTitle}>Tes messages privés</Text>
+          <Text style={styles.emptyText}>Bientôt sur Zembo : écris en privé aux personnes que tu suis. En attendant, retrouve tes j’aime, commentaires et nouveaux abonnés dans Activité.</Text>
+        </View>
+      ) : !me ? (
         <View style={styles.empty}>
           <Ionicons name="notifications-outline" size={44} color={colors.gold} />
           <Text style={styles.emptyTitle}>Ton activité</Text>
@@ -195,6 +218,12 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   header: { alignItems: 'center', paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   headerTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  segs: { flexDirection: 'row', gap: 6, padding: 4, marginHorizontal: 16, marginVertical: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)' },
+  seg: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+  segOn: { backgroundColor: colors.gold },
+  segText: { color: colors.textDim, fontSize: 14, fontWeight: '800' },
+  segTextOn: { color: colors.bg, fontWeight: '900' },
+  segDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FF4D4D' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   rowUnread: { backgroundColor: 'rgba(212,175,55,0.06)' },
   rowBody: { flex: 1 },

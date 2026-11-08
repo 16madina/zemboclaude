@@ -31,7 +31,8 @@ import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
-import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useWatching, type OnAirLive } from '../live/onair';
+import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
+import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
 import { isWord } from './engine';
@@ -301,11 +302,16 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const [myMic, setMyMic] = useState(true);
   const liveRoom = !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
-  const sharedRoom = follower ? follow!.room : liveRoom;
+  // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
+  const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
+  const ended = follower && !quiet && followAir === null;
+  const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
+  // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
+  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo });
-  useWatching(follower && !quiet ? follow!.room : null);
+  useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     publish: (follower || camReady) && meOnStage,
     mic: myMic && phase === 'turn' && activeId === 'me', // fermé pour tous les autres, impossible à rallumer
@@ -1006,7 +1012,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       {/* ── en-tête ── */}
       {!quiet && (
       <View style={[styles.header, { paddingTop: T - 2 }]}>
-        <Pressable onPress={onClose} hitSlop={8} style={styles.roundBtn}>
+        <Pressable onPress={leaveLive} hitSlop={8} style={styles.roundBtn}>
           <Ionicons name="chevron-back" size={19} color="#fff" />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 10 }}>
@@ -1508,6 +1514,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         }}
       />
       <Toast text={toast.text} top={T + 110} />
+      {/* l'hôte a terminé son live */}
+      {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
     </View>
   );
 }

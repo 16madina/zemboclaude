@@ -11,7 +11,7 @@ const ITEMS: { key: MainTab; label: string; on: keyof typeof Ionicons.glyphMap; 
   { key: 'home', label: 'Accueil', on: 'home', off: 'home-outline' },
   { key: 'discover', label: 'Découvrir', on: 'compass', off: 'compass-outline' },
   { key: 'create', label: '', on: 'add', off: 'add' },
-  { key: 'inbox', label: 'Activité', on: 'notifications', off: 'notifications-outline' },
+  { key: 'inbox', label: 'Messages', on: 'chatbubbles', off: 'chatbubbles-outline' },
   { key: 'profile', label: 'Profil', on: 'person', off: 'person-outline' },
 ];
 

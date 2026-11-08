@@ -513,8 +513,13 @@ exports.userCreated = onDocumentCreated(on('users/{uid}'), async (e) => {
 
 /** Live terminé : on efface son chat et sa liste de spectateurs */
 // (seulement les sous-collections : si l'hôte relance aussitôt, son nouveau live reste en place)
-exports.liveEnded = onDocumentDeleted(on('onAir/{room}'), async (e) => {
+// Live terminé (l'hôte a fini, ou il a disparu : voir cleanStaleLives) : on ferme aussi la salle vidéo LiveKit,
+// ce qui déconnecte tout le monde et arrête la consommation de crédit LiveKit.
+exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
   const db = getFirestore();
+  await new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value())
+    .deleteRoom(e.params.room)
+    .catch(() => {}); // salle déjà vide ou fermée
   await db.recursiveDelete(db.collection(`onAir/${e.params.room}/chat`));
   await db.recursiveDelete(db.collection(`onAir/${e.params.room}/viewers`));
   // les exclusions ne valent que pour ce live
@@ -1000,4 +1005,16 @@ exports.worldProfileRemoved = onDocumentDeleted({ ...on('worldProfiles/{uid}'), 
     .bucket()
     .deleteFiles({ prefix: `world/${uid}/` })
     .catch((err) => console.warn('storage', err.message));
+});
+
+// ── Lives abandonnés ──
+// L'hôte a quitté sans terminer (app fermée de force, téléphone éteint, plus de réseau) : son live ne donne plus
+// signe de vie (aliveAt toutes les 30 s). Au bout de 3 minutes on le retire, ce qui ferme aussi sa salle LiveKit.
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+exports.cleanStaleLives = onSchedule({ schedule: 'every 5 minutes', region: REGION, timeoutSeconds: 120 }, async () => {
+  const db = getFirestore();
+  const limit = new Date(Date.now() - 3 * 60_000);
+  const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();
+  await Promise.all(stale.docs.map((d) => d.ref.delete().catch(() => {})));
+  if (stale.size) console.info('lives abandonnés retirés', stale.size);
 });
