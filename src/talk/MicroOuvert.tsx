@@ -5,6 +5,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { padBottom } from '../lib/keyboard';
 import { colors, goldGradient } from '../theme';
 import {
   ChatInput,
@@ -343,14 +344,14 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
       </View>
 
       {/* chat + saisie + barre du bas */}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         <LiveChat msgs={chat.msgs} max={5} />
         <ChatInput
           ref={input}
           onSend={(t) => chat.push('Deena', t, true)}
         />
         {role !== 'viewer' && (
-          <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom - 18, 6) }]}>
+          <View style={[styles.bar, { paddingBottom: padBottom(insets.bottom, 18, 6) }]}>
             <BarItem icon="log-out-outline" label={role === 'host' ? 'Quitter' : 'Quitter la scène'} onPress={() => (role === 'guest' ? leaveStage() : onClose())} />
             <BarItem
               icon={micOn ? 'mic' : 'mic-off'}

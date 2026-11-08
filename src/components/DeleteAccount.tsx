@@ -60,7 +60,7 @@ export function useDeleteAccount() {
 
   const modal = (
     <Modal visible={askPassword} transparent animationType="fade" onRequestClose={() => setAskPassword(false)}>
-      <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
         <View style={styles.card}>
           <Text style={styles.title}>Confirme ton mot de passe</Text>
           <Text style={styles.sub}>Pour ta sécurité, entre ton mot de passe Zembo pour supprimer ton compte.</Text>

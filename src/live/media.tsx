@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { NativeModules, TurboModuleRegistry, type ViewStyle } from 'react-native';
+import { NativeModules, Platform, TurboModuleRegistry, type ViewStyle } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import type { LocalVideoTrack, Participant, Room } from 'livekit-client';
@@ -47,7 +47,19 @@ export type MediaStatus = 'off' | 'connecting' | 'on' | 'error';
 let audioUsers = 0;
 async function audioOn() {
   audioUsers += 1;
-  if (audioUsers === 1) await rn!.AudioSession.startAudioSession();
+  if (audioUsers !== 1) return;
+  if (Platform.OS === 'android') {
+    // Android : par défaut LiveKit prend tout le son du téléphone (« focus audio ») et les autres lecteurs
+    // se taisent (effets sonores de Mot d'Or, mélodie de Mic d'Or). On garde le mode « communication »
+    // (anti-écho pour les micros) sans prendre le focus, et le son sort par le haut-parleur.
+    await rn!.AudioSession.configureAudio({
+      android: {
+        preferredOutputList: ['bluetooth', 'headset', 'speaker'],
+        audioTypeOptions: { ...rn!.AndroidAudioTypePresets.communication, manageAudioFocus: false },
+      },
+    }).catch(() => {});
+  }
+  await rn!.AudioSession.startAudioSession();
 }
 function audioOff() {
   audioUsers = Math.max(0, audioUsers - 1);

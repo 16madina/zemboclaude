@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardOpen } from '../lib/keyboard';
 import { colors, goldGradient, textShadow } from '../theme';
 import { formatCount } from '../utils/format';
 import { useSession } from '../lib/session';
@@ -69,6 +70,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
   const others = cams.filter((c) => c !== main).slice(0, 4);
 
   const [text, setText] = useState('');
+  const kbOpen = useKeyboardOpen();
   const [floaters, setFloaters] = useState<{ id: number; drift: number; color: string }[]>([]);
   const listRef = useRef<FlatList<LiveChatMsg>>(null);
 
@@ -188,7 +190,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
         ))}
       </View>
 
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         <FlatList
           ref={listRef}
           data={msgs}
@@ -229,9 +231,11 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
               maxLength={200}
             />
           </View>
-          <Pressable style={styles.barBtn} onPress={heart}>
-            <Ionicons name="heart" size={22} color={colors.gold} />
-          </Pressable>
+          {!kbOpen && (
+            <Pressable style={styles.barBtn} onPress={heart}>
+              <Ionicons name="heart" size={22} color={colors.gold} />
+            </Pressable>
+          )}
         </View>
       </KeyboardAvoidingView>
 

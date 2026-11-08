@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { mediaAvailable } from '../live/media';
 
@@ -22,6 +23,8 @@ export function useSfx(on: boolean) {
   onRef.current = on;
   useEffect(() => {
     if (!mediaAvailable) setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    // Android : les effets se mêlent au son du live au lieu de se couper l'un l'autre
+    else if (Platform.OS === 'android') setAudioModeAsync({ interruptionMode: 'mixWithOthers' }).catch(() => {});
     for (const k of Object.keys(SFX) as Sfx[]) players.current[k] = createAudioPlayer(SFX[k]);
     const all = players.current;
     return () => Object.values(all).forEach((p) => p?.remove());

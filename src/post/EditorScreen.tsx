@@ -464,7 +464,7 @@ function TextEditor({ item, width, onDone, onCancel }: { item: TextItem; width: 
     { v: 0.1, label: 'Grand' },
   ];
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.textEditor}>
+    <KeyboardAvoidingView behavior="padding" style={styles.textEditor}>
       <View style={styles.textEditorTop}>
         <Pressable onPress={onCancel} hitSlop={10}>
           <Text style={styles.textEditorBtn}>Annuler</Text>

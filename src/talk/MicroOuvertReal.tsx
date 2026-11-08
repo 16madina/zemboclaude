@@ -31,6 +31,7 @@ import { Initial } from '../live/LiveViewer';
 import { GIFTS as GIFTS_ON } from '../lib/features';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
+import { padBottom, useKeyboardOpen } from '../lib/keyboard';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 
@@ -56,6 +57,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   const fly = useFloaters();
   const toast = useToast();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const kbOpen = useKeyboardOpen();
   const { profile } = useSession();
   const me = auth.currentUser?.uid ?? '';
   const pseudo = profile?.pseudo ?? '';
@@ -365,11 +367,11 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
       </View>
 
       {/* chat + saisie + barre du bas */}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         <LiveChat msgs={msgs} max={5} onLongPress={msgMenu} />
         {chatAccess.canChat ? <ChatInput ref={input} onSend={send} /> : <Text style={chatClosedStyle}>{chatAccess.note}</Text>}
-        {role !== 'viewer' && (
-          <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom - 18, 6) }]}>
+        {role !== 'viewer' && !kbOpen && (
+          <View style={[styles.bar, { paddingBottom: padBottom(insets.bottom, 18, 6) }]}>
             <BarItem icon="log-out-outline" label={role === 'host' ? 'Quitter' : 'Quitter la scène'} onPress={() => (role === 'guest' ? leaveStage() : onClose())} />
             <BarItem
               icon={micOn && !mutedByHost ? 'mic' : 'mic-off'}

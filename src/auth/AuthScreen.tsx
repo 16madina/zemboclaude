@@ -171,7 +171,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.root} behavior="padding">
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
       <ScrollView
         contentContainerStyle={{
@@ -466,7 +466,7 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.root} behavior="padding">
       <LinearGradient colors={['rgba(120,86,24,0.35)', 'transparent']} style={styles.halo} />
       <ScrollView
         contentContainerStyle={{

@@ -452,7 +452,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
       </View>
 
       {/* chat + saisie */}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         <View style={styles.chat} pointerEvents="none">
           {msgs.slice(-4).map((m, i, arr) => (
             <View key={m.id} style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}>

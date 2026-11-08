@@ -309,7 +309,7 @@ export function WorldThread({ id, onBack }: { id: string; onBack: () => void }) 
     }
   };
   return (
-    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={styles.threadHead}>
         <Pressable onPress={onBack} hitSlop={10}>
           <Ionicons name="chevron-back" size={26} color={colors.gold} />

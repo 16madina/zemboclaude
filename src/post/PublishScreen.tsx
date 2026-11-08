@@ -234,7 +234,7 @@ function Body({
           <Source icon={isVideo ? 'videocam' : 'camera'} title={isVideo ? 'Filmer maintenant' : 'Prendre une photo'} sub="Avec l’appareil photo" onPress={() => pick('camera')} />
         </View>
       ) : (
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <ScrollView ref={scroll} contentContainerStyle={{ padding: 16, paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
             <View style={[styles.preview, preset?.duo && { width: sw - 32, height: (sw - 32) * 0.9 }]}>
               {isVideo ? <VideoPreview uri={picked.uri} edit={edit} duo={preset?.duo} /> : <Image source={picked.uri} style={StyleSheet.absoluteFill} contentFit="cover" />}

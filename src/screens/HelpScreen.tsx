@@ -136,7 +136,7 @@ function Body({ onClose }: { onClose: () => void }) {
         <Text style={styles.title}>Aide et contact</Text>
         <View style={styles.close} />
       </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
           <Text style={styles.section}>QUESTIONS FRÉQUENTES</Text>
           <View style={styles.box}>

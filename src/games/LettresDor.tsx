@@ -7,6 +7,8 @@ import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
 import { useMessageMenu, useSafety } from '../lib/safety';
 import { useSfx } from './sfx';
+import { padBottom, useKeyboardOpen } from '../lib/keyboard';
+import { GIFTS as GIFTS_ON } from '../lib/features';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
 import { goldGradient } from '../theme';
@@ -281,6 +283,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const myUid = auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
+  const kbOpen = useKeyboardOpen();
   const sfx = useSfx(!muted);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -1774,12 +1777,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
       {/* ── barre du bas ── */}
       {quiet ? null : training ? (
-        <View style={[styles.trainBar, { paddingBottom: Math.max(insets.bottom - 6, 10) }]}>
+        <View style={[styles.trainBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
           <Text style={styles.trainBarText}>🎯 Entraînement contre l’ordinateur · niveau {LEVEL_LABEL[level]}</Text>
         </View>
       ) : (
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'position' : undefined}>
-          <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom - 6, 10) }]}>
+        <KeyboardAvoidingView behavior="position">
+          <View style={[styles.bottomBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
             <View style={styles.comment}>
               <Ionicons name="chatbubble-outline" size={18} color="rgba(255,255,255,0.85)" />
               <TextInput
@@ -1803,9 +1806,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 </Pressable>
               )}
             </View>
-            <RoundGold onPress={() => setGiftOpen(true)}>
-              <Text style={{ fontSize: 20 }}>🎁</Text>
-            </RoundGold>
+            {GIFTS_ON && !kbOpen && (
+              <RoundGold onPress={() => setGiftOpen(true)}>
+                <Text style={{ fontSize: 20 }}>🎁</Text>
+              </RoundGold>
+            )}
+            {GIFTS_ON && !kbOpen && (
             <RoundGold
               onPress={() => {
                 tap();
@@ -1815,6 +1821,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             >
               <Text style={{ fontSize: 20 }}>🌹</Text>
             </RoundGold>
+            )}
+            {!kbOpen && (
             <View>
               <RoundGold onPress={() => setQueueOpen(true)}>
                 <Text style={{ fontSize: 20 }}>{group ? '📊' : '🙋'}</Text>
@@ -1825,6 +1833,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 </View>
               )}
             </View>
+            )}
           </View>
         </KeyboardAvoidingView>
       )}

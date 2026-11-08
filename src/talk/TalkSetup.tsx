@@ -100,7 +100,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
   };
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.root} behavior="padding">
       <LinearGradient colors={[`${meta.accent}40`, 'rgba(60,34,8,0.2)', 'transparent']} style={styles.glow} />
       {/* en-tête */}
       <View style={[styles.head, { paddingTop: insets.top + 6 }]}>

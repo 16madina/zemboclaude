@@ -41,7 +41,7 @@ export function AgeGate() {
 
   return (
     <Modal visible transparent animationType="fade">
-      <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
         <View style={styles.card}>
           <View style={styles.icon}>
             <Ionicons name={minor ? 'lock-closed' : 'calendar'} size={26} color={colors.gold} />

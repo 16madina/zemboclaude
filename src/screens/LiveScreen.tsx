@@ -200,7 +200,7 @@ function LiveContent({ post, onClose }: { post: Post; onClose: () => void }) {
 
       {bigGift && <GiftBurst key={bigGift.key} emoji={bigGift.emoji} onDone={() => setBigGift(null)} />}
 
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         {/* Discussion */}
         <FlatList
           ref={listRef}

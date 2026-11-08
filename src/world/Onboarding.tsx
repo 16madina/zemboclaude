@@ -458,7 +458,7 @@ function Step({
 }) {
   const insets = useSafeAreaInsets();
   return (
-    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top + 6 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top + 6 }]} behavior="padding">
       <View style={styles.stepHead}>
         <Pressable onPress={onBack} hitSlop={12}>
           <Ionicons name="arrow-back" size={23} color={colors.gold} />

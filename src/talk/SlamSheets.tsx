@@ -24,7 +24,7 @@ function BottomSheet({ visible, onClose, children, tall }: { visible: boolean; o
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} onPress={onClose} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }, tall && { maxHeight: '88%' }]}>
           <View style={styles.grabber} />

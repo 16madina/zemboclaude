@@ -254,7 +254,7 @@ export function Sheet({ open, onClose, title, subtitle, children }: { open: bool
   }, [open, v]);
   if (!shown) return null;
   return (
-    <KeyboardAvoidingView style={[StyleSheet.absoluteFill, { zIndex: 40 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents={open ? 'auto' : 'none'}>
+    <KeyboardAvoidingView style={[StyleSheet.absoluteFill, { zIndex: 40 }]} behavior="padding" pointerEvents={open ? 'auto' : 'none'}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', opacity: v }]}>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>

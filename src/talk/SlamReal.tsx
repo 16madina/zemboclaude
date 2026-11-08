@@ -35,6 +35,7 @@ import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, u
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
+import { useKeyboardOpen } from '../lib/keyboard';
 import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
@@ -205,6 +206,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
     [feed, me],
   );
   const [draft, setDraft] = useState('');
+  const kbOpen = useKeyboardOpen();
   const say = (t: string) => {
     if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => {});
   };
@@ -592,7 +594,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       </View>
 
       {/* chat + saisie */}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.bottom} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         {/* sous-titres en direct, au-dessus des commentaires */}
         <LiveSubtitles subs={subs} visible={!!perf && subsOn} />
         <View style={styles.chat} pointerEvents="box-none">
@@ -614,7 +616,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           ))}
         </View>
         {/* la personne au mic peut finir plus tôt ; l'hôte peut arrêter un passage */}
-        {perf && !counting && (imOnStage || isHost) && (
+        {perf && !counting && (imOnStage || isHost) && !kbOpen && (
           <Pressable
             onPress={() => {
               tap();

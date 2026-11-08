@@ -27,6 +27,7 @@ import { useTableLive, type TableLive } from './useTableLive';
 import { useRealTable } from './useRealTable';
 import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
 import { GIFTS } from '../lib/features';
+import { useKeyboardOpen } from '../lib/keyboard';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
@@ -255,6 +256,8 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  // pendant la saisie : seul le champ remonte avec le clavier
+  const kbOpen = useKeyboardOpen();
   const [floats, setFloats] = useState<{ id: number; e: string; x: number }[]>([]);
   const recent = useMemo(() => [...live.chat].reverse().slice(0, 30), [live.chat]);
 
@@ -272,7 +275,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.footer} pointerEvents="box-none">
+    <KeyboardAvoidingView behavior="padding" style={styles.footer} pointerEvents="box-none">
       {/* commentaires : les plus récents en bas, les anciens s'effacent vers le haut */}
       <View style={styles.chatBox} pointerEvents="box-none">
         {/* les derniers messages, empilés vers le bas : le plus récent juste au-dessus du champ */}
@@ -320,18 +323,20 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
             </Pressable>
           ) : null}
         </View>
-        {GIFTS && (
+        {GIFTS && !kbOpen && (
           <Pressable onPress={onGift} style={styles.roundBtn}>
             <LinearGradient colors={goldGradient} style={styles.roundFill}>
               <Ionicons name="gift" size={20} color={colors.bg} />
             </LinearGradient>
           </Pressable>
         )}
-        <Pressable onPress={react} style={styles.roundBtn}>
-          <View style={[styles.roundFill, styles.roundDark]}>
-            <Ionicons name="heart" size={20} color={colors.gold} />
-          </View>
-        </Pressable>
+        {!kbOpen && (
+          <Pressable onPress={react} style={styles.roundBtn}>
+            <View style={[styles.roundFill, styles.roundDark]}>
+              <Ionicons name="heart" size={20} color={colors.gold} />
+            </View>
+          </Pressable>
+        )}
       </View>
     </KeyboardAvoidingView>
   );

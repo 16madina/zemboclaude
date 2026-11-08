@@ -535,7 +535,7 @@ function Push() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
         <Text style={styles.sectionTitle}>Envoyer une notification</Text>
         <Text style={[styles.note, { marginTop: 0 }]}>Elle arrive sur l’écran du téléphone, même quand Zembo est fermé ou en arrière-plan.</Text>
@@ -705,7 +705,7 @@ function Messages() {
     ]);
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
         <Text style={styles.sectionTitle}>Message à tous les utilisateurs</Text>
         <Text style={styles.note}>Il s’affiche dans l’app à la prochaine ouverture (une seule fois par personne). Tu peux aussi l’envoyer en notification.</Text>
@@ -908,7 +908,7 @@ function Filter() {
     ]);
   const tested = trial.trim() ? scan(trial) : null;
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
         <Text style={styles.sectionTitle}>Filtre automatique des insultes</Text>
         <Text style={[styles.note, { marginTop: 0 }]}>
@@ -1014,7 +1014,7 @@ function ComposeSheet({ compose, onClose }: { compose: Compose; onClose: () => v
   };
   return (
     <Modal visible={!!compose} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <Pressable style={styles.fill} onPress={onClose} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }]}>
           <View style={styles.grabber} />

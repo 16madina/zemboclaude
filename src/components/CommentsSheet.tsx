@@ -120,7 +120,7 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
 
   return (
     <Modal visible={!!post} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
         <Pressable style={styles.fill} onPress={onClose} />
         <View style={[styles.sheet, { height: height * 0.68 }]}>
           <View style={styles.header}>

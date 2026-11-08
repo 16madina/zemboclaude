@@ -19,6 +19,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
 import { useSfx } from './sfx';
+import { padBottom, useKeyboardOpen } from '../lib/keyboard';
+import { GIFTS as GIFTS_ON } from '../lib/features';
 import { useMessageMenu, useSafety } from '../lib/safety';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goldGradient } from '../theme';
@@ -219,6 +221,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 4200);
   const floaters = useFloaters();
   const [soundOn, setSoundOn] = useState(true);
+  const kbOpen = useKeyboardOpen();
   const sfx = useSfx(soundOn && !muted);
 
   // ── la scène ──
@@ -1246,12 +1249,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
       {/* ── barre du bas ── */}
       {quiet ? null : training ? (
-        <View style={[styles.trainBar, { paddingBottom: Math.max(insets.bottom - 6, 10) }]}>
+        <View style={[styles.trainBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
           <Text style={styles.trainBarText}>🎯 Entraînement contre l’ordinateur · niveau {LEVEL_LABEL[level]}</Text>
         </View>
       ) : (
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'position' : undefined}>
-          <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom - 6, 10) }]}>
+        <KeyboardAvoidingView behavior="position">
+          <View style={[styles.bottomBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
             <View style={styles.comment}>
               <Ionicons name="chatbubble-outline" size={18} color="rgba(255,255,255,0.85)" />
               <TextInput
@@ -1275,9 +1278,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 </Pressable>
               )}
             </View>
-            <RoundGold onPress={() => setGiftOpen(true)}>
-              <Text style={{ fontSize: 20 }}>🎁</Text>
-            </RoundGold>
+            {GIFTS_ON && !kbOpen && (
+              <RoundGold onPress={() => setGiftOpen(true)}>
+                <Text style={{ fontSize: 20 }}>🎁</Text>
+              </RoundGold>
+            )}
+            {GIFTS_ON && !kbOpen && (
             <RoundGold
               onPress={() => {
                 tap();
@@ -1287,6 +1293,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             >
               <Text style={{ fontSize: 20 }}>🌹</Text>
             </RoundGold>
+            )}
+            {!kbOpen && (
             <RoundGold
               onPress={() => {
                 tap();
@@ -1295,6 +1303,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             >
               <Text style={{ fontSize: 20 }}>👍</Text>
             </RoundGold>
+            )}
           </View>
         </KeyboardAvoidingView>
       )}

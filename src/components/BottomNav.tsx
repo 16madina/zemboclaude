@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { padBottom } from '../lib/keyboard';
 import { colors, goldGradient } from '../theme';
 
 export type MainTab = 'home' | 'discover' | 'create' | 'inbox' | 'profile';
@@ -18,7 +19,7 @@ const ITEMS: { key: MainTab; label: string; on: keyof typeof Ionicons.glyphMap; 
 export function BottomNav({ value, onChange, inboxBadge = 0 }: { value: MainTab; onChange: (t: MainTab) => void; inboxBadge?: number }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom - 6, 6) }]}>
+    <View style={[styles.bar, { paddingBottom: padBottom(insets.bottom, 6, 6) }]}>
       {ITEMS.map((it) => {
         if (it.key === 'create') {
           return (
