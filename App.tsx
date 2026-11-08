@@ -64,6 +64,7 @@ function Main() {
   const [inboxBadge, setInboxBadge] = useState(9);
   const [worldOpen, setWorldOpen] = useState(false);
   const [worldGoTo, setWorldGoTo] = useState<{ tab: 'hellos' | 'messages'; n: number } | null>(null);
+  const [liveToOpen, setLiveToOpen] = useState<{ room: string; n: number } | null>(null);
   const [talkOpen, setTalkOpen] = useState(false);
   const [talk, setTalk] = useState<TalkFormat | null>(null);
   const [talkSetup, setTalkSetup] = useState<TalkFormat | null>(null);
@@ -75,7 +76,10 @@ function Main() {
   // notifications push : on range l'adresse du téléphone, et une alerte touchée ouvre le bon onglet
   const openPush = useCallback((d: PushData) => {
     if (d.kind === 'follow' || d.kind === 'like' || d.kind === 'comment') setTab('profile');
-    else if (d.kind === 'live') setTab('home');
+    else if (d.kind === 'live') {
+      setTab('home');
+      if (d.room) setLiveToOpen({ room: d.room, n: Date.now() });
+    }
     else if (d.kind === 'meet') {
       setWorldGoTo({ tab: d.tab === 'messages' ? 'messages' : 'hellos', n: Date.now() });
       setWorldOpen(true);
@@ -107,6 +111,7 @@ function Main() {
           <HomeScreen
             focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !publish}
             jumpTop={homeTop}
+            openRoom={liveToOpen}
           />
           {visited.discover && (
             <View style={page('discover')}>

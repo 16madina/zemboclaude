@@ -191,7 +191,8 @@ export function MotDor({
   instant?: boolean;
   follow?: OnAirLive;
 }) {
-  if (follow) return <Game onClose={onClose} follow={follow} />;
+  // follow + quiet : aperçu d'une vraie partie dans le fil d'accueil (on regarde, sans compter comme spectateur)
+  if (follow) return <Game onClose={onClose} follow={follow} quiet={quiet} muted={muted} />;
   // quiet : aperçu dans le fil d'accueil (sans glissade, sans son, sans vibration)
   if (quiet) return <Game onClose={onClose} preview quiet muted={muted} />;
   if (instant) return <Game onClose={onClose} preview={preview} />;
@@ -301,11 +302,13 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo });
-  useWatching(follower ? follow!.room : null);
+  useWatching(follower && !quiet ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     publish: (follower || camReady) && meOnStage,
     mic: myMic && phase === 'turn' && activeId === 'me', // fermé pour tous les autres, impossible à rallumer
     name: profile?.pseudo,
+    // aperçu muet dans le fil : on reçoit seulement les images
+    audio: !(quiet && muted),
   });
 
   // le live apparaît sur l'accueil ; les messages des spectateurs arrivent dans le chat

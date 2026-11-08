@@ -10,6 +10,10 @@ import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { Initial } from './LiveViewer';
 import { DemoPreview } from './DemoLive';
 import { FORMAT_LABEL, type OnAirLive } from './onair';
+import { LettresDor } from '../games/LettresDor';
+import { MotDor } from '../games/MotDor';
+
+const noop = () => {};
 
 // Un live en cours dans le fil de l'accueil. Quand la carte est à l'écran, on voit déjà ce qui s'y passe
 // (la caméra et le son de l'hôte ; pour un live d'exemple, sa démonstration) ; on touche pour entrer.
@@ -41,8 +45,11 @@ export const LiveFeedCard = memo(function LiveFeedCard({
 }) {
   // aperçu de la caméra seulement quand la carte est à l'écran (et pour les membres connectés)
   const preview = isActive && mediaAvailable && !!auth.currentUser && !live.demo;
+  // une partie (Lettres d'Or, Mot d'Or) : on montre le jeu lui-même, pas seulement la caméra de l'hôte
+  const game = live.format === 'lettres' || live.format === 'motdor';
+  const gamePreview = isActive && !!auth.currentUser && !live.demo && game;
   // le son du live aussi, comme sur TikTok
-  const media = useLiveMedia(preview ? live.room : null, { publish: false, mic: false, audio: !muted });
+  const media = useLiveMedia(preview && !game ? live.room : null, { publish: false, mic: false, audio: !muted });
   const cams = media.cameras();
   const main = cams.find((c) => c.id === live.uid) ?? cams[0] ?? null;
 
@@ -64,7 +71,15 @@ export const LiveFeedCard = memo(function LiveFeedCard({
 
   return (
     <Pressable style={[styles.container, { height }]} onPress={() => onOpen(live)}>
-      {main ? (
+      {gamePreview ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          {live.format === 'lettres' ? (
+            <LettresDor open instant follow={live} quiet muted={muted} onClose={noop} />
+          ) : (
+            <MotDor open instant follow={live} quiet muted={muted} onClose={noop} />
+          )}
+        </View>
+      ) : main ? (
         <CameraFeed trackRef={main.track} style={StyleSheet.absoluteFill} />
       ) : live.demo && (isActive || near) ? (
         // live d'exemple : on voit ce qui s'y passe, en direct (préparé dès la carte voisine, sans l'image d'attente)
@@ -120,7 +135,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
         )}
         <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
           <Ionicons name="radio" size={16} color={colors.bg} />
-          <Text style={styles.ctaText}>Regarder le live</Text>
+          <Text style={styles.ctaText}>{game ? 'Rejoindre la partie' : 'Regarder le live'}</Text>
         </LinearGradient>
       </View>
     </Pressable>

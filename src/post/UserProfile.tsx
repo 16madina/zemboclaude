@@ -13,6 +13,8 @@ import { VideoViewer } from '../components/VideoViewer';
 import { useUserPosts } from './posts';
 import { setFollow, useFollows, useStats } from './social';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
+import { FORMAT_LABEL, useOnAirLives } from '../live/onair';
+import { LiveSwiper } from '../live/LiveSwiper';
 
 // Profil public d'un membre, ouvert en touchant sa photo sur une publication
 
@@ -43,6 +45,9 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
   const safety = useSafety();
   const hidden = useHidden();
   const iBlocked = safety.isBlocked(target.uid);
+  // en direct en ce moment : on peut le rejoindre d'ici (regarder, demander à jouer)
+  const live = useOnAirLives().find((l) => l.uid === target.uid) ?? null;
+  const [watching, setWatching] = useState(false);
   // bloqué dans un sens ou dans l'autre : on ne montre plus ses publications
   const off = !isMe && hidden.has(target.uid);
 
@@ -112,6 +117,26 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
             </View>
           )}
 
+          {!isMe && !off && live && (
+            <Pressable
+              onPress={() => requireAuth('Connecte-toi pour rejoindre ce live.', () => setWatching(true))}
+              style={({ pressed }) => [styles.liveBox, pressed && { opacity: 0.85 }]}
+            >
+              <View style={styles.liveDot} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.liveTitle}>En direct · {FORMAT_LABEL[live.format]}</Text>
+                {!!live.title && live.title !== FORMAT_LABEL[live.format] && (
+                  <Text style={styles.liveSub} numberOfLines={1}>
+                    {live.title}
+                  </Text>
+                )}
+              </View>
+              <LinearGradient colors={goldGradient} style={styles.liveBtn}>
+                <Text style={styles.liveBtnText}>{live.format === 'lettres' || live.format === 'motdor' ? 'Rejoindre la partie' : 'Rejoindre'}</Text>
+              </LinearGradient>
+            </Pressable>
+          )}
+
           {!isMe && !off && (
             <Pressable onPress={toggle} disabled={busy} style={({ pressed }) => [{ marginTop: 16 }, pressed && { opacity: 0.85 }]}>
               {follows ? (
@@ -152,6 +177,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
       </ScrollView>
 
       <VideoViewer posts={off ? [] : posts} start={viewer} onClose={() => setViewer(null)} />
+      {live && <LiveSwiper lives={[live]} start={watching ? 0 : null} onClose={() => setWatching(false)} />}
     </View>
   );
 }
@@ -166,6 +192,24 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 const styles = StyleSheet.create({
+  liveBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    alignSelf: 'stretch',
+    marginTop: 16,
+    marginHorizontal: 16,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,77,77,0.5)',
+    backgroundColor: 'rgba(255,77,77,0.08)',
+  },
+  liveDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF4D4D' },
+  liveTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
+  liveSub: { color: colors.textDim, fontSize: 12.5, marginTop: 2 },
+  liveBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
+  liveBtnText: { color: colors.bg, fontSize: 12.5, fontWeight: '900' },
   blockedBox: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -49,7 +49,16 @@ function withLives(posts: Post[], lives: Post[]) {
 }
 
 // Page d'accueil : vidéos plein écran qui défilent verticalement
-export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop?: number }) {
+export function HomeScreen({
+  focused,
+  jumpTop = 0,
+  openRoom,
+}: {
+  focused: boolean;
+  jumpTop?: number;
+  /** une alerte « … est en live » touchée : ce live s'ouvre directement */
+  openRoom?: { room: string; n: number } | null;
+}) {
   const [tab, setTab] = useState<FeedTab>('foryou');
   const [height, setHeight] = useState(0);
   const [active, setActive] = useState(0);
@@ -97,6 +106,15 @@ export function HomeScreen({ focused, jumpTop = 0 }: { focused: boolean; jumpTop
     },
     [requireAuth, swipeList],
   );
+  // alerte « en live » touchée : on ouvre ce live dès qu'il apparaît dans le fil
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!openRoom || opened.current === openRoom.n) return;
+    const l = swipeList.find((x) => x.room === openRoom.room);
+    if (!l) return;
+    opened.current = openRoom.n;
+    openRealLive(l);
+  }, [openRoom, swipeList, openRealLive]);
   const followed = useFollowingFeed(user?.uid);
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [tagOf, setTagOf] = useState(false);
