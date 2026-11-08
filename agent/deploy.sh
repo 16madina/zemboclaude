@@ -22,10 +22,21 @@ echo ""
 echo "2/2 · Colle ta clé Deepgram puis appuie sur Entrée (elle ne s'affiche pas) :"
 read -rs "KEY?Clé Deepgram : "
 echo ""
-if [[ ${#KEY} -lt 20 ]]; then
-  echo "Cette clé paraît trop courte. Relance le script et colle la clé complète."
+KEY="${KEY//[[:space:]]/}"
+KEY="${KEY#Token}"
+if [[ "$KEY" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}- ]]; then
+  echo "❌ Ceci est l'IDENTIFIANT de la clé (ou du projet), pas la clé secrète."
+  echo "   Dans Deepgram : API Keys → Create a New API Key → copie la longue clé affichée juste après la création."
   exit 1
 fi
+# vérification directe auprès de Deepgram (la clé n'est jamais affichée)
+CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Token $KEY" https://api.deepgram.com/v1/projects)
+if [[ "$CODE" != "200" ]]; then
+  echo "❌ Deepgram refuse cette clé (code $CODE, ${#KEY} caractères)."
+  echo "   Crée une nouvelle clé dans Deepgram (API Keys → Create a New API Key) et copie-la tout de suite avec le bouton Copy."
+  exit 1
+fi
+echo "✓ Deepgram accepte la clé."
 
 if [[ -f livekit.toml ]]; then
   lk agent update-secrets --subdomain "$SUB" --secrets "DEEPGRAM_API_KEY=$KEY" --overwrite . && lk agent deploy --subdomain "$SUB" .
