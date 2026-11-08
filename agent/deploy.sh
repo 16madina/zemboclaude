@@ -24,7 +24,7 @@ read -rs "KEY?Clé Deepgram : "
 echo ""
 KEY="${KEY//[[:space:]]/}"
 KEY="${KEY#Token}"
-if [[ "$KEY" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}- ]]; then
+if [[ "$KEY" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}- || ( ${#KEY} -eq 32 && "$KEY" =~ ^[0-9a-fA-F]+$ ) ]]; then
   echo "❌ Ceci est l'IDENTIFIANT de la clé (ou du projet), pas la clé secrète."
   echo "   Dans Deepgram : API Keys → Create a New API Key → copie la longue clé affichée juste après la création."
   exit 1
