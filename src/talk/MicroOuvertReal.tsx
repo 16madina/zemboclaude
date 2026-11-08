@@ -32,6 +32,7 @@ import { GIFTS as GIFTS_ON } from '../lib/features';
 import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { padBottom, useKeyboardOpen } from '../lib/keyboard';
+import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 
@@ -192,13 +193,13 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         ]
       : role === 'guest'
         ? [
-            { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
+            { emoji: '↗', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: () => setSheet('invite') },
             { emoji: '🚪', title: 'Quitter la scène', sub: 'Redevenir spectateur et libérer ta place', action: leaveStage },
             { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
             { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
           ]
         : [
-            { emoji: '↗', title: 'Partager', sub: 'Inviter des amis à écouter', action: () => setSheet('invite') },
+            { emoji: '↗', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: () => setSheet('invite') },
             { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
             { emoji: '📄', title: 'Règles de la communauté', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
             { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
@@ -455,14 +456,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         )}
       </Sheet>
 
-      <Sheet open={sheet === 'invite'} onClose={close} title="Partager ce live" subtitle={`Invite ta communauté à rejoindre le Micro Ouvert de ${hostName}.`}>
-        <ShareRow
-          onPick={() => {
-            close();
-            toast.show('Invitation partagée ✅');
-          }}
-        />
-      </Sheet>
+      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what="à ton Micro Ouvert" />
 
       <Sheet open={sheet === 'react'} onClose={close} title="Réactions">
         <View style={styles.reactGrid}>

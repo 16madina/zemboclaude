@@ -10,7 +10,7 @@ import { Initial } from '../live/LiveViewer';
 // plus les compteurs tenus par le serveur (abonnés, abonnements, j'aime).
 // La photo est dans le stockage : avatars/{uid}/… (visible par tout le monde, envoyée seulement par la personne).
 
-export type PublicProfile = { photo?: string | null; bio?: string; name?: string };
+export type PublicProfile = { photo?: string | null; bio?: string; name?: string; pseudo?: string };
 
 // une seule écoute par membre, partagée par tous les écrans qui l'affichent
 const cache = new Map<string, PublicProfile | null>();
@@ -24,7 +24,14 @@ function listen(uid: string, cb: (p: PublicProfile | null) => void) {
       doc(db, 'profiles', uid),
       (snap) => {
         const d = snap.data();
-        const p = d ? { photo: typeof d.photo === 'string' ? d.photo : null, bio: typeof d.bio === 'string' ? d.bio : '', name: typeof d.name === 'string' ? d.name : '' } : null;
+        const p = d
+          ? {
+              photo: typeof d.photo === 'string' ? d.photo : null,
+              bio: typeof d.bio === 'string' ? d.bio : '',
+              name: typeof d.name === 'string' ? d.name : '',
+              pseudo: typeof d.pseudo === 'string' ? d.pseudo : '',
+            }
+          : null;
         cache.set(uid, p);
         cbs.forEach((f) => f(p));
       },
@@ -77,4 +84,18 @@ export async function saveMyPublicProfile(p: PublicProfile) {
   const me = auth.currentUser?.uid;
   if (!me) throw new Error('non-connecte');
   await setDoc(doc(db, 'profiles', me), p, { merge: true });
+}
+
+/** Mon pseudo et mon nom sur ma fiche publique (pour qu'on me trouve dans les listes d'amis et d'invitations) */
+export function useEnsurePublicIdentity(uid: string | null | undefined, pseudo: string | undefined, name: string) {
+  const p = usePublicProfile(uid);
+  useEffect(() => {
+    if (!uid || !pseudo) return;
+    if (p && p.pseudo === pseudo && (p.name || !name)) return;
+    // la fiche n'existe pas encore (p === null) ou il lui manque le pseudo ou le nom
+    const t = setTimeout(() => {
+      saveMyPublicProfile({ pseudo, ...(p?.name ? {} : { name: name.slice(0, 60) }) }).catch(() => {});
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [uid, pseudo, name, p]);
 }

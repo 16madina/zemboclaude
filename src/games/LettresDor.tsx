@@ -22,6 +22,7 @@ import { filterText } from '../lib/moderation';
 import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
+import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
@@ -376,6 +377,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const [focus, setFocus] = useState<Player | null>(null);
   // vrai profil d'un vrai joueur (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const rondes = RONDES[lgSize] ?? 4;
   const general = sortStandings(standings);
   const rankOf = (id: string) => general.findIndex((x) => x.p.id === id) + 1;
@@ -1328,7 +1330,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 </View>
                 <View style={styles.viewers}>
                   <Ionicons name="eye-outline" size={12} color="#fff" />
-                  <Text style={styles.viewersText}>1 248</Text>
+                  <Text style={styles.viewersText}>{follower ? (followAir?.viewers ?? 0) : onAir.viewers}</Text>
                 </View>
               </>
             )}
@@ -1340,9 +1342,16 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             <Text style={styles.prizeText}>Titre de champion</Text>
           </View>
         )}
-        <Pressable onPress={() => toast.show('Lien du live copié')} hitSlop={8} style={[styles.roundBtn, { marginLeft: 8 }]}>
-          <Ionicons name="share-social-outline" size={17} color="#fff" />
-        </Pressable>
+        {!training && (
+          <Pressable
+            onPress={() => (sharedRoom ? setInviteOpen(true) : toast.show('Lance un vrai live pour inviter tes amis'))}
+            hitSlop={8}
+            style={[styles.roundBtn, { marginLeft: 8 }]}
+            accessibilityLabel="Inviter des amis"
+          >
+            <Ionicons name="person-add-outline" size={16} color="#fff" />
+          </Pressable>
+        )}
         {(follower || preview) && (
           <Pressable
             onPress={() => safety.report({ type: 'live', ref: follow?.room ?? 'demo-lettres', uid: follow?.uid, pseudo: follow?.pseudo })}
@@ -2137,6 +2146,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         />
       </Sheet>
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
+      <InviteSheet room={sharedRoom} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à jouer à Lettres d’Or" />
       <PlayerSheet
         player={focus ? { ...focus, uid: focus.real && !focus.me ? focus.id : undefined } : null}
         onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}

@@ -36,6 +36,7 @@ import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
 import { useKeyboardOpen } from '../lib/keyboard';
+import { InviteSheet } from '../live/InviteSheet';
 import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
@@ -278,6 +279,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   };
 
   const [hostSheet, setHostSheet] = useState<'host' | 'music' | 'lyrics' | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   /** L'hôte reprend le mic lui-même (entre deux passages) */
   const hostTakeMic = (r: SlamRequest) => {
     setHostSheet(null);
@@ -394,6 +396,9 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           <Ionicons name="people" size={11} color={colors.text} />
           <Text style={styles.pillText}>{isHost ? hostAir.viewers : (air?.viewers ?? 0)}</Text>
         </View>
+        <Pressable onPress={() => setInviteOpen(true)} hitSlop={8} style={styles.round} accessibilityLabel="Inviter des amis">
+          <Ionicons name="person-add-outline" size={15} color={colors.text} />
+        </Pressable>
         <Pressable onPress={() => setSheet('menu')} hitSlop={8} style={styles.round}>
           <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
         </Pressable>
@@ -736,6 +741,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       )}
 
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
+      <InviteSheet room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à ton Mic d’Or Thérapie" />
       <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />
       <RequestSheet
         visible={hostSheet === 'lyrics'}

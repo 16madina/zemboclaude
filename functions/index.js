@@ -227,6 +227,16 @@ async function notify(uids, { title, body, data }) {
   const db = getFirestore();
   const list = [...new Set(uids.filter(Boolean))];
   if (!list.length) return { people: 0, phones: 0 };
+  // boîte de l'app (users/{uid}/inbox) : l'app ouverte l'affiche en bandeau Zembo, même sans notifications push.
+  // Effacée d'elle-même après 2 jours (champ expireAt).
+  const expireAt = new Date(Date.now() + 2 * 86_400_000);
+  for (let i = 0; i < list.length; i += 400) {
+    const b = db.batch();
+    for (const u of list.slice(i, i + 400)) {
+      b.set(db.collection(`users/${u}/inbox`).doc(), { title, body, data: data || {}, createdAt: FieldValue.serverTimestamp(), expireAt });
+    }
+    await b.commit().catch((err) => console.warn('inbox', err.message));
+  }
   const refs = list.map((u) => db.doc(`users/${u}`));
   const docs = await db.getAll(...refs);
   const messages = [];
@@ -292,7 +302,7 @@ exports.likeAdded = onDocumentCreated(on('posts/{postId}/likes/{uid}'), async (e
   if (owner && (await withinRate(`${e.params.uid}_like_${e.params.postId}`, 1, 86_400))) {
     const who = await pseudoOf(e.params.uid);
     await addActivity(owner, { kind: 'like', from: e.params.uid, pseudo: who, postId: e.params.postId });
-    await notify([owner], { title: 'Zembo', body: `@${who} a aimé ta publication ❤️`, data: { kind: 'like', postId: e.params.postId } });
+    await notify([owner], { title: 'Zembo', body: `@${who} a aimé ta publication ❤️`, data: { kind: 'like', postId: e.params.postId, from: e.params.uid } });
   }
 });
 exports.likeRemoved = onDocumentDeleted(on('posts/{postId}/likes/{uid}'), (e) => bumpPost(e.params.postId, 'likes', -1));
@@ -309,7 +319,7 @@ exports.commentAdded = onDocumentCreated(on('posts/{postId}/comments/{cid}'), as
   if (owner) {
     const text = clean.slice(0, 90);
     await addActivity(owner, { kind: 'comment', from: c.uid, pseudo: c.pseudo || '', text, postId: e.params.postId });
-    await notify([owner], { title: `@${c.pseudo || 'Quelqu’un'} a commenté`, body: text, data: { kind: 'comment', postId: e.params.postId } });
+    await notify([owner], { title: `@${c.pseudo || 'Quelqu’un'} a commenté`, body: text, data: { kind: 'comment', postId: e.params.postId, from: c.uid || '' } });
   }
 });
 exports.commentRemoved = onDocumentDeleted(on('posts/{postId}/comments/{cid}'), (e) => bumpPost(e.params.postId, 'comments', -1));
@@ -331,7 +341,13 @@ exports.followAdded = onDocumentCreated(on('users/{uid}/followers/{fid}'), async
   if (!(await withinRate(`${e.params.fid}_follow_${e.params.uid}`, 1, 86_400))) return;
   const who = await pseudoOf(e.params.fid);
   await addActivity(e.params.uid, { kind: 'follow', from: e.params.fid, pseudo: who });
-  await notify([e.params.uid], { title: 'Nouvel abonné', body: `@${who} te suit maintenant`, data: { kind: 'follow', uid: e.params.fid } });
+  // réciproque : la personne ajoutée avait déjà ajouté celle-ci
+  const mutual = (await getFirestore().doc(`users/${e.params.fid}/followers/${e.params.uid}`).get()).exists;
+  await notify([e.params.uid], {
+    title: mutual ? '💛 Vous êtes amis' : '👋 Nouvel ami',
+    body: mutual ? `@${who} t’a ajouté en retour : vous êtes maintenant amis` : `@${who} t’a ajouté en ami`,
+    data: { kind: 'follow', uid: e.params.fid, from: e.params.fid, pseudo: who },
+  });
 });
 exports.followRemoved = onDocumentDeleted(on('users/{uid}/followers/{fid}'), (e) => bumpFollow(e.params.uid, e.params.fid, -1));
 
@@ -394,7 +410,7 @@ exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
   const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
   await notify(
     fans.docs.map((d) => d.id),
-    { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room } },
+    { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room, from: l.uid } },
   );
 });
 
@@ -409,7 +425,7 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
   await notify([host], {
     title: isTable ? 'Demande pour ta table' : 'Demande pour monter sur scène',
     body: `@${r.pseudo || 'Quelqu’un'} veut ${isTable ? 's’asseoir à ta table' : 'monter sur scène'}`,
-    data: { kind: 'request', room },
+    data: { kind: 'request', room, from: e.params.uid },
   });
 });
 
@@ -906,7 +922,7 @@ exports.worldHelloAdded = onDocumentCreated(on('worldHellos/{id}'), async (e) =>
   if (!reverse.exists) {
     // une seule alerte par personne et par jour pour un même expéditeur
     if (await withinRate(`${from}_${to}_hellonotif`, 1, 86400)) {
-      await notify([to], { title: '👋 Nouveau Hello', body: `@${name} t’a envoyé un Hello sur Zembo Meet`, data: { kind: 'meet', tab: 'hellos' } });
+      await notify([to], { title: '👋 Nouveau Hello', body: `@${name} t’a envoyé un Hello sur Zembo Meet`, data: { kind: 'meet', tab: 'hellos', from } });
     }
     return;
   }
@@ -976,7 +992,7 @@ exports.worldMessageAdded = onDocumentCreated(on('worldMatches/{id}/messages/{mi
   const to = (match.users || []).find((u) => u !== m.from);
   if (to) {
     const name = await meetName(m.from);
-    await notify([to], { title: `@${name}`, body: clean.slice(0, 120), data: { kind: 'meet', tab: 'messages' } });
+    await notify([to], { title: `@${name}`, body: clean.slice(0, 120), data: { kind: 'meet', tab: 'messages', from: m.from } });
   }
 });
 
@@ -1022,4 +1038,37 @@ exports.cleanStaleLives = onSchedule({ schedule: 'every 5 minutes', region: REGI
   const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();
   await Promise.all(stale.docs.map((d) => d.ref.delete().catch(() => {})));
   if (stale.size) console.info('lives abandonnés retirés', stale.size);
+});
+
+// ── Invitations dans un live ──
+// invites/{id} : quelqu'un dans un live invite une personne qu'il suit (« viens t'asseoir à ma table », « viens jouer »).
+// On prévient la personne (bandeau dans l'app + notification), puis l'invitation est effacée.
+const INVITE_TEXT = {
+  table: 'à s’asseoir à sa Zembo Table',
+  lettres: 'à jouer à Lettres d’Or',
+  motdor: 'à jouer à Mot d’Or',
+  slam: 'à son Mic d’Or Thérapie',
+  openmic: 'à son Micro Ouvert',
+};
+exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
+  const v = e.data?.data() || {};
+  const ref = e.data?.ref;
+  if (!v.from || !v.to || !v.room) return ref?.delete();
+  // anti-spam : 20 invitations par heure, et une seule par personne et par live
+  const okRate = await withinRate(`${v.from}_invite`, 20, 3600);
+  const okPair = await withinRate(`${v.from}_${v.to}_${v.room}_invite`, 1, 3600);
+  if (okRate && okPair) {
+    const db = getFirestore();
+    const [live, blockA, blockB] = await db.getAll(db.doc(`onAir/${v.room}`), db.doc(`users/${v.to}/blocked/${v.from}`), db.doc(`users/${v.from}/blocked/${v.to}`));
+    if (live.exists && !blockA.exists && !blockB.exists) {
+      const name = await pseudoOf(v.from);
+      const format = String(live.data().format || '');
+      await notify([v.to], {
+        title: `📩 @${name} t’invite`,
+        body: `@${name} t’invite ${INVITE_TEXT[format] || 'à son live'}. Touche pour rejoindre !`,
+        data: { kind: 'live', room: v.room, from: v.from },
+      });
+    }
+  }
+  await ref.delete().catch(() => {});
 });

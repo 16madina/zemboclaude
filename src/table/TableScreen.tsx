@@ -29,6 +29,7 @@ import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSh
 import { GIFTS } from '../lib/features';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
+import { InviteSheet } from '../live/InviteSheet';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
@@ -114,6 +115,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   const [menuSeat, setMenuSeat] = useState<number | null>(null);
   // vrai profil d'une personne à la table (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
   const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
   const host = live.role === 'host' || live.role === 'demo';
@@ -198,6 +200,11 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
             </Text>
           </View>
         </View>
+        {!!live.room && (
+          <Pressable onPress={() => setInviteOpen(true)} style={[styles.headBtn, styles.headBtnRound]} hitSlop={6} accessibilityLabel="Inviter des amis">
+            <Ionicons name="person-add" size={15} color={colors.goldLight} />
+          </Pressable>
+        )}
         <Pressable onPress={() => setSheet('spectators')} style={styles.headBtn} hitSlop={6}>
           <Ionicons name="eye" size={15} color={colors.goldLight} />
           <Text style={styles.headBtnText}>{live.viewers}</Text>
@@ -237,6 +244,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       <GiftSheet live={live} visible={sheet === 'gift'} onClose={() => setSheet(null)} onGift={(emoji) => setBurst({ key: Date.now(), emoji })} />
       <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
+      <InviteSheet room={live.room ?? null} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à s’asseoir à ta Zembo Table" />
 
       {live.ended && (
         <View style={styles.endWrap}>

@@ -16,16 +16,20 @@ function load(): Lib | null {
   if (lib !== undefined) return lib;
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- chargé seulement si le module natif est là
   lib = requireOptionalNativeModule('ExpoPushTokenManager') ? (require('expo-notifications') as Lib) : null;
-  // app ouverte : on affiche quand même l'alerte en haut de l'écran
+  // app ouverte : pas de bandeau du téléphone, c'est le bandeau Zembo qui s'affiche (InAppBanner) ;
+  // la notification reste dans le centre de notifications
   lib?.setNotificationHandler({
-    handleNotification: async () => ({ shouldPlaySound: true, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true }),
+    handleNotification: async () => ({ shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: false, shouldShowList: true }),
   });
   return lib;
 }
 
 /** Ce que contient une alerte : où aller quand on la touche */
 export type PushData = {
-  kind?: 'follow' | 'like' | 'comment' | 'live' | 'request' | 'meet';
+  kind?: 'follow' | 'like' | 'comment' | 'live' | 'request' | 'meet' | 'support';
+  /** la personne qui a déclenché la notification (et son pseudo) */
+  from?: string;
+  pseudo?: string;
   postId?: string;
   room?: string;
   uid?: string;

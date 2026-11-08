@@ -31,6 +31,14 @@ import { MotDor } from './src/games/MotDor';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
 import { usePush, type PushData } from './src/lib/push';
+import { InAppBanner } from './src/components/InAppBanner';
+import { useEnsurePublicIdentity } from './src/lib/profiles';
+import { UserProfile, type ProfileTarget } from './src/post/UserProfile';
+import { VideoViewer } from './src/components/VideoViewer';
+import { toPost } from './src/post/posts';
+import type { Post } from './src/data/feed';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from './src/lib/firebase';
 import type { MediaKind } from './src/post/posts';
 
 
@@ -65,6 +73,9 @@ function Main() {
   const [worldOpen, setWorldOpen] = useState(false);
   const [worldGoTo, setWorldGoTo] = useState<{ tab: 'hellos' | 'messages'; n: number } | null>(null);
   const [liveToOpen, setLiveToOpen] = useState<{ room: string; n: number } | null>(null);
+  // ouverts depuis une notification (bandeau Zembo ou notification du téléphone)
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
+  const [postOpen, setPostOpen] = useState<Post | null>(null);
   const [talkOpen, setTalkOpen] = useState(false);
   const [talk, setTalk] = useState<TalkFormat | null>(null);
   const [talkSetup, setTalkSetup] = useState<TalkFormat | null>(null);
@@ -75,7 +86,17 @@ function Main() {
 
   // notifications push : on range l'adresse du téléphone, et une alerte touchée ouvre le bon onglet
   const openPush = useCallback((d: PushData) => {
-    if (d.kind === 'follow' || d.kind === 'like' || d.kind === 'comment') setTab('profile');
+    // nouvel ami : son profil (pour l'ajouter en retour)
+    if (d.kind === 'follow' && (d.uid || d.from)) {
+      const uid = (d.uid || d.from)!;
+      setProfileOf({ uid, pseudo: d.pseudo ?? '', name: d.pseudo ?? '' });
+    }
+    // j'aime, commentaire : la publication elle-même
+    else if ((d.kind === 'like' || d.kind === 'comment') && d.postId) {
+      getDoc(doc(db, 'posts', d.postId))
+        .then((snap) => snap.exists() && setPostOpen(toPost(snap.id, snap.data())))
+        .catch(() => setTab('inbox'));
+    } else if (d.kind === 'like' || d.kind === 'comment' || d.kind === 'follow') setTab('inbox');
     else if (d.kind === 'live') {
       setTab('home');
       if (d.room) setLiveToOpen({ room: d.room, n: Date.now() });
@@ -86,6 +107,7 @@ function Main() {
     }
   }, []);
   usePush(user && profile ? user.uid : null, openPush);
+  useEnsurePublicIdentity(user && profile ? user.uid : null, profile?.pseudo, [profile?.prenom, profile?.nom].filter(Boolean).join(' '));
   const [homeTop, setHomeTop] = useState(0);
   // animation d'ouverture : l'accueil attend qu'elle soit finie pour lancer ses vidéos
   const [splash, setSplash] = useState(true);
@@ -159,6 +181,8 @@ function Main() {
       />
       <TableScreen config={table} onClose={() => setTable(null)} />
       <WorldRoom open={worldOpen} goTo={worldGoTo} onClose={() => setWorldOpen(false)} />
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
+      <VideoViewer posts={postOpen ? [postOpen] : []} start={postOpen ? 0 : null} onClose={() => setPostOpen(null)} />
       <TalkShowPicker
         visible={talkOpen}
         onClose={() => setTalkOpen(false)}
@@ -192,6 +216,8 @@ function Main() {
           setHomeTop((n) => n + 1);
         }}
       />
+      {/* bandeau Zembo des notifications, quand l'app est ouverte */}
+      {!splash && <InAppBanner onOpen={openPush} />}
       {splash && <SplashVideo onDone={endSplash} />}
     </>
   );
