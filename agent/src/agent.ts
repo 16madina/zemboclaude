@@ -56,15 +56,25 @@ export default defineAgent({
         fillerWords: false,
         keyterm: ['Zembo', 'slam', "Mic d'Or"],
       });
+      // les erreurs de Deepgram (clé refusée, réglage non pris en charge…) arrivent ici
+      recognizer.on('error', (e: { error?: unknown; recoverable?: boolean }) =>
+        console.warn('sous-titres : Deepgram a refusé', { error: String(e?.error ?? e), recoverable: e?.recoverable }),
+      );
       const stream = recognizer.stream();
       const audio = new AudioStream(track, 16000, 1);
       // voix → Deepgram
       void (async () => {
+        let frames = 0;
         try {
-          for await (const frame of audio) stream.pushFrame(frame);
-        } catch {
-          // la piste s'est arrêtée
+          for await (const frame of audio) {
+            stream.pushFrame(frame);
+            frames += 1;
+            if (frames === 1 || frames % 500 === 0) console.info('sous-titres : son reçu', { frames, rate: frame.sampleRate });
+          }
+        } catch (e) {
+          console.warn('sous-titres : son coupé', String(e));
         } finally {
+          console.info('sous-titres : fin du son', { frames });
           stream.endInput();
         }
       })();
@@ -72,6 +82,7 @@ export default defineAgent({
       let seg = 0;
       try {
         for await (const ev of stream) {
+          if (ev.type === stt.SpeechEventType.START_OF_SPEECH || ev.type === stt.SpeechEventType.END_OF_SPEECH) console.info('sous-titres : événement', { type: ev.type });
           if (ev.type !== stt.SpeechEventType.INTERIM_TRANSCRIPT && ev.type !== stt.SpeechEventType.FINAL_TRANSCRIPT) continue;
           const text = ev.alternatives?.[0]?.text?.trim();
           if (!text) continue;
@@ -84,8 +95,9 @@ export default defineAgent({
           }
         }
       } catch (e) {
-        console.warn('transcription', e);
+        console.warn('sous-titres : erreur de reconnaissance', String(e));
       }
+      console.info('sous-titres : fin de la reconnaissance', { phrases: seg });
       running = false;
     };
 
