@@ -261,6 +261,11 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     if (!room) return;
     await updateDoc(ref(), { 'perf.mood': m.mood, 'perf.melody': m.melody, 'perf.soundUrl': m.soundUrl });
   };
+  /** L'hôte met (ou change) le texte du karaoké du passage en cours */
+  const setLyrics = async (lyrics: string) => {
+    if (!room) return;
+    await updateDoc(ref(), { 'perf.lyrics': lyrics.slice(0, 3000) || null });
+  };
   /** Afficher ou retirer le micro Zembo devant la personne au mic (elle-même ou l'hôte) */
   const setMicFx = async (on: boolean) => {
     if (!room) return;
@@ -287,6 +292,7 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
   return {
     setMicFx,
     changeMusic,
+    setLyrics,
     ready: opts.host ? ready : !!live,
     hands,
     raiseHand,

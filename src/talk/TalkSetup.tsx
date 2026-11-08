@@ -252,7 +252,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
                 }
                 onPress={() => setStep(1)}
               />
-              <Recap icon="text-outline" label="Karaoké" value={passage.lyrics.trim() ? 'Texte prêt' : 'Sous-titres en direct'} onPress={() => setStep(1)} />
+              <Recap icon="text-outline" label="Karaoké" value={passage.lyrics.trim() ? 'Texte prêt' : 'Pas de texte'} onPress={() => setStep(1)} />
             </>
           )}
           <Recap icon="globe-outline" label="Visibilité" value="Public · gratuit" />

@@ -35,6 +35,7 @@ import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, u
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
+import { filterText } from '../lib/moderation';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
 // L'hôte accepte les demandes et lance les passages ; le décompte, le chrono, la mélodie et les paroles
@@ -262,7 +263,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
     );
   };
 
-  const [hostSheet, setHostSheet] = useState<'host' | 'music' | null>(null);
+  const [hostSheet, setHostSheet] = useState<'host' | 'music' | 'lyrics' | null>(null);
   /** L'hôte reprend le mic lui-même (entre deux passages) */
   const hostTakeMic = (r: SlamRequest) => {
     setHostSheet(null);
@@ -430,6 +431,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
                 if (!isHost) return mute();
                 showMenu('Musique du passage', [
                   { label: '🎵 Changer la musique', onPress: () => setHostSheet('music') },
+                  { label: perf.lyrics ? '📝 Changer le texte du karaoké' : '📝 Ajouter le texte du karaoké', onPress: () => setHostSheet('lyrics') },
                   ...(stageFile ? [{ label: musicOn ? '🔇 Couper pour moi' : '🔊 Remettre pour moi', onPress: mute }] : []),
                 ]);
               }}
@@ -680,6 +682,16 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
       <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />
+      <RequestSheet
+        visible={hostSheet === 'lyrics'}
+        mode="lyrics"
+        onClose={() => setHostSheet(null)}
+        onSubmit={(r) => {
+          setHostSheet(null);
+          run(stage.setLyrics(filterText(r.lyrics)));
+          showToast('📝 Texte du karaoké affiché');
+        }}
+      />
       <RequestSheet
         visible={hostSheet === 'music'}
         mode="music"

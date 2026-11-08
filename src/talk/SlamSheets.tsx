@@ -84,6 +84,7 @@ export function PassageFields({
   showLyrics = true,
   allowOwn = false,
   active = true,
+  showMusic = true,
 }: {
   value: Passage;
   onChange: (p: Passage) => void;
@@ -93,6 +94,7 @@ export function PassageFields({
   allowOwn?: boolean;
   /** faux : on coupe l'aperçu (feuille fermée) */
   active?: boolean;
+  showMusic?: boolean;
 }) {
   const p = value;
   const set = (patch: Partial<Passage>) => onChange({ ...p, ...patch });
@@ -208,6 +210,8 @@ export function PassageFields({
         </>
       )}
 
+      {showMusic && (
+        <>
       <Text style={styles.label}>MUSIQUE</Text>
       <View style={styles.wrap}>
         {MOODS.map((m) => {
@@ -306,6 +310,8 @@ export function PassageFields({
         </>
       )}
       {noMusic && <Text style={[styles.hint, { marginTop: 10 }]}>A cappella — aucune musique ne sera lancée.</Text>}
+        </>
+      )}
 
       {showLyrics && (
         <>
@@ -322,7 +328,7 @@ export function PassageFields({
           <Text style={styles.hint}>
             {p.lyrics.trim()
               ? `📝 ${p.lyrics.trim().split('\n').filter((l) => l.trim()).length} lignes · affichées en grand pour tout le live, les mots s’allument dès que la musique commence.`
-              : '🎙 Sans texte, tes paroles seront sous-titrées en direct à l’écran.'}
+              : '📝 Sans texte, pas de karaoké : écris ou colle ton texte ici pour qu’il s’affiche à l’écran pendant ton passage.'}
           </Text>
         </>
       )}
@@ -332,11 +338,12 @@ export function PassageFields({
 
 // ── Demander le mic (spectateur), Prendre le mic (hôte), Changer la musique (hôte, pendant un passage) ──
 export type SlamRequest = Passage & { title: string };
-type SheetMode = 'request' | 'host' | 'music';
+type SheetMode = 'request' | 'host' | 'music' | 'lyrics';
 const SHEET: Record<SheetMode, { title: string; cta: string; icon: keyof typeof Ionicons.glyphMap }> = {
   request: { title: 'Demander le mic', cta: 'Envoyer ma demande', icon: 'mic' },
   host: { title: 'Prendre le mic', cta: 'Je prends le mic', icon: 'mic' },
   music: { title: 'Changer la musique', cta: 'Lancer cette musique', icon: 'musical-notes' },
+  lyrics: { title: 'Texte du karaoké', cta: 'Afficher ce texte', icon: 'text' },
 };
 
 export function RequestSheet({
@@ -356,13 +363,14 @@ export function RequestSheet({
   const [title, setTitle] = useState('');
   const [p, setP] = useState<Passage>(EMPTY_PASSAGE);
   const music = mode === 'music';
+  const lyricsOnly = mode === 'lyrics';
   useEffect(() => {
     if (!visible) return;
     setTitle('');
     setP({ ...EMPTY_PASSAGE, duration: music ? (duration ?? 3) : null });
   }, [visible, music, duration]);
 
-  const ready = (music || title.trim().length > 1) && passageReady(p, !music);
+  const ready = lyricsOnly ? p.lyrics.trim().length > 1 : (music || title.trim().length > 1) && passageReady(p, !music);
   const cfg = SHEET[mode];
 
   return (
@@ -374,7 +382,7 @@ export function RequestSheet({
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        {!music && (
+        {!music && !lyricsOnly && (
           <>
             <Text style={styles.label}>TITRE DE TON PASSAGE</Text>
             <TextInput
@@ -389,7 +397,17 @@ export function RequestSheet({
           </>
         )}
         {music && <Text style={styles.hint}>La nouvelle musique part tout de suite chez tout le monde ; le chrono continue.</Text>}
-        <PassageFields value={p} onChange={setP} showKind={!music} showDuration={!music} showLyrics={!music} allowOwn={mode !== 'request'} active={visible} />
+        {lyricsOnly && <Text style={styles.hint}>Le texte s’affiche tout de suite chez tout le monde, et les mots s’allument au fil du passage.</Text>}
+        <PassageFields
+          value={p}
+          onChange={setP}
+          showKind={!music && !lyricsOnly}
+          showDuration={!music && !lyricsOnly}
+          showMusic={!lyricsOnly}
+          showLyrics={!music}
+          allowOwn={mode !== 'request'}
+          active={visible}
+        />
 
         <Pressable
           disabled={!ready}
