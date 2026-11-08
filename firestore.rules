@@ -273,6 +273,13 @@ service cloud.firestore {
     // stage : un uid par place ('' = libre) ; names : pseudos ; muted : micros coupés par l'hôte ;
     // perf : le passage en cours (Mic d'Or Thérapie).
     match /lives/{room} {
+      // musique envoyée par l'hôte : seulement un de ses fichiers dans le stockage de Zembo (talk/{uid}/…)
+      function perfMusicOk() {
+        let perf = request.resource.data.get('perf', null);
+        return perf == null || perf.get('soundUrl', null) == null
+          || (perf.soundUrl is string
+            && perf.soundUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/zembo-claude[.]firebasestorage[.]app/o/talk%2F' + request.auth.uid + '%2F.*'));
+      }
       function stageOk() {
         return request.resource.data.stage is list && request.resource.data.stage.size() <= 9;
       }
@@ -287,7 +294,7 @@ service cloud.firestore {
         (request.auth.uid == resource.data.host
           && request.resource.data.host == resource.data.host
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since'])
-          && stageOk())
+          && stageOk() && perfMusicOk())
         // Mic d'Or : la personne au mic affiche ou retire le micro Zembo devant elle (rien d'autre)
         || (resource.data.get('perf', null) != null
           && resource.data.perf.uid == request.auth.uid

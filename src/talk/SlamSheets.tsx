@@ -8,7 +8,10 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { Initial } from '../live/LiveViewer';
-import { MOODS, SLAM_GIFTS, ZEM_AMOUNTS, avatarOf, fmtDur, moodOf, soundsFor, type SlamDuration, type Slot, type Sound } from './slamData';
+import { KINDS, MOODS, OWN_MOOD, SLAM_GIFTS, ZEM_AMOUNTS, avatarOf, fmtDur, moodOf, soundsFor, type SlamDuration, type Slot, type Sound } from './slamData';
+import { requireOptionalNativeModule } from 'expo';
+import { auth } from '../lib/firebase';
+import { upload } from '../post/posts';
 
 const mmss = (s: number) => `${String(Math.floor((s || 0) / 60)).padStart(2, '0')}:${String(Math.floor((s || 0) % 60)).padStart(2, '0')}`;
 
@@ -31,20 +34,75 @@ function BottomSheet({ visible, onClose, children, tall }: { visible: boolean; o
   );
 }
 
-// ── Demander le mic : titre, durée 1 ou 3 min, ambiance, mélodie ──
-export type SlamRequest = { title: string; duration: SlamDuration; mood: string; sound: Sound | null; lyrics?: string };
+// ── Le passage sur scène : genre, durée, musique (Zembo Sounds, ma musique ou a cappella), texte ──
+// Partagé par : la demande de mic (spectateur), le formulaire avant le live (hôte), « Prendre le mic »
+// et « Changer la musique » (hôte, pendant le live).
 
-export function RequestSheet({ visible, onClose, onSubmit }: { visible: boolean; onClose: () => void; onSubmit: (r: SlamRequest) => void }) {
-  const [title, setTitle] = useState('');
-  const [duration, setDuration] = useState<SlamDuration | null>(null);
-  const [mood, setMood] = useState<string | null>(null);
-  const [sound, setSound] = useState<Sound | null>(null);
-  const [lyrics, setLyrics] = useState('');
+export type OwnMusic = { url: string; name: string };
+export type Passage = {
+  kind: string | null;
+  duration: SlamDuration | null;
+  mood: string | null;
+  sound: Sound | null;
+  own: OwnMusic | null;
+  lyrics: string;
+};
+export const EMPTY_PASSAGE: Passage = { kind: null, duration: null, mood: null, sound: null, own: null, lyrics: '' };
+export const passageReady = (p: Passage, needKind = true) =>
+  (!needKind || !!p.kind) && p.duration !== null && p.mood !== null && (p.mood !== OWN_MOOD.id || !!p.own);
+/** Ce qui part dans Firestore pour la musique du passage */
+export const musicOf = (p: Passage) => ({
+  mood: p.mood ?? 'aucune',
+  melody: p.mood === OWN_MOOD.id ? (p.own?.name ?? null) : (p.sound?.name ?? null),
+  soundUrl: p.mood === OWN_MOOD.id ? (p.own?.url ?? null) : null,
+});
+
+// « Ma musique » : choisir un fichier audio sur le téléphone (module natif présent seulement dans les
+// versions de l'app construites après son ajout ; sinon l'option l'annonce pour la prochaine version)
+type Picker = typeof import('expo-document-picker');
+const docPicker: Picker | null = requireOptionalNativeModule('ExpoDocumentPicker') ? (require('expo-document-picker') as Picker) : null;
+export const ownMusicAvailable = !!docPicker;
+
+async function pickOwnMusic(onProgress: (r: number) => void): Promise<OwnMusic | null> {
+  const me = auth.currentUser?.uid;
+  if (!docPicker || !me) return null;
+  const res = await docPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
+  if (res.canceled || !res.assets?.[0]) return null;
+  const a = res.assets[0];
+  if (a.size && a.size > 20 * 1024 * 1024) throw new Error('trop-gros');
+  const ext = (a.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp3';
+  const type = a.mimeType && a.mimeType.startsWith('audio/') ? a.mimeType : 'audio/mpeg';
+  const url = await upload(`talk/${me}/${Date.now()}.${ext}`, a.uri, type, onProgress);
+  return { url, name: a.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Ma musique' };
+}
+
+export function PassageFields({
+  value,
+  onChange,
+  showKind = true,
+  showDuration = true,
+  showLyrics = true,
+  allowOwn = false,
+  active = true,
+}: {
+  value: Passage;
+  onChange: (p: Passage) => void;
+  showKind?: boolean;
+  showDuration?: boolean;
+  showLyrics?: boolean;
+  allowOwn?: boolean;
+  /** faux : on coupe l'aperçu (feuille fermée) */
+  active?: boolean;
+}) {
+  const p = value;
+  const set = (patch: Partial<Passage>) => onChange({ ...p, ...patch });
   // vraie écoute des mélodies (Zembo Sounds)
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [soon, setSoon] = useState<string | null>(null);
+  const [sending, setSending] = useState<number | null>(null);
+  const [ownError, setOwnError] = useState<string | null>(null);
   const stopPreview = () => {
     try {
       player.pause();
@@ -71,183 +129,285 @@ export function RequestSheet({ visible, onClose, onSubmit }: { visible: boolean;
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!visible) {
-      stopPreview();
+    if (!active) stopPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  const chooseOwn = async () => {
+    tap();
+    stopPreview();
+    setOwnError(null);
+    if (!ownMusicAvailable) {
+      setOwnError('« Ma musique » arrive avec la prochaine version de l’app. En attendant, choisis une mélodie Zembo.');
       return;
     }
-    setTitle('');
-    setLyrics('');
-    setDuration(null);
-    setMood(null);
-    setSound(null);
-  }, [visible]);
+    try {
+      setSending(0);
+      const own = await pickOwnMusic((r) => setSending(r));
+      if (own) set({ mood: OWN_MOOD.id, sound: null, own });
+    } catch (e) {
+      setOwnError((e as Error)?.message === 'trop-gros' ? 'Fichier trop lourd (20 Mo maximum).' : 'L’envoi de ta musique n’a pas marché. Vérifie ta connexion et réessaie.');
+    } finally {
+      setSending(null);
+    }
+  };
 
-  const tracks = soundsFor(mood, duration);
-  const noMusic = mood === 'aucune';
-  const ready = title.trim().length > 1 && duration !== null && mood !== null;
+  const tracks = soundsFor(p.mood, p.duration);
+  const noMusic = p.mood === 'aucune';
+  const isOwn = p.mood === OWN_MOOD.id;
+
+  return (
+    <View>
+      {showKind && (
+        <>
+          <Text style={styles.label}>TON PASSAGE</Text>
+          <View style={styles.wrap}>
+            {KINDS.map((k) => {
+              const on = p.kind === k.id;
+              return (
+                <Pressable
+                  key={k.id}
+                  onPress={() => {
+                    tap();
+                    set({ kind: k.id });
+                  }}
+                  style={[styles.chip, on && styles.chipOn]}
+                >
+                  <Text style={[styles.chipText, on && { color: '#1D1405' }]}>
+                    {k.emoji} {k.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      )}
+
+      {showDuration && (
+        <>
+          <Text style={styles.label}>DURÉE</Text>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {([1, 3] as SlamDuration[]).map((d) => {
+              const on = p.duration === d;
+              return (
+                <Pressable
+                  key={d}
+                  onPress={() => {
+                    tap();
+                    set({ duration: d, sound: null });
+                    stopPreview();
+                  }}
+                  style={[styles.durBtn, on && styles.durOn]}
+                >
+                  <Text style={[styles.durText, on && { color: '#1D1405' }]}>{d} MIN</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>Uniquement 1 ou 3 minutes — c'est la règle de la scène.</Text>
+        </>
+      )}
+
+      <Text style={styles.label}>MUSIQUE</Text>
+      <View style={styles.wrap}>
+        {MOODS.map((m) => {
+          const on = p.mood === m.id;
+          return (
+            <Pressable
+              key={m.id}
+              onPress={() => {
+                tap();
+                set({ mood: m.id, sound: null });
+                stopPreview();
+              }}
+              style={[styles.chip, on && styles.chipOn]}
+            >
+              <Text style={[styles.chipText, on && { color: '#1D1405' }]}>
+                {m.emoji} {m.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+        {allowOwn && (
+          <Pressable onPress={() => void chooseOwn()} style={[styles.chip, isOwn && styles.chipOn]} disabled={sending !== null}>
+            <Text style={[styles.chipText, isOwn && { color: '#1D1405' }]}>
+              {OWN_MOOD.emoji} {sending !== null ? `Envoi… ${Math.round(sending * 100)} %` : OWN_MOOD.label}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+      {allowOwn && (
+        <Text style={styles.hint}>
+          {isOwn && p.own ? `🎵 ${p.own.name} · prête, tout le live l’entendra.` : '📁 Ma musique : un fichier audio de ton téléphone, dont tu as les droits.'}
+        </Text>
+      )}
+      {!!ownError && <Text style={[styles.hint, { color: '#F7A49B' }]}>{ownError}</Text>}
+
+      {!noMusic && !isOwn && !p.duration && p.mood && <Text style={styles.hint}>Choisis d’abord la durée pour voir les morceaux.</Text>}
+      {!noMusic && !isOwn && tracks.length > 0 && (
+        <>
+          <Text style={styles.label}>
+            INSTRUMENTALES {moodOf(p.mood!).label.toUpperCase()} · {p.duration} MIN
+          </Text>
+          <Text style={[styles.hint, { marginTop: -2, marginBottom: 8 }]}>Écoute les aperçus, puis touche un morceau pour le choisir.</Text>
+          <View style={{ gap: 8 }}>
+            {tracks.map((s) => {
+              const on = p.sound?.id === s.id;
+              const cur = previewId === s.id;
+              const playing = cur && status.playing;
+              const len = status.duration || 1;
+              return (
+                <View key={s.id} style={[styles.track, on && styles.trackOn]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Pressable
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                      onPress={() => {
+                        tap();
+                        set({ sound: on ? null : s });
+                      }}
+                    >
+                      <View style={[styles.check, on && { backgroundColor: colors.gold, borderColor: colors.gold }]}>
+                        {on && <Ionicons name="checkmark" size={12} color="#1D1405" />}
+                      </View>
+                      <View>
+                        <Text style={styles.trackName}>{s.name}</Text>
+                        <Text style={styles.trackSub}>
+                          {moodOf(s.mood).emoji} {moodOf(s.mood).label} · {s.duration === 1 ? '1:00' : '3:00'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        tap();
+                        togglePreview(s);
+                      }}
+                      style={[styles.previewBtn, cur && { backgroundColor: colors.gold }, !s.file && { opacity: 0.55 }]}
+                    >
+                      <Ionicons name={!s.file ? 'time-outline' : playing ? 'pause' : 'play'} size={12} color={cur ? '#1D1405' : colors.text} />
+                      <Text style={[styles.previewText, cur && { color: '#1D1405' }]}>
+                        {soon === s.id ? 'Bientôt' : !s.file ? 'Bientôt' : playing ? 'lecture…' : cur ? 'reprendre' : 'Aperçu'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {cur && (
+                    <View style={{ marginTop: 8 }}>
+                      <View style={styles.bar}>
+                        <View style={[styles.barFill, { width: `${Math.min(1, status.currentTime / len) * 100}%` }]} />
+                      </View>
+                      <Text style={styles.trackSub}>
+                        🎧 {mmss(status.currentTime)} / {mmss(status.duration)} · aperçu
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        </>
+      )}
+      {noMusic && <Text style={[styles.hint, { marginTop: 10 }]}>A cappella — aucune musique ne sera lancée.</Text>}
+
+      {showLyrics && (
+        <>
+          <Text style={styles.label}>TON TEXTE POUR LE KARAOKÉ (FACULTATIF)</Text>
+          <TextInput
+            value={p.lyrics}
+            onChangeText={(v) => set({ lyrics: v.slice(0, 1500) })}
+            placeholder={'Colle ou écris ton texte ici, une ligne par vers…'}
+            placeholderTextColor={colors.textFaint}
+            multiline
+            style={[styles.input, styles.lyricsInput]}
+            selectionColor={colors.gold}
+          />
+          <Text style={styles.hint}>
+            {p.lyrics.trim()
+              ? `📝 ${p.lyrics.trim().split('\n').filter((l) => l.trim()).length} lignes · affichées en grand pour tout le live, les mots s’allument dès que la musique commence.`
+              : '🎙 Sans texte, tes paroles seront sous-titrées en direct à l’écran.'}
+          </Text>
+        </>
+      )}
+    </View>
+  );
+}
+
+// ── Demander le mic (spectateur), Prendre le mic (hôte), Changer la musique (hôte, pendant un passage) ──
+export type SlamRequest = Passage & { title: string };
+type SheetMode = 'request' | 'host' | 'music';
+const SHEET: Record<SheetMode, { title: string; cta: string; icon: keyof typeof Ionicons.glyphMap }> = {
+  request: { title: 'Demander le mic', cta: 'Envoyer ma demande', icon: 'mic' },
+  host: { title: 'Prendre le mic', cta: 'Je prends le mic', icon: 'mic' },
+  music: { title: 'Changer la musique', cta: 'Lancer cette musique', icon: 'musical-notes' },
+};
+
+export function RequestSheet({
+  visible,
+  onClose,
+  onSubmit,
+  mode = 'request',
+  duration,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (r: SlamRequest) => void;
+  mode?: SheetMode;
+  /** « Changer la musique » : la durée du passage en cours */
+  duration?: SlamDuration;
+}) {
+  const [title, setTitle] = useState('');
+  const [p, setP] = useState<Passage>(EMPTY_PASSAGE);
+  const music = mode === 'music';
+  useEffect(() => {
+    if (!visible) return;
+    setTitle('');
+    setP({ ...EMPTY_PASSAGE, duration: music ? (duration ?? 3) : null });
+  }, [visible, music, duration]);
+
+  const ready = (music || title.trim().length > 1) && passageReady(p, !music);
+  const cfg = SHEET[mode];
 
   return (
     <BottomSheet visible={visible} onClose={onClose} tall>
       <View style={styles.headRow}>
-        <Text style={styles.sheetTitle}>Demander le mic</Text>
+        <Text style={styles.sheetTitle}>{cfg.title}</Text>
         <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
           <Ionicons name="close" size={16} color={colors.text} />
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Text style={styles.label}>TITRE DE TON PASSAGE</Text>
-        <TextInput
-          value={title}
-          onChangeText={(v) => setTitle(v.slice(0, 48))}
-          placeholder="Ex. : J'ai appris à me choisir"
-          placeholderTextColor={colors.textFaint}
-          style={styles.input}
-          selectionColor={colors.gold}
-        />
-        <Text style={styles.counter}>{title.length}/48</Text>
-
-        <Text style={styles.label}>TON TEXTE (FACULTATIF)</Text>
-        <TextInput
-          value={lyrics}
-          onChangeText={(v) => setLyrics(v.slice(0, 1500))}
-          placeholder={'Colle ou écris ton texte ici, une ligne par vers…'}
-          placeholderTextColor={colors.textFaint}
-          multiline
-          style={[styles.input, styles.lyricsInput]}
-          selectionColor={colors.gold}
-        />
-        <Text style={styles.hint}>
-          {lyrics.trim()
-            ? `📝 ${lyrics.trim().split('\n').filter((l) => l.trim()).length} lignes · ton texte s'affichera en grand pendant ton passage, façon karaoké.`
-            : '🎙 Sans texte, tes paroles seront sous-titrées en direct à l’écran.'}
-        </Text>
-
-        <Text style={styles.label}>DURÉE</Text>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {([1, 3] as SlamDuration[]).map((d) => {
-            const on = duration === d;
-            return (
-              <Pressable
-                key={d}
-                onPress={() => {
-                  tap();
-                  setDuration(d);
-                  setSound(null);
-                  stopPreview();
-                }}
-                style={[styles.durBtn, on && styles.durOn]}
-              >
-                <Text style={[styles.durText, on && { color: '#1D1405' }]}>{d} MIN</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={styles.hint}>Uniquement 1 ou 3 minutes — c'est la règle de la scène.</Text>
-
-        <Text style={styles.label}>AMBIANCE MUSICALE</Text>
-        <View style={styles.wrap}>
-          {MOODS.map((m) => {
-            const on = mood === m.id;
-            return (
-              <Pressable
-                key={m.id}
-                onPress={() => {
-                  tap();
-                  setMood(m.id);
-                  setSound(null);
-                  stopPreview();
-                }}
-                style={[styles.chip, on && styles.chipOn]}
-              >
-                <Text style={[styles.chipText, on && { color: '#1D1405' }]}>
-                  {m.emoji} {m.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {!noMusic && tracks.length > 0 && (
+        {!music && (
           <>
-            <Text style={styles.label}>
-              INSTRUMENTALES {moodOf(mood!).label.toUpperCase()} · {duration} MIN
-            </Text>
-            <Text style={[styles.hint, { marginTop: -2, marginBottom: 8 }]}>Écoute les aperçus, puis touche un morceau pour le choisir.</Text>
-            <View style={{ gap: 8 }}>
-              {tracks.map((s) => {
-                const on = sound?.id === s.id;
-                const cur = previewId === s.id;
-                const playing = cur && status.playing;
-                const len = status.duration || 1;
-                return (
-                  <View key={s.id} style={[styles.track, on && styles.trackOn]}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                      <Pressable
-                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                        onPress={() => {
-                          tap();
-                          setSound(on ? null : s);
-                        }}
-                      >
-                        <View style={[styles.check, on && { backgroundColor: colors.gold, borderColor: colors.gold }]}>
-                          {on && <Ionicons name="checkmark" size={12} color="#1D1405" />}
-                        </View>
-                        <View>
-                          <Text style={styles.trackName}>{s.name}</Text>
-                          <Text style={styles.trackSub}>
-                            {moodOf(s.mood).emoji} {moodOf(s.mood).label} · {s.duration === 1 ? '1:00' : '3:00'}
-                          </Text>
-                        </View>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          tap();
-                          togglePreview(s);
-                        }}
-                        style={[styles.previewBtn, cur && { backgroundColor: colors.gold }, !s.file && { opacity: 0.55 }]}
-                      >
-                        <Ionicons name={!s.file ? 'time-outline' : playing ? 'pause' : 'play'} size={12} color={cur ? '#1D1405' : colors.text} />
-                        <Text style={[styles.previewText, cur && { color: '#1D1405' }]}>
-                          {soon === s.id ? 'Bientôt' : !s.file ? 'Bientôt' : playing ? 'lecture…' : cur ? 'reprendre' : 'Aperçu'}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    {cur && (
-                      <View style={{ marginTop: 8 }}>
-                        <View style={styles.bar}>
-                          <View style={[styles.barFill, { width: `${Math.min(1, status.currentTime / len) * 100}%` }]} />
-                        </View>
-                        <Text style={styles.trackSub}>
-                          🎧 {mmss(status.currentTime)} / {mmss(status.duration)} · aperçu
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
+            <Text style={styles.label}>TITRE DE TON PASSAGE</Text>
+            <TextInput
+              value={title}
+              onChangeText={(v) => setTitle(v.slice(0, 48))}
+              placeholder="Ex. : J'ai appris à me choisir"
+              placeholderTextColor={colors.textFaint}
+              style={styles.input}
+              selectionColor={colors.gold}
+            />
+            <Text style={styles.counter}>{title.length}/48</Text>
           </>
         )}
-        {noMusic && <Text style={[styles.hint, { marginTop: 10 }]}>Tu passeras a cappella — aucune mélodie ne sera lancée.</Text>}
+        {music && <Text style={styles.hint}>La nouvelle musique part tout de suite chez tout le monde ; le chrono continue.</Text>}
+        <PassageFields value={p} onChange={setP} showKind={!music} showDuration={!music} showLyrics={!music} allowOwn={mode !== 'request'} active={visible} />
 
         <Pressable
           disabled={!ready}
           onPress={() => {
             tap();
-            stopPreview();
-            onSubmit({ title: title.trim(), duration: duration!, mood: mood!, sound, lyrics: lyrics.trim() || undefined });
+            onSubmit({ ...p, title: title.trim(), lyrics: p.lyrics.trim() });
           }}
           style={{ marginTop: 18 }}
         >
           {ready ? (
             <LinearGradient colors={goldGradient} style={styles.cta}>
-              <Ionicons name="mic" size={16} color="#1D1405" />
-              <Text style={styles.ctaText}>Envoyer ma demande</Text>
+              <Ionicons name={cfg.icon} size={16} color="#1D1405" />
+              <Text style={styles.ctaText}>{cfg.cta}</Text>
             </LinearGradient>
           ) : (
             <View style={[styles.cta, { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
-              <Ionicons name="mic" size={16} color={colors.textFaint} />
-              <Text style={[styles.ctaText, { color: colors.textFaint }]}>Envoyer ma demande</Text>
+              <Ionicons name={cfg.icon} size={16} color={colors.textFaint} />
+              <Text style={[styles.ctaText, { color: colors.textFaint }]}>{cfg.cta}</Text>
             </View>
           )}
         </Pressable>

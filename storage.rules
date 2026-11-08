@@ -25,6 +25,15 @@ service firebase.storage {
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
 
+    // Musique envoyée par l'hôte d'un Mic d'Or Thérapie : talk/{uid}/{fichier}
+    // Écoutée par les membres connectés du live ; seul le propriétaire envoie ou supprime les siennes.
+    match /talk/{uid}/{file} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.contentType.matches('audio/.*') && request.resource.size < 20 * 1024 * 1024;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
     // Tout le reste est fermé
     match /{allPaths=**} {
       allow read, write: if false;

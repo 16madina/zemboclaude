@@ -22,7 +22,9 @@ import { colors, goldGradient } from '../theme';
 import { SLAM_STAGE, TINTS, fmtDur, moodOf, type Slot } from './slamData';
 import { LyricsPanel } from './LyricsPanel';
 import { melodyFile } from './melodies';
-import { QueueDrawer, RequestSheet, SlamActionSheet, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
+import { QueueDrawer, RequestSheet, SlamActionSheet, musicOf, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
+import { kindOf } from './slamData';
+import { showMenu } from '../lib/safety';
 import { Action, BottomCard, COUNTDOWN, CountNumber, FadeIn, GiftFly, TimerRing, slamStyles as styles } from './SlamTherapie';
 import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
@@ -102,6 +104,18 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const running = !!perf && !counting && left > 0;
   const imOnStage = !!perf && perf.uid === me;
 
+  // ── l'hôte passe en premier (ce qu'il a choisi dans le formulaire avant le live) ──
+  const firstDone = useRef(false);
+  useEffect(() => {
+    const ps = config?.passage;
+    if (!isHost || !ps || !stage.ready || firstDone.current || !me) return;
+    firstDone.current = true;
+    stage
+      .startPerf({ uid: me, pseudo, title: config.title, mood: ps.mood, sound: ps.sound, duration: ps.duration, lyrics: ps.lyrics, kind: ps.kind, soundUrl: ps.soundUrl }, COUNTDOWN)
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, stage.ready, me]);
+
   // ── merci à la fin d'un passage, puis (côté hôte) le suivant de la file ──
   const [thanks, setThanks] = useState<Perf | null>(null);
   const prevPerf = useRef<Perf | null>(null);
@@ -136,17 +150,19 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const [myMic, setMyMic] = useState(true);
   const publishing = isHost || imOnStage;
   // pendant un passage, le micro de l'hôte se coupe ; celui de la personne s'ouvre au top départ
-  const micOpen = myMic && (isHost ? !running : running);
+  const micOpen = myMic && (imOnStage ? running : isHost ? !running : false);
   const media = useLiveMedia(room, { publish: publishing, camera: myCam, mic: micOpen, name: pseudo });
   const performerCam = perf ? (imOnStage ? media.cameraOf('me') : media.cameraOf(perf.uid)) : null;
   const hostCam = isHost ? media.cameraOf('me') : media.cameraOf(stage.hostUid);
   const bigCam = perf ? performerCam : hostCam;
 
   // ── mélodie du passage, jouée chez chacun ──
-  const stageFile = perf ? melodyFile(perf.melody, perf.duration as 1 | 3) : undefined;
+  const zemboFile = perf && !perf.soundUrl ? melodyFile(perf.melody, perf.duration as 1 | 3) : undefined;
+  const stageFile: number | { uri: string } | undefined = perf?.soundUrl ? { uri: perf.soundUrl } : zemboFile;
+  const fileKey = perf?.soundUrl ?? (zemboFile !== undefined ? String(zemboFile) : undefined);
   const [musicOn, setMusicOn] = useState(true);
   const player = useAudioPlayer(null);
-  const fileRef = useRef<number | undefined>(undefined);
+  const fileRef = useRef<string | undefined>(undefined);
   const [flow, setFlow] = useState<'request' | 'confirm' | 'notice' | null>(null);
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -154,8 +170,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   useEffect(() => {
     const shouldPlay = !!stageFile && musicOn && running && !thanks && flow !== 'request';
     try {
-      if (fileRef.current !== stageFile) {
-        fileRef.current = stageFile;
+      if (fileRef.current !== fileKey) {
+        fileRef.current = fileKey;
         if (stageFile) {
           player.replace(stageFile);
           player.loop = true;
@@ -165,7 +181,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       if (shouldPlay) player.play();
       else player.pause();
     } catch {}
-  }, [player, stageFile, musicOn, running, thanks, flow]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player, fileKey, musicOn, running, thanks, flow]);
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 20);
@@ -245,9 +262,23 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
     );
   };
 
+  const [hostSheet, setHostSheet] = useState<'host' | 'music' | null>(null);
+  /** L'hôte reprend le mic lui-même (entre deux passages) */
+  const hostTakeMic = (r: SlamRequest) => {
+    setHostSheet(null);
+    const m = musicOf(r);
+    run(stage.startPerf({ uid: me, pseudo, title: r.title, mood: m.mood, sound: m.melody, soundUrl: m.soundUrl, duration: r.duration ?? 3, lyrics: r.lyrics || null, kind: r.kind }, COUNTDOWN));
+  };
+  /** L'hôte change la musique du passage en cours */
+  const hostChangeMusic = (r: SlamRequest) => {
+    setHostSheet(null);
+    run(stage.changeMusic(musicOf(r)));
+    setMusicOn(true);
+    showToast('🎵 Nouvelle musique lancée');
+  };
   const submitRequest = (r: SlamRequest) => {
     setFlow(null);
-    run(stage.request(pseudo, { title: r.title, mood: r.mood, sound: r.sound?.name ?? null, duration: r.duration, lyrics: r.lyrics ?? null }));
+    run(stage.request(pseudo, { title: r.title, mood: r.mood ?? 'aucune', sound: r.sound?.name ?? null, duration: r.duration ?? 3, lyrics: r.lyrics || null, kind: r.kind }));
     showToast("Demande envoyée à l'hôte…");
   };
   const startNow = (s: Slot) => {
@@ -364,20 +395,43 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       <View style={[styles.stageRow, { top: T + 92 }]} pointerEvents="box-none">
         <View style={{ flex: 1 }}>
           <View style={styles.onStage}>
-            <Text style={styles.onStageText}>{perf ? '🎤 SUR SCÈNE' : '✨ SCÈNE OUVERTE'}</Text>
+            <Text style={styles.onStageText}>
+              {perf ? `🎤 SUR SCÈNE${kindOf(perf.kind) ? ` · ${kindOf(perf.kind)!.label.toUpperCase()}` : ''}` : '✨ SCÈNE OUVERTE'}
+            </Text>
           </View>
           <Text style={styles.perfName}>{perfName}</Text>
           <Text style={styles.perfTitle} numberOfLines={2}>
-            {perf ? perf.title : isHost ? 'Accepte une demande pour lancer le premier passage' : 'Demande le mic pour passer sur scène'}
+            {perf ? perf.title : isHost ? 'Reprends le mic, ou accepte une demande pour faire monter quelqu’un' : 'Demande le mic pour passer sur scène'}
           </Text>
+          {!perf && isHost && !thanks && (
+            <Pressable
+              onPress={() => {
+                tap();
+                setHostSheet('host');
+              }}
+              style={{ alignSelf: 'flex-start', marginTop: 8 }}
+            >
+              <LinearGradient colors={goldGradient} style={takeMicStyle}>
+                <Ionicons name="mic" size={14} color="#1D1405" />
+                <Text style={takeMicText}>Prendre le mic</Text>
+              </LinearGradient>
+            </Pressable>
+          )}
           {perf && (
             <Pressable
               onPress={() => {
                 tap();
-                if (!perf.melody) return showToast('Sans musique — a cappella');
-                if (!stageFile) return showToast(`🎵 ${perf.melody} — morceau bientôt disponible`);
-                setMusicOn((m) => !m);
-                showToast(musicOn ? 'Musique coupée pour toi 🔇' : `🎵 ${perf.melody}`);
+                const mute = () => {
+                  if (!perf.melody) return showToast('Sans musique — a cappella');
+                  if (!stageFile) return showToast(`🎵 ${perf.melody} — morceau bientôt disponible`);
+                  setMusicOn((m) => !m);
+                  showToast(musicOn ? 'Musique coupée pour toi 🔇' : `🎵 ${perf.melody}`);
+                };
+                if (!isHost) return mute();
+                showMenu('Musique du passage', [
+                  { label: '🎵 Changer la musique', onPress: () => setHostSheet('music') },
+                  ...(stageFile ? [{ label: musicOn ? '🔇 Couper pour moi' : '🔊 Remettre pour moi', onPress: mute }] : []),
+                ]);
               }}
               style={styles.music}
             >
@@ -410,7 +464,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       </View>
 
       {/* vignette de l'hôte pendant un passage */}
-      {perf && (
+      {perf && perf.uid !== stage.hostUid && (
         <View style={[styles.pip, { top: T + 196, overflow: 'hidden' }]} pointerEvents="none">
           {hostCam ? (
             <View style={[styles.pipImg, { overflow: 'hidden' }]}>
@@ -509,7 +563,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           <Pressable
             onPress={() => {
               tap();
-              run(imOnStage ? stage.leave() : stage.endPerf());
+              run(imOnStage && !isHost ? stage.leave() : stage.endPerf());
             }}
             style={{ alignSelf: 'center', marginBottom: 8 }}
           >
@@ -625,6 +679,14 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       )}
 
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
+      <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />
+      <RequestSheet
+        visible={hostSheet === 'music'}
+        mode="music"
+        duration={perf?.duration === 1 ? 1 : 3}
+        onClose={() => setHostSheet(null)}
+        onSubmit={hostChangeMusic}
+      />
       <QueueDrawer
         visible={drawer}
         onClose={() => setDrawer(false)}
@@ -737,3 +799,5 @@ const micPill = {
 };
 const micPillOn = { backgroundColor: '#F3C24A', borderColor: '#F3C24A' };
 const micPillText = { color: colors.text, fontSize: 11.5, fontWeight: '800' as const };
+const takeMicStyle = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18 };
+const takeMicText = { color: '#1D1405', fontSize: 13, fontWeight: '900' as const };

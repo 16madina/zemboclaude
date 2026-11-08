@@ -220,7 +220,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
   };
   const submitRequest = (r: SlamRequest) => {
     seq.current += 1;
-    const slot: Slot = { id: 900 + seq.current, name: 'Deena', title: r.title, mood: r.mood, sound: r.sound?.name ?? null, duration: r.duration, me: true, lyrics: r.lyrics };
+    const slot: Slot = { id: 900 + seq.current, name: 'Deena', title: r.title, mood: r.mood ?? 'aucune', sound: r.sound?.name ?? null, duration: r.duration ?? 3, me: true, lyrics: r.lyrics || undefined };
     setRequests((q) => [slot, ...q]);
     setFlow(null);
     showToast("Demande envoyée à l'hôte…");

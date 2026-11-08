@@ -39,7 +39,14 @@ export const FORMAT_LABEL: Record<LiveFormat, string> = {
 /** Qui peut écrire dans le chat d'un live */
 export type CommentsMode = 'all' | 'followers' | 'none';
 /** Ce que l'hôte remplit avant de lancer un Talk Show (titre, description, commentaires, règles) */
-export type TalkConfig = { title: string; description: string; comments: CommentsMode; rules: string };
+export type TalkConfig = {
+  title: string;
+  description: string;
+  comments: CommentsMode;
+  rules: string;
+  /** Mic d'Or Thérapie : l'hôte passe en premier, avec son genre, sa durée, sa musique et son texte */
+  passage?: { kind: string; duration: 1 | 3; mood: string; sound: string | null; soundUrl: string | null; lyrics: string | null };
+};
 export const DEFAULT_RULES = 'Respect • Pas de jugement • Bonne vibe uniquement ! ✨';
 
 export type OnAirLive = {

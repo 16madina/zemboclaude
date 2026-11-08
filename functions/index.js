@@ -533,6 +533,11 @@ async function wipeAccount(uid) {
     .bucket()
     .deleteFiles({ prefix: `posts/${uid}/` })
     .catch((err) => console.warn('storage', err.message));
+  // musiques envoyées pour Mic d'Or Thérapie
+  await getStorage()
+    .bucket()
+    .deleteFiles({ prefix: `talk/${uid}/` })
+    .catch((err) => console.warn('storage', err.message));
 
   // son live en cours
   await Promise.all(Object.keys(FORMAT_LABEL).map((f) => del(db.doc(`onAir/${f}-${uid}`))));

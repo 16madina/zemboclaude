@@ -7,7 +7,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { DEFAULT_RULES, type CommentsMode, type TalkConfig } from '../live/onair';
 import { filterText } from '../lib/moderation';
-import { tap } from './SlamSheets';
+import { EMPTY_PASSAGE, PassageFields, musicOf, passageReady, tap, type Passage } from './SlamSheets';
+import { kindOf, moodOf } from './slamData';
 import type { TalkFormat } from './TalkShowPicker';
 
 // Avant de lancer un Talk Show (repris de zembolounge : TalkShowConfig + TalkShowPreview)
@@ -57,6 +58,9 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
   const [step, setStep] = useState<1 | 2>(1);
   const [c, setC] = useState<TalkConfig>(EMPTY);
   const [rulesOpen, setRulesOpen] = useState(false);
+  // Mic d'Or : l'hôte passe en premier (genre, durée, musique, texte du karaoké)
+  const slam = format === 'slam';
+  const [passage, setPassage] = useState<Passage>(EMPTY_PASSAGE);
   const set = (patch: Partial<TalkConfig>) => setC((x) => ({ ...x, ...patch }));
 
   // on reprend ce que l'hôte avait rempli la dernière fois pour ce format
@@ -66,7 +70,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
       .catch(() => {});
   }, [format]);
 
-  const ready = c.title.trim().length >= 3;
+  const ready = c.title.trim().length >= 3 && (!slam || passageReady(passage));
   const launch = () => {
     tap();
     const clean: TalkConfig = {
@@ -76,7 +80,23 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
       rules: filterText(c.rules.trim() || DEFAULT_RULES).slice(0, 200),
     };
     AsyncStorage.setItem(KEY(format), JSON.stringify(clean)).catch(() => {});
-    onStart(format, clean);
+    const m = musicOf(passage);
+    onStart(
+      format,
+      slam
+        ? {
+            ...clean,
+            passage: {
+              kind: passage.kind ?? 'slam',
+              duration: passage.duration ?? 3,
+              mood: m.mood,
+              sound: m.melody,
+              soundUrl: m.soundUrl,
+              lyrics: filterText(passage.lyrics.trim()).slice(0, 1500) || null,
+            },
+          }
+        : clean,
+    );
   };
 
   return (
@@ -126,7 +146,14 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
             <Text style={styles.counter}>{c.title.length}/80 · affiché sur l’accueil et en haut du live</Text>
           </Section>
 
-          <Section n={2} title="Description (facultatif)">
+          {slam && (
+            <Section n={2} title="Ton passage : tu ouvres la scène *">
+              <Text style={styles.passageHint}>Choisis ce que tu vas faire, ta musique et ton texte. Ton passage commence dès le lancement du live.</Text>
+              <PassageFields value={passage} onChange={setPassage} allowOwn />
+            </Section>
+          )}
+
+          <Section n={slam ? 3 : 2} title="Description (facultatif)">
             <TextInput
               value={c.description}
               onChangeText={(v) => set({ description: v })}
@@ -140,7 +167,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
             <Text style={styles.counter}>{c.description.length}/300</Text>
           </Section>
 
-          <Section n={3} title="Qui peut commenter ?">
+          <Section n={slam ? 4 : 3} title="Qui peut commenter ?">
             <View style={styles.pills}>
               {COMMENTS.map((o) => {
                 const on = c.comments === o.id;
@@ -162,7 +189,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
             </View>
           </Section>
 
-          <Section n={4} title="Règles du live (facultatif)">
+          <Section n={slam ? 5 : 4} title="Règles du live (facultatif)">
             {rulesOpen ? (
               <TextInput
                 value={c.rules}
@@ -207,6 +234,27 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
           </View>
           <Recap icon="chatbubbles-outline" label="Commentaires" value={COMMENTS_LABEL[c.comments]} onPress={() => setStep(1)} />
           <Recap icon="document-text-outline" label="Règles" value={c.rules.trim() || DEFAULT_RULES} onPress={() => setStep(1)} />
+          {slam && (
+            <>
+              <Recap
+                icon="mic-outline"
+                label="Ton passage"
+                value={`${kindOf(passage.kind)?.label ?? ''} · ${passage.duration ?? 3} min`}
+                onPress={() => setStep(1)}
+              />
+              <Recap
+                icon="musical-notes-outline"
+                label="Musique"
+                value={
+                  passage.mood === 'aucune'
+                    ? 'A cappella'
+                    : `${moodOf(passage.mood ?? 'piano').emoji} ${musicOf(passage).melody ?? moodOf(passage.mood ?? 'piano').label}`
+                }
+                onPress={() => setStep(1)}
+              />
+              <Recap icon="text-outline" label="Karaoké" value={passage.lyrics.trim() ? 'Texte prêt' : 'Sous-titres en direct'} onPress={() => setStep(1)} />
+            </>
+          )}
           <Recap icon="globe-outline" label="Visibilité" value="Public · gratuit" />
           <View style={styles.notice}>
             <Ionicons name="shield-checkmark" size={18} color={GOLD} />
@@ -255,7 +303,11 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
             </Pressable>
           </>
         )}
-        {step === 1 && !ready && <Text style={styles.hint}>Donne un titre à ton live (3 caractères minimum).</Text>}
+        {step === 1 && !ready && (
+          <Text style={styles.hint}>
+            {c.title.trim().length < 3 ? 'Donne un titre à ton live (3 caractères minimum).' : 'Choisis ton passage, ta durée et ta musique.'}
+          </Text>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -390,4 +442,5 @@ const styles = StyleSheet.create({
   },
   editText: { color: colors.text, fontSize: 14, fontWeight: '800' },
   hint: { color: colors.textFaint, fontSize: 12, textAlign: 'center' },
+  passageHint: { color: colors.textDim, fontSize: 12.5, lineHeight: 18, marginTop: -2 },
 });

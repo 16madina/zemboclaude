@@ -32,7 +32,17 @@ export const soundsFor = (mood: string | null, duration: SlamDuration | null): S
     file: m.file,
   }));
 };
-export const moodOf = (id: string): Mood => MOODS.find((m) => m.id === id) ?? MOODS[0];
+/** Musique envoyée par la personne elle-même (fichier de son téléphone) */
+export const OWN_MOOD: Mood = { id: 'perso', label: 'Ma musique', emoji: '📁' };
+export const moodOf = (id: string): Mood => (id === OWN_MOOD.id ? OWN_MOOD : (MOODS.find((m) => m.id === id) ?? MOODS[0]));
+
+/** Le genre du passage dans Mic d'Or Thérapie */
+export const KINDS = [
+  { id: 'slam', label: 'Slam', emoji: '🎤' },
+  { id: 'poesie', label: 'Poésie', emoji: '🪶' },
+  { id: 'impro', label: 'Improvisation', emoji: '⚡' },
+] as const;
+export const kindOf = (id: string | null | undefined) => KINDS.find((k) => k.id === id);
 export const fmtDur = (d: SlamDuration) => (d === 1 ? '01:00' : '03:00');
 
 export type Slot = {

@@ -37,10 +37,24 @@ export type Perf = {
   startAt: number;
   /** micro de studio Zembo affiché devant la personne (faux = retiré par elle ou par l'hôte) */
   micFx?: boolean;
+  /** slam, poésie ou improvisation */
+  kind?: string | null;
+  /** musique envoyée par l'hôte (fichier dans le stockage), à la place d'une mélodie Zembo */
+  soundUrl?: string | null;
 };
 
 /** Une personne dans la file d'attente de Mic d'Or Thérapie */
-export type QueueSlot = { uid: string; pseudo: string; title: string; mood: string; sound: string | null; duration: 1 | 3; lyrics?: string | null };
+export type QueueSlot = {
+  uid: string;
+  pseudo: string;
+  title: string;
+  mood: string;
+  sound: string | null;
+  duration: 1 | 3;
+  lyrics?: string | null;
+  kind?: string | null;
+  soundUrl?: string | null;
+};
 
 type LiveDoc = {
   queue?: QueueSlot[];
@@ -228,8 +242,24 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
   /** Le passage commence (après le décompte) : la personne monte sur scène avec caméra et micro */
   const startPerf = async (s: QueueSlot, countdown: number) => {
     if (!room) return;
-    const perf: Perf = { uid: s.uid, pseudo: s.pseudo, title: s.title, mood: s.mood, melody: s.sound, lyrics: s.lyrics ?? null, duration: s.duration, startAt: Date.now() + countdown * 1000 };
+    const perf: Perf = {
+      uid: s.uid,
+      pseudo: s.pseudo,
+      title: s.title,
+      mood: s.mood,
+      melody: s.sound,
+      lyrics: s.lyrics ?? null,
+      duration: s.duration,
+      kind: s.kind ?? null,
+      soundUrl: s.soundUrl ?? null,
+      startAt: Date.now() + countdown * 1000,
+    };
     await updateDoc(ref(), { perf, stage: [s.uid], queue: queue.filter((x) => x.uid !== s.uid), [`names.${s.uid}`]: s.pseudo });
+  };
+  /** L'hôte change la musique du passage en cours (sans toucher au chrono) */
+  const changeMusic = async (m: { mood: string; melody: string | null; soundUrl: string | null }) => {
+    if (!room) return;
+    await updateDoc(ref(), { 'perf.mood': m.mood, 'perf.melody': m.melody, 'perf.soundUrl': m.soundUrl });
   };
   /** Afficher ou retirer le micro Zembo devant la personne au mic (elle-même ou l'hôte) */
   const setMicFx = async (on: boolean) => {
@@ -256,6 +286,7 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
 
   return {
     setMicFx,
+    changeMusic,
     ready: opts.host ? ready : !!live,
     hands,
     raiseHand,
