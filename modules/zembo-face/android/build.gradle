@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.zemboface'
+version = '0.1.0'
+
+expoModule {
+  v2 true
+}
+
+android {
+  namespace "expo.modules.zemboface"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // la caméra du live (LiveKit) : on s'inscrit comme lecteur d'images
+  implementation project(':livekit_react-native-webrtc')
+  // détection du visage de Google (modèle inclus dans l'app : marche sans les services Google Play)
+  implementation 'com.google.mlkit:face-detection:16.1.7'
+}

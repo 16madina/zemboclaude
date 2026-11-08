@@ -35,6 +35,7 @@ import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, u
 import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
+import { useMicSpot } from './micTracking';
 import { filterText } from '../lib/moderation';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
@@ -305,6 +306,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const ss = String(left % 60).padStart(2, '0');
   const perfName = perf?.pseudo || hostName;
   const micFx = !!perf && perf.micFx !== false;
+  // le micro suit la personne au mic (son téléphone trouve son visage et envoie la place à tout le live)
+  const micSpot = useMicSpot(media, { tracking: imOnStage && micFx, performer: perf?.uid ?? null, mirror: media.facing === 'user' });
   const canMicFx = !!perf && (imOnStage || isHost);
   const toggleMicFx = () => {
     tap();
@@ -331,7 +334,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       <LinearGradient colors={['rgba(0,0,0,0.75)', 'rgba(0,0,0,0.05)']} style={[styles.shade, { top: 0, height: 260 }]} />
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.92)']} style={[styles.shade, { bottom: 0, height: 420 }]} />
       {/* micro de studio Zembo devant la personne au mic (vu par tout le monde) */}
-      <StageMic visible={micFx} />
+      <StageMic visible={micFx} spot={micSpot} />
       <Pressable style={StyleSheet.absoluteFill} onPress={onSceneTap} />
       {hearts.map((h) => (
         <Animated.Text

@@ -1,0 +1,8 @@
+{
+  "name": "zembo-face",
+  "version": "0.1.0",
+  "description": "Suivi du visage pour le micro Zembo de Mic d'Or Thérapie (lit les images de la caméra du live)",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "private": true
+}

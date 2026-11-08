@@ -60,6 +60,8 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const roomRef = useRef<Room | null>(null);
   const [, refresh] = useReducer((x: number) => x + 1, 0);
+  // petits messages entre téléphones du live (ex. place du micro Zembo), par sujet
+  const dataSubs = useRef(new Map<string, Set<(data: unknown, from: string) => void>>());
   const signedIn = !!auth.currentUser;
 
   useEffect(() => {
@@ -83,6 +85,17 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
       RoomEvent.ParticipantNameChanged,
     ];
     events.forEach((e) => r.on(e, refresh));
+    const onData = (payload: Uint8Array, participant?: Participant, _kind?: unknown, topic?: string) => {
+      const subs = topic ? dataSubs.current.get(topic) : undefined;
+      if (!subs?.size || !participant) return;
+      try {
+        const data = JSON.parse(new TextDecoder().decode(payload)) as unknown;
+        subs.forEach((cb) => cb(data, participant.identity));
+      } catch {
+        // message illisible : ignoré
+      }
+    };
+    r.on(RoomEvent.DataReceived, onData);
     setStatus('connecting');
     setError(null);
     (async () => {
@@ -120,6 +133,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return () => {
       alive = false;
       events.forEach((e) => r.off(e, refresh));
+      r.off(RoomEvent.DataReceived, onData);
       void r.disconnect();
       roomRef.current = null;
       if (audio) audioOff();
@@ -187,7 +201,43 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     }
   };
 
-  return { status, error, cameraOf, cameras, speakers, flipCamera, facing };
+  /** Pose un effet natif sur ma caméra (ex. « zemboFace » : suivi du visage), ou les retire tous (null) */
+  const setCameraEffect = (name: string | null) => {
+    const r = roomRef.current;
+    if (!lk || !r || status !== 'on') return false;
+    const track = r.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track;
+    const native = track?.mediaStreamTrack as unknown as { _setVideoEffects?: (names: string[]) => void } | undefined;
+    if (!native?._setVideoEffects) return false;
+    try {
+      native._setVideoEffects(name ? [name] : []);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Identifiant de ma caméra en cours (change quand elle redémarre : il faut alors remettre l'effet) */
+  const myCameraId = (() => {
+    const r = roomRef.current;
+    if (!lk || !r || status !== 'on') return null;
+    return r.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track?.mediaStreamTrack?.id ?? null;
+  })();
+  /** Envoie un petit message à tout le live (rapide, sans garantie : pour des infos qui se renouvellent) */
+  const sendData = (topic: string, data: unknown) => {
+    const r = roomRef.current;
+    if (!r || status !== 'on') return;
+    r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(data)), { reliable: false, topic }).catch(() => {});
+  };
+  /** Écoute les messages d'un sujet ; renvoie de quoi arrêter */
+  const subscribeData = (topic: string, cb: (data: unknown, from: string) => void) => {
+    const map = dataSubs.current;
+    if (!map.has(topic)) map.set(topic, new Set());
+    map.get(topic)!.add(cb);
+    return () => {
+      map.get(topic)?.delete(cb);
+    };
+  };
+
+  return { status, error, cameraOf, cameras, speakers, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */
