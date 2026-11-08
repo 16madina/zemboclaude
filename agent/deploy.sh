@@ -24,16 +24,14 @@ read -rs "KEY?Clé Deepgram : "
 echo ""
 KEY="${KEY//[[:space:]]/}"
 KEY="${KEY#Token}"
-if [[ "$KEY" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}- || ( ${#KEY} -eq 32 && "$KEY" =~ ^[0-9a-fA-F]+$ ) ]]; then
-  echo "❌ Ceci est l'IDENTIFIANT de la clé (ou du projet), pas la clé secrète."
-  echo "   Dans Deepgram : API Keys → Create a New API Key → copie la longue clé affichée juste après la création."
-  exit 1
-fi
 # vérification directe auprès de Deepgram (la clé n'est jamais affichée)
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Token $KEY" https://api.deepgram.com/v1/projects)
 if [[ "$CODE" != "200" ]]; then
   echo "❌ Deepgram refuse cette clé (code $CODE, ${#KEY} caractères)."
-  echo "   Crée une nouvelle clé dans Deepgram (API Keys → Create a New API Key) et copie-la tout de suite avec le bouton Copy."
+  if [[ "$KEY" == *-* ]]; then
+    echo "   Elle contient des tirets : c'est sans doute l'identifiant de la clé ou du projet, pas la clé secrète."
+  fi
+  echo "   Crée une nouvelle clé (API Keys → Create a New API Key) et copie-la avec le bouton Copy de la fenêtre qui s'ouvre."
   exit 1
 fi
 echo "✓ Deepgram accepte la clé."
