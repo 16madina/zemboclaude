@@ -56,7 +56,12 @@ export type QueueSlot = {
   soundUrl?: string | null;
 };
 
+/** Qui peut monter : tout le monde (demandes), ou seulement les amis invités par l'hôte */
+export type Seating = { friends: boolean; invited: string[] };
+const OPEN: Seating = { friends: false, invited: [] };
+
 type LiveDoc = {
+  seating?: Seating;
   queue?: QueueSlot[];
   host?: string;
   stage?: string[];
@@ -73,7 +78,7 @@ const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : 0);
  * `slots` : nombre de places à côté de l'hôte (Table : places - 1, Micro Ouvert : 4, Mic d'Or : 1).
  * Côté hôte, la scène est remise à zéro à l'ouverture.
  */
-export function useStage(room: string | null, opts: { host: boolean; slots: number; pseudo?: string; capacity?: number }) {
+export function useStage(room: string | null, opts: { host: boolean; slots: number; pseudo?: string; capacity?: number; seating?: Seating }) {
   const me = auth.currentUser?.uid ?? '';
   const [live, setLive] = useState<LiveDoc | null>(null);
   const [requests, setRequests] = useState<StageRequest[]>([]);
@@ -104,6 +109,7 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
           capacity: opts.capacity ?? opts.slots + 1,
           perf: null,
           queue: [],
+          seating: opts.seating ?? OPEN,
           since: serverTimestamp(),
         },
         { merge: true },
@@ -115,6 +121,14 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
       .finally(() => setReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, opts.host, me]);
+
+  // l'hôte change qui peut monter (amis invités en plus, place réservée ouverte à tous…)
+  const seatingKey = opts.seating ? `${opts.seating.friends}|${opts.seating.invited.join(',')}` : '';
+  useEffect(() => {
+    if (!room || !opts.host || !ready || !opts.seating) return;
+    updateDoc(doc(db, 'lives', room), { seating: { friends: opts.seating.friends, invited: opts.seating.invited.slice(0, 20) } }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, opts.host, ready, seatingKey]);
 
   useEffect(() => {
     if (!room) return;
@@ -303,6 +317,9 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     names,
     muted,
     capacity: live?.capacity ?? opts.slots + 1,
+    seating: live?.seating ?? OPEN,
+    /** je peux demander à monter (table ou partie entre amis : seulement les invités) */
+    canRequest: !(live?.seating?.friends ?? false) || (live?.seating?.invited ?? []).includes(me),
     perf: live?.perf ?? null,
     requests,
     me,

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,9 +25,11 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
+import { Avatar } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
 import { BOTS, LEVEL_INFO } from './bots';
+import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
 import { LEVEL_LABEL, type Level } from './motdorEngine';
 import {
   LETTER_COUNT,
@@ -126,7 +128,8 @@ type Phase =
   | 'trainEnd'
   /** live réel : on attend de vrais joueurs avant de compléter avec des joueurs IA */
   | 'lobby';
-type Format = 'tournoi' | 'groupe' | 'training';
+/** tournoi = Groupe (jusqu'à 4, le dernier descend) ; duo = face-à-face ; training = Solo ; groupe = ancien championnat (masqué) */
+type Format = 'tournoi' | 'groupe' | 'training' | 'duo';
 type Standing = { p: Player; pts: number; game: number; wins: number };
 type TableEnd = {
   ranking: Player[];
@@ -216,7 +219,6 @@ const worldPlayer = (id: string, level: BotLevel): Player => {
 // quand l'hôte présente sans jouer, cette joueuse prend sa place sur scène
 const HOST_SEAT: Player = { id: 'v-sarah', name: 'Sarah', photo: faceOf('Sarah', 300), level: LEVELS[3], score: 0, last: 0 };
 /** Salle d'attente d'un vrai live : le temps laissé aux vrais joueurs pour prendre une place libre */
-const LOBBY_MS = 40_000;
 /** Les joueurs IA qui complètent les places restées libres */
 const botSeats = () => [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), HOST_SEAT];
 const ME: Player = { id: 'me', name: 'Toi', photo: DEENA_PHOTO, me: true, level: LEVELS[0], score: 0, last: 0 };
@@ -319,7 +321,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       ? [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), fresh(HOST_SEAT)]
       : [ME, worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2])],
   );
-  const [queue, setQueue] = useState<Player[]>(() => Array.from({ length: 4 }, newViewer));
+  const [queue, setQueue] = useState<Player[]>(() => (realHost || follower ? [] : Array.from({ length: 4 }, newViewer)));
   const [crowns, setCrowns] = useState<Crowns>({});
   const [manche, setManche] = useState(1);
   const [stageIdx, setStageIdx] = useState(0);
@@ -371,9 +373,27 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const tableEndAt = useRef(0);
   const group = format === 'groupe';
   const training = format === 'training';
+  const duo = format === 'duo';
+  /** nombre de joueurs sur scène */
+  const size = duo ? 2 : 4;
+  /** le duo joue directement la finale (à 2) */
+  const firstStage = duo ? STAGES.length - 1 : 0;
+  // les places à côté de l'hôte : un ami invité, ou ouverte à tous (null)
+  const [seatPlan, setSeatPlan] = useState<SeatPick[]>([]);
+  // demandes acceptées par l'hôte (uid), dans l'ordre : elles montent aux prochaines places
+  const [accepted, setAccepted] = useState<string[]>([]);
+  // les joueurs du début de la manche (ils remontent si personne d'autre n'est accepté)
+  const mancheStart = useRef<Player[]>([]);
   const [level, setLevel] = useState<Level>('difficile');
   const [trainBots, setTrainBots] = useState<Player[]>(() => pickBots('difficile'));
   const [hostPlays, setHostPlays] = useState(!preview); // l'hôte prend une des 4 places, ou présente sans jouer
+  // le formulaire : autant de places à choisir que de joueurs à côté de l'hôte
+  const planSlots = training || preview ? 0 : size - (hostPlays ? 1 : 0);
+  useEffect(() => {
+    if (follower || (phase !== 'mode' && phase !== 'level')) return;
+    setSeatPlan((pl) => (pl.length === planSlots ? pl : Array.from({ length: planSlots }, (_, i) => pl[i] ?? null)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planSlots, phase]);
   const [focus, setFocus] = useState<Player | null>(null);
   // vrai profil d'un vrai joueur (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
@@ -389,6 +409,20 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const meOnStage = stage.some((p) => p.me);
   const meQueued = queue.some((p) => p.me);
   const chooser = stage[(epreuve + stageIdx + letters.length) % stage.length];
+  // ── les places : réservées à un ami ou ouvertes ──
+  const toUid = (id: string) => (id === 'me' ? myUid : id);
+  const hostUidG = follower ? follow!.uid : myUid;
+  const planned = seatPlan.length > 0;
+  const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => toUid(x.uid));
+  const seatedUids = stage.map((p) => toUid(p.id));
+  const openTotal = planned ? seatPlan.filter((x) => !x).length : size - (hostPlays ? 1 : 0);
+  const openUsed = stage.filter((p) => toUid(p.id) !== hostUidG && !reservedUids.includes(toUid(p.id))).length;
+  const openFree = Math.max(0, openTotal - openUsed);
+  const reservedFree = seatPlan.map((x, i) => ({ x, i })).filter((r) => !!r.x && !seatedUids.includes(toUid(r.x.uid)));
+  const reservedForMe = reservedUids.includes(myUid);
+  /** je peux demander à jouer : il y a des places ouvertes, ou une place m'est réservée */
+  const canAsk = !planned || openTotal > 0 || reservedForMe;
+  const iAmAccepted = accepted.some((u) => toUid(u) === myUid);
   const nextChooser = letters.length + 1 < LETTER_COUNT ? stage[(epreuve + stageIdx + letters.length + 1) % stage.length] : null;
 
   // ── caméras et micros (LiveKit) : ta caméra est diffusée quand tu es sur scène,
@@ -406,7 +440,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
-  const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo });
+  // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
+  const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: planned && openTotal === 0, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     publish: follower ? !quiet && meOnStage && phase !== 'mode' : camReady && meOnStage && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
@@ -424,6 +459,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => chat.push(m.pseudo, m.text, false, m.uid),
   });
+  useSendSeatInvites(liveRoom, seatPlan, !!liveRoom && !training);
   // la modération Zembo a arrêté le live : on ferme
   useEffect(() => {
     if (onAir.stopped) onClose();
@@ -834,10 +870,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       answered: answeredKey ? answeredKey.split(',') : [],
       playStartAt: playStartRef.current,
       lobbyUntil,
+      plan: seatPlan,
+      accepted,
     };
     publishGame(liveRoom, { json: JSON.stringify(shareDeep(state, myUid, profile?.pseudo ?? 'Hôte')) }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil]);
+  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil, seatPlan, accepted]);
 
   // ── hôte : le choix voyelle/consonne et les réponses des vrais joueurs ──
   useMoves(liveRoom, (m) => {
@@ -859,16 +897,22 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useEffect(() => {
     if (!liveRoom) return;
     // une alerte pour chaque nouvelle demande (sinon elle passait inaperçue dans la file)
-    for (const r of freshRequests) {
+    // places toutes réservées à des amis : les autres ne peuvent pas demander
+    const allowed = freshRequests.filter((r) => !planned || openTotal > 0 || reservedUids.includes(r.uid));
+    for (const r of allowed) {
       if (seenRequests.current.has(r.uid)) continue;
       seenRequests.current.add(r.uid);
       void hx.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-      if (phase !== 'lobby') toast.show(`🙋 ${r.pseudo || 'Quelqu’un'} veut jouer : il montera à la prochaine place libre`);
+      if (reservedUids.includes(r.uid)) {
+        // l'ami invité arrive : il a déjà sa place
+        setAccepted((a) => (a.includes(r.uid) ? a : [...a, r.uid]));
+        if (phase !== 'lobby') toast.show(`💛 ${r.pseudo || 'Ton ami'} est arrivé : il monte à la prochaine manche`);
+      } else if (phase !== 'lobby') toast.show(`🙋 ${r.pseudo || 'Quelqu’un'} veut jouer · touche 🙋 pour accepter`);
     }
     setQueue((q) => {
-      const ids = new Set(freshRequests.map((r) => r.uid));
+      const ids = new Set(allowed.map((r) => r.uid));
       let next = q.filter((p) => !p.real || ids.has(p.id));
-      for (const r of freshRequests) {
+      for (const r of allowed) {
         if (next.some((p) => p.id === r.uid) || stage.some((p) => p.id === r.uid)) continue;
         next = [...next, { id: r.uid, name: r.pseudo || 'Invité', photo: '', level: LEVELS[0], score: 0, last: 0, real: true }];
         chat.push(r.pseudo || 'Invité', '🙋 demande à monter sur scène');
@@ -919,6 +963,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     if (g.level) setLevel(g.level);
     setSharedAnswered(g.answered ?? []);
     setLobbyUntil(g.lobbyUntil ?? 0);
+    setSeatPlan(g.plan ?? []);
+    setAccepted(g.accepted ?? []);
     playStartRef.current = g.playStartAt ?? 0;
     if (g.phase !== lastPhase.current) {
       // nouvelle épreuve : je repars d'une saisie vide
@@ -1090,10 +1136,30 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       setPhase('end');
       return;
     }
-    const q = [...queue];
-    while (q.length < 3) q.push(newViewer());
-    setOverlay({ who: winner, ranking, up: q.slice(0, 3) });
+    setOverlay({ who: winner, ranking, up: nextUp(winner) });
     setPhase('champion');
+  };
+
+  /**
+   * Qui monte à côté du gagnant pour la manche suivante.
+   * Vrai live : l'hôte s'il joue, puis les demandes qu'il a acceptées (dans l'ordre),
+   * puis les joueurs de la manche d'avant, puis l'ordinateur. Jamais un spectateur sans l'accord de l'hôte.
+   */
+  const nextUp = (winner: Player): Player[] => {
+    const n = size - 1;
+    if (!realHost) {
+      const q = [...queue];
+      while (q.length < n) q.push(newViewer());
+      return q.slice(0, n);
+    }
+    const up: Player[] = [];
+    const has = (id: string) => id === winner.id || up.some((p) => p.id === id);
+    const add = (p: Player | undefined) => p && !has(p.id) && up.length < n && up.push(p);
+    if (hostPlays) add(ME);
+    for (const id of accepted) add(queue.find((x) => x.id === id));
+    for (const p of mancheStart.current) add(p);
+    for (const b of botSeats()) add(b);
+    return up;
   };
 
   // élimination : le dernier descend, on passe au tour suivant
@@ -1119,12 +1185,14 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       const up = overlay.up!;
       const ids = up.map((p) => p.id);
       setStage([fresh(overlay.who), ...up.map(fresh)]);
+      mancheStart.current = [overlay.who, ...up];
       setQueue((q) => q.filter((p) => !ids.includes(p.id)));
+      setAccepted((a) => a.filter((id) => !ids.includes(id)));
       const reals = [overlay.who, ...up].filter((p) => p.real);
       if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
       if (up.some((p) => p.me)) toast.show('À toi ! Tu montes sur scène 🎤');
       setManche((m) => m + 1);
-      setStageIdx(0);
+      setStageIdx(firstStage);
       setEpreuve(0);
       setOverlay(null);
       setPhase('intro');
@@ -1138,14 +1206,15 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const startFromLobby = () => {
     const seats = stage.map(fresh);
     const bots = botSeats().filter((b) => !seats.some((x) => x.id === b.id));
-    while (seats.length < 4 && bots.length) seats.push(fresh(bots.shift()!));
+    while (seats.length < size && bots.length) seats.push(fresh(bots.shift()!));
+    mancheStart.current = seats;
     const reals = seats.filter((p) => p.real);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
-    const ia = 4 - reals.length - (hostPlays ? 1 : 0);
+    const ia = size - reals.length - (hostPlays ? 1 : 0);
     chat.push('Zembo', ia > 0 ? `🎮 La partie commence ! ${ia} place${ia > 1 ? 's' : ''} prise${ia > 1 ? 's' : ''} par des joueurs IA.` : '🎮 La partie commence !');
     setStage(seats);
     setLobbyUntil(0);
-    setStageIdx(0);
+    setStageIdx(firstStage);
     setEpreuve(0);
     setPhase('intro');
   };
@@ -1153,8 +1222,19 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useEffect(() => {
     if (phase !== 'lobby' || follower) return;
     const waiting = queue.filter((p) => p.real && !stage.some((x) => x.id === p.id));
-    if (!waiting.length || stage.length >= 4) return;
-    const add = waiting.slice(0, 4 - stage.length).map(fresh);
+    if (!waiting.length || stage.length >= size) return;
+    // un ami prend la place qui lui est réservée ; les autres, une place ouverte s'il en reste
+    let free = openFree;
+    const add: Player[] = [];
+    for (const p of waiting) {
+      if (stage.length + add.length >= size) break;
+      if (reservedUids.includes(p.id)) add.push(fresh(p));
+      else if (free > 0) {
+        free -= 1;
+        add.push(fresh(p));
+      }
+    }
+    if (!add.length) return;
     const next = [...stage, ...add];
     setStage(next);
     setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.id)));
@@ -1164,7 +1244,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   }, [phase, queue]);
   // toutes les places prises par de vrais joueurs : on commence sans attendre la fin du compte à rebours
   useEffect(() => {
-    if (phase !== 'lobby' || follower || stage.length < 4) return;
+    if (phase !== 'lobby' || follower || stage.length < size) return;
     const t = setTimeout(() => startFromLobby(), 3000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1175,22 +1255,20 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     const t = setInterval(() => setLobbyNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [phase]);
-  useEffect(() => {
-    if (phase === 'lobby' && !follower && lobbyUntil && lobbyNow >= lobbyUntil) startFromLobby();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lobbyNow]);
 
   const relaunch = () => {
-    const champ = overlay?.who;
-    const q = [...queue];
-    while (q.length < 3) q.push(newViewer());
-    const up = q.slice(0, 3);
+    const champ = overlay?.who ?? ME;
+    const up = nextUp(champ);
     const ids = up.map((p) => p.id);
-    setStage([fresh(champ ?? ME), ...up.map(fresh)]);
+    setStage([fresh(champ), ...up.map(fresh)]);
+    mancheStart.current = [champ, ...up];
     setQueue((cur) => cur.filter((p) => !ids.includes(p.id)));
+    setAccepted((a) => a.filter((id) => !ids.includes(id)));
+    const reals = [champ, ...up].filter((p) => p.real);
+    if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     setCrowns({});
     setManche(1);
-    setStageIdx(0);
+    setStageIdx(firstStage);
     setEpreuve(0);
     setOverlay(null);
     setPhase('intro');
@@ -1202,12 +1280,13 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     if (meOnStage) return toast.show('Tu es déjà sur scène 🎤');
     if (follower) {
       // je demande à l'hôte : il me fera monter quand une place se libère
+      if (!canAsk && !meQueued && st.role !== 'requested') return toast.show('Les places sont réservées aux amis de l’hôte. Regarde et commente !');
       if (meQueued || st.role === 'requested') {
         st.cancelRequest().catch(() => {});
         return toast.show('Tu as quitté la file');
       }
       st.request(profile?.pseudo ?? 'Invité').catch(() => {});
-      return toast.show('Demande envoyée 🙋 L’hôte te fera monter');
+      return toast.show(reservedForMe ? 'C’est noté 💛 Tu montes à la prochaine place' : 'Demande envoyée 🙋 L’hôte choisit qui monte');
     }
     if (meQueued) {
       setQueue((q) => q.filter((p) => !p.me));
@@ -1285,7 +1364,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   };
 
   // ── mise en page ──
-  const n = phase === 'lobby' ? 4 : stage.length;
+  const n = phase === 'lobby' ? size : stage.length;
   const card4 = (width - 24 - 3 * 8) / 4;
   const camW = (width - 24 - (n - 1) * 8) / n;
   const boardInner = width - 24 - 4 - 24;
@@ -1392,7 +1471,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             <View style={styles.sideRight}>
               <View style={styles.sidePill}>
                 <Text style={[styles.sideText, { color: GOLD, flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-                  {training ? '🎯' : group ? (isFinal ? 'Top 4' : `Table ${tableIdx + 1}/${tables.length || 1}`) : STAGE.label}
+                  {training ? '🎯' : group ? (isFinal ? 'Top 4' : `Table ${tableIdx + 1}/${tables.length || 1}`) : duo ? 'Duo' : STAGE.label}
                 </Text>
                 <View style={styles.dots}>
                   {STAGE.rounds.map((k, i) => (
@@ -1408,7 +1487,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
               <IntroText
                 epreuve={epreuve}
                 total={STAGE.rounds.length}
-                stageLabel={group ? (isFinal ? 'Grande finale' : `Ronde ${ronde} · Table ${tableIdx + 1}`) : STAGE.label}
+                stageLabel={group ? (isFinal ? 'Grande finale' : `Ronde ${ronde} · Table ${tableIdx + 1}`) : duo ? 'Duo' : STAGE.label}
                 kind={kind}
               />
             )}
@@ -1732,9 +1811,40 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             </Pressable>
           );
         })}
-        {/* salle d'attente : les places libres ; on touche pour monter jouer */}
+        {/* salle d'attente : les places réservées à un ami, puis les places ouvertes ; on touche pour monter jouer */}
         {phase === 'lobby' &&
-          Array.from({ length: Math.max(0, 4 - stage.length) }, (_, i) => (
+          reservedFree.map(({ x, i }) => {
+            const mine = toUid(x!.uid) === myUid;
+            return (
+              <Pressable
+                key={`ami-${i}`}
+                style={{ width: camW }}
+                onPress={() => {
+                  if (!follower) {
+                    return Alert.alert(`Place réservée à @${x!.pseudo}`, 'Il a reçu ton invitation. Tu veux plutôt ouvrir cette place à tout le monde ?', [
+                      { text: 'Garder', style: 'cancel' },
+                      { text: 'Ouvrir la place', onPress: () => setSeatPlan((pl) => pl.map((y, k) => (k === i ? null : y))) },
+                    ]);
+                  }
+                  if (!mine) return toast.show(`Place réservée à @${x!.pseudo}`);
+                  if (meOnStage || quiet) return;
+                  if (st.role === 'requested') return toast.show('Tu montes dans un instant…');
+                  tap();
+                  setJoinOpen(true);
+                }}
+              >
+                <View style={[styles.cam, styles.camFree, styles.camFriend, { height: card4 * 1.6 }]}>
+                  <Avatar uid={toUid(x!.uid)} name={x!.pseudo} size={Math.min(54, camW - 20)} />
+                  <Text style={styles.camFreeText} numberOfLines={1}>
+                    {mine ? (st.role === 'requested' ? 'Tu montes…' : 'Ta place') : `@${x!.pseudo}`}
+                  </Text>
+                  <Text style={styles.camFriendTag}>{mine ? 'Touche pour jouer' : '💛 Réservée'}</Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        {phase === 'lobby' &&
+          Array.from({ length: planned ? Math.min(openFree, Math.max(0, size - stage.length - reservedFree.length)) : Math.max(0, size - stage.length) }, (_, i) => (
             <Pressable
               key={`libre-${i}`}
               style={{ width: camW }}
@@ -1904,7 +2014,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           setFormat={(f) => {
             tap();
             setFormat(f);
+            // en duo, l'hôte joue toujours
+            if (f === 'duo') setHostPlays(true);
           }}
+          realHost={realHost}
+          seatPlan={seatPlan}
+          setSeatPlan={setSeatPlan}
           level={level}
           setLevel={(l) => {
             tap();
@@ -1916,7 +2031,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           players={
             format === 'training'
               ? [ME, ...trainBots]
-              : hostPlays
+              : format === 'duo'
+                ? [ME, worldPlayer('moussa', LEVELS[0])]
+                : hostPlays
                 ? [ME, worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2])]
                 : [
                     worldPlayer('moussa', LEVELS[0]),
@@ -1927,8 +2044,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           }
           onStart={() => {
             void hx.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            setStageIdx(0);
+            setStageIdx(firstStage);
             setEpreuve(0);
+            setAccepted([]);
             if (format === 'training') {
               setStage([fresh(ME), ...trainBots.map(fresh)]);
               setPhase('intro');
@@ -1939,32 +2057,54 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             if (realHost) {
               // vrai live : on attend de vrais joueurs avant de compléter avec des joueurs IA
               setStage(hostPlays ? [fresh(ME)] : []);
-              setLobbyUntil(Date.now() + LOBBY_MS);
-              setLobbyNow(Date.now());
+              setLobbyUntil(0);
               setPhase('lobby');
               return;
             }
-            setStage(
-              hostPlays
+            const start = duo
+              ? [fresh(ME), worldPlayer('moussa', LEVELS[0])]
+              : hostPlays
                 ? [fresh(ME), worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2])]
-                : [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), fresh(HOST_SEAT)],
-            );
+                : [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), fresh(HOST_SEAT)];
+            setStage(start);
+            mancheStart.current = start;
             setPhase('intro');
           }}
           onClose={onClose}
         />
       )}
-      {phase === 'lobby' && (
-        <View style={[styles.lobbyBanner, { top: T + 58 }]} pointerEvents="none">
+      {phase === 'lobby' && !quiet && (
+        <View style={[styles.lobbyBanner, { top: T + 58 }]} pointerEvents="box-none">
           <Text style={styles.lobbyBannerTitle}>
-            ⏳ En attente de joueurs · {Math.floor(Math.max(0, Math.ceil((lobbyUntil - lobbyNow) / 1000)) / 60)}:
-            {String(Math.max(0, Math.ceil((lobbyUntil - lobbyNow) / 1000)) % 60).padStart(2, '0')}
+            ⏳ En attente des joueurs · {Math.min(stage.length, size)}/{size}
           </Text>
           <Text style={styles.lobbyBannerSub}>
-            {follower && !meOnStage
-              ? 'Touche une place libre pour jouer. Les places restantes seront prises par des joueurs IA.'
-              : 'La partie commence bientôt. Les places restantes seront prises par des joueurs IA.'}
+            {!follower
+              ? stage.length < size
+                ? 'Tes amis invités et les spectateurs prennent leur place. Quand tu commences, les places vides sont prises par l’ordinateur.'
+                : 'Tout le monde est là, ça commence !'
+              : meOnStage
+                ? 'Tu es sur scène 🎤 La partie commence quand l’hôte est prêt.'
+                : reservedForMe
+                  ? 'Ta place t’attend 💛 Touche-la pour jouer.'
+                  : openFree > 0
+                    ? 'Touche une place libre pour jouer.'
+                    : 'Les places sont réservées aux amis de l’hôte. Regarde et commente !'}
           </Text>
+          {!follower && stage.length < size && (
+            <Pressable
+              onPress={() => {
+                tap();
+                startFromLobby();
+              }}
+              style={{ marginTop: 10, alignSelf: 'stretch' }}
+            >
+              <LinearGradient colors={goldGradient} style={styles.lobbyGo}>
+                <Ionicons name="play" size={16} color={INK} />
+                <Text style={styles.lobbyGoText}>Commencer maintenant</Text>
+              </LinearGradient>
+            </Pressable>
+          )}
         </View>
       )}
       {phase === 'trainEnd' && overlay && (
@@ -2021,7 +2161,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       )}
       {phase === 'elim' && overlay && <ElimCard o={overlay} top={T + 150} />}
       {phase === 'champion' && overlay && <ChampionCard o={overlay} manche={manche} crowns={crowns} top={T + 130} />}
-      {phase === 'end' && overlay && <EndCard o={overlay} crowns={crowns} top={T + 110} onRelaunch={relaunch} onClose={onClose} />}
+      {phase === 'end' && overlay && <EndCard o={overlay} crowns={crowns} top={T + 110} host={!follower} onRelaunch={relaunch} onClose={follower ? onClose : leaveLive} />}
 
       <Sheet
         open={queueOpen && group}
@@ -2108,31 +2248,92 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           <Text style={styles.quitText}>Annuler</Text>
         </Pressable>
       </Sheet>
-      <Sheet open={queueOpen && !group} onClose={() => setQueueOpen(false)} title="File d’attente" subtitle="Les prochains à monter sur scène">
-        <ScrollView style={{ maxHeight: 300 }}>
-          {queue.length === 0 && <Text style={styles.queueEmpty}>Personne dans la file pour l’instant.</Text>}
-          {queue.map((p, i) => (
-            <View key={p.id} style={styles.queueRow}>
-              <Text style={styles.queuePos}>{i + 1}</Text>
-              <Face p={p} style={styles.rankAv} />
-              <Text style={styles.queueName}>{nameOf(p)}</Text>
-              {i < 3 && <Text style={styles.queueNext}>prochain</Text>}
-            </View>
-          ))}
+      <Sheet
+        open={queueOpen && !group}
+        onClose={() => setQueueOpen(false)}
+        title={realHost ? 'Demandes pour jouer' : 'File d’attente'}
+        subtitle={
+          realHost
+            ? 'Accepte qui monte à la prochaine place libre. Sinon, les joueurs d’avant ou l’ordinateur reprennent les places.'
+            : follower && !canAsk
+              ? 'Les places sont réservées aux amis de l’hôte.'
+              : follower
+                ? 'L’hôte choisit qui monte sur scène.'
+                : 'Les prochains à monter sur scène'
+        }
+      >
+        <ScrollView style={{ maxHeight: 320 }}>
+          {queue.length === 0 && <Text style={styles.queueEmpty}>{realHost ? 'Pas de demande pour l’instant.' : 'Personne dans la file pour l’instant.'}</Text>}
+          {queue.map((p, i) => {
+            const ok = accepted.includes(p.id);
+            return (
+              <View key={p.id} style={styles.queueRow}>
+                <Text style={styles.queuePos}>{i + 1}</Text>
+                <Face p={p} style={styles.rankAv} />
+                <Text style={styles.queueName} numberOfLines={1}>
+                  {nameOf(p)}
+                </Text>
+                {realHost && p.real ? (
+                  ok ? (
+                    <Pressable onPress={() => setAccepted((x) => x.filter((u) => u !== p.id))} hitSlop={6}>
+                      <Text style={styles.queueNext}>✅ Acceptée</Text>
+                    </Pressable>
+                  ) : (
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <Pressable
+                        onPress={() => {
+                          tap();
+                          setAccepted((x) => (x.includes(p.id) ? x : [...x, p.id]));
+                          if (phase === 'lobby' && stage.length < size) {
+                            // salle d'attente : la personne s'assoit tout de suite
+                            const next = [...stage, fresh(p)];
+                            setStage(next);
+                            setQueue((q) => q.filter((y) => y.id !== p.id));
+                            st.setStageList(next.filter((y) => y.real).map((y) => ({ uid: y.id, pseudo: y.name }))).catch(() => {});
+                          } else toast.show(`${p.name} montera à la prochaine manche ✅`);
+                        }}
+                      >
+                        <LinearGradient colors={goldGradient} style={styles.qBtn}>
+                          <Text style={styles.qBtnText}>Accepter</Text>
+                        </LinearGradient>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          tap();
+                          setQueue((q) => q.filter((y) => y.id !== p.id));
+                          st.decline(p.id).catch(() => {});
+                        }}
+                        style={[styles.qBtn, styles.qBtnOff]}
+                      >
+                        <Text style={[styles.qBtnText, { color: '#fff' }]}>Refuser</Text>
+                      </Pressable>
+                    </View>
+                  )
+                ) : follower ? (
+                  ok ? <Text style={styles.queueNext}>✅ Acceptée</Text> : null
+                ) : (
+                  i < 3 && <Text style={styles.queueNext}>prochain</Text>
+                )}
+              </View>
+            );
+          })}
         </ScrollView>
-        <Pressable
-          onPress={() => {
-            requestStage();
-            setQueueOpen(false);
-          }}
-          disabled={meOnStage}
-        >
-          <LinearGradient colors={meOnStage ? ['#3A2E18', '#2A2010'] : goldGradient} style={styles.replay}>
-            <Text style={[styles.replayText, meOnStage && { color: GOLD }]}>
-              {meOnStage ? 'Tu es sur scène 🎤' : meQueued ? 'Quitter la file' : '🙋 Demander à monter'}
-            </Text>
-          </LinearGradient>
-        </Pressable>
+        {follower && iAmAccepted && !meOnStage && <Text style={styles.queueMine}>✅ L’hôte t’a accepté·e : tu montes à la prochaine manche.</Text>}
+        {!realHost && (
+          <Pressable
+            onPress={() => {
+              requestStage();
+              setQueueOpen(false);
+            }}
+            disabled={meOnStage}
+          >
+            <LinearGradient colors={meOnStage || !canAsk ? ['#3A2E18', '#2A2010'] : goldGradient} style={styles.replay}>
+              <Text style={[styles.replayText, (meOnStage || !canAsk) && { color: GOLD }]}>
+                {meOnStage ? 'Tu es sur scène 🎤' : meQueued || st.role === 'requested' ? 'Quitter la file' : !canAsk ? 'Places réservées aux amis' : '🙋 Demander à jouer'}
+              </Text>
+            </LinearGradient>
+          </Pressable>
+        )}
       </Sheet>
 
       <Sheet open={giftOpen} onClose={() => setGiftOpen(false)} title="Envoyer un cadeau" subtitle="Soutiens tes joueurs préférés">
@@ -2325,10 +2526,16 @@ function StartForm({
   players,
   onStart,
   onClose,
+  realHost,
+  seatPlan,
+  setSeatPlan,
 }: {
   top: number;
   format: Format;
   setFormat: (f: Format) => void;
+  realHost: boolean;
+  seatPlan: SeatPick[];
+  setSeatPlan: (s: SeatPick[]) => void;
   level: Level;
   setLevel: (l: Level) => void;
   hostPlays: boolean;
@@ -2344,21 +2551,19 @@ function StartForm({
       <Text style={styles.finalTitle}>Lettres d’Or</Text>
       <Text style={styles.finalSub}>Le mot le plus long et le compte est bon, en direct.</Text>
 
-      <Text style={styles.formLabel}>Mode</Text>
-      <View style={styles.fChoice}>
-        {[
-          { v: 'tournoi' as Format, t: '🏆 Tournoi', d: '4 joueurs, le dernier descend' },
-          { v: 'groupe' as Format, t: '👥 Groupe', d: 'Championnat de 12 à 20' },
-          { v: 'training' as Format, t: '🎯 Entraînement', d: 'Contre l’ordinateur' },
-        ].map((o) => (
-          <Pressable key={o.v} onPress={() => setFormat(o.v)} style={[styles.fCard, format === o.v && styles.fOn]}>
-            <Text style={[styles.fText, format === o.v && { color: INK }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-              {o.t}
-            </Text>
-            <Text style={[styles.fDesc, format === o.v && { color: INK }]}>{o.d}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <ModeTabs
+        value={(format === 'training' ? 'solo' : format === 'duo' ? 'duo' : 'groupe') as PlayMode}
+        onChange={(m) => setFormat(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : 'tournoi')}
+        gold={GOLD}
+        ink={INK}
+      />
+      <Text style={styles.formHint}>
+        {training
+          ? 'Tu t’entraînes contre l’ordinateur. Pas de live, pas de caméra.'
+          : format === 'duo'
+            ? 'Toi contre un adversaire, en live, en 5 manches.'
+            : '4 joueurs sur scène, le dernier de chaque tour descend. 5 manches.'}
+      </Text>
 
       <Text style={styles.formLabel}>Niveau</Text>
       <View style={styles.fChoice}>
@@ -2374,7 +2579,7 @@ function StartForm({
         Chrono : {DURS[level].L} s pour les lettres, {DURS[level].C} s pour les chiffres.
       </Text>
 
-      {!training && (
+      {format === 'tournoi' && (
         <>
           <Text style={styles.formLabel}>Ton rôle</Text>
           <View style={styles.fChoice}>
@@ -2399,8 +2604,16 @@ function StartForm({
         </View>
       )}
 
-      {format === 'groupe' ? (
-        <Text style={styles.formHint}>Tu choisis ensuite le nombre de joueurs (12, 16 ou 20).</Text>
+      {!training && realHost ? (
+        <>
+          <Text style={styles.formLabel}>{format === 'duo' ? 'Ton adversaire' : 'Les autres places'}</Text>
+          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} />
+          <Text style={[styles.formHint, { marginTop: 2 }]}>
+            {seatPlan.length && seatPlan.every(Boolean)
+              ? 'Entre amis : seuls tes invités peuvent jouer. Les autres regardent et commentent.'
+              : 'Les places vides au départ sont prises par l’ordinateur.'}
+          </Text>
+        </>
       ) : (
         <>
           <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>
@@ -2421,7 +2634,7 @@ function StartForm({
         <LinearGradient colors={goldGradient} style={styles.replay}>
           <Ionicons name={withCam ? 'videocam' : 'play'} size={18} color={INK} />
           <Text style={styles.replayText}>
-            {training ? 'Commencer l’entraînement' : format === 'groupe' ? 'Continuer' : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
+            {training ? 'Commencer l’entraînement' : realHost ? 'Ouvrir la partie en live' : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
           </Text>
         </LinearGradient>
       </Pressable>
@@ -2747,7 +2960,7 @@ function ChampionCard({ o, manche, crowns, top }: { o: Overlay; manche: number; 
   );
 }
 
-function EndCard({ o, crowns, top, onRelaunch, onClose }: { o: Overlay; crowns: Crowns; top: number; onRelaunch: () => void; onClose: () => void }) {
+function EndCard({ o, crowns, top, host, onRelaunch, onClose }: { o: Overlay; crowns: Crowns; top: number; host: boolean; onRelaunch: () => void; onClose: () => void }) {
   // champion du tournoi : le plus de couronnes (en cas d'égalité, le dernier gagnant)
   const best = Math.max(0, ...Object.values(crowns).map((c) => c.n));
   const champ = (crowns[o.who.id]?.n ?? 0) === best ? o.who : (Object.values(crowns).find((c) => c.n === best)?.p ?? o.who);
@@ -2762,15 +2975,17 @@ function EndCard({ o, crowns, top, onRelaunch, onClose }: { o: Overlay; crowns: 
       <Text style={styles.finalSub}>
         {champ.me ? 'Tu remportes' : `${champName} remporte`} le tournoi avec {best} couronne{best > 1 ? 's' : ''}.
       </Text>
-      <Text style={styles.outText}>Le dernier gagnant peut relancer le tournoi, ou l’hôte peut terminer le live.</Text>
-      <Pressable onPress={onRelaunch}>
-        <LinearGradient colors={goldGradient} style={styles.replay}>
-          <Ionicons name="refresh" size={18} color={INK} />
-          <Text style={styles.replayText}>Relancer le tournoi</Text>
-        </LinearGradient>
-      </Pressable>
+      <Text style={styles.outText}>{host ? 'Relance une partie avec les mêmes joueurs et les demandes acceptées, ou termine le live.' : 'L’hôte peut relancer une partie ou terminer le live.'}</Text>
+      {host && (
+        <Pressable onPress={onRelaunch}>
+          <LinearGradient colors={goldGradient} style={styles.replay}>
+            <Ionicons name="refresh" size={18} color={INK} />
+            <Text style={styles.replayText}>Relancer une partie</Text>
+          </LinearGradient>
+        </Pressable>
+      )}
       <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
-        <Text style={styles.quitText}>Terminer le live</Text>
+        <Text style={styles.quitText}>{host ? 'Terminer le live' : 'Quitter'}</Text>
       </Pressable>
     </Cover>
   );
@@ -3530,6 +3745,14 @@ const styles = StyleSheet.create({
   lobbyBanner: { position: 'absolute', left: 16, right: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(14,16,52,0.88)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.45)', alignItems: 'center' },
   lobbyBannerTitle: { color: GOLD, fontSize: 15, fontWeight: '900' },
   lobbyBannerSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 4 },
+  lobbyGo: { height: 42, borderRadius: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  lobbyGoText: { color: INK, fontSize: 14.5, fontWeight: '900' },
+  camFriend: { borderStyle: 'solid', borderColor: GOLD, gap: 4 },
+  camFriendTag: { color: GOLD, fontSize: 10.5, fontWeight: '900' },
+  qBtn: { height: 30, paddingHorizontal: 11, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  qBtnOff: { backgroundColor: 'rgba(255,255,255,0.1)' },
+  qBtnText: { color: INK, fontSize: 12, fontWeight: '900' },
+  queueMine: { color: GREEN, fontSize: 13, fontWeight: '800', textAlign: 'center', marginTop: 10 },
   lobbySeats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 14, marginBottom: 6 },
   lobbySeat: { alignItems: 'center', width: '24%' },
   lobbyFace: { width: 58, height: 58, borderRadius: 29, borderWidth: 2, borderColor: GOLD },

@@ -304,18 +304,24 @@ service cloud.firestore {
       function stageOk() {
         return request.resource.data.stage is list && request.resource.data.stage.size() <= 9;
       }
+      // entre amis : friends = vrai, invited = les uid des invités (seuls eux peuvent demander à monter)
+      function seatingOk() {
+        let s = request.resource.data.get('seating', null);
+        return s == null || (s is map && s.keys().hasOnly(['friends', 'invited'])
+          && s.friends is bool && s.invited is list && s.invited.size() <= 20);
+      }
       allow read: if signedIn();
       allow create: if signedIn()
         && room.split('-').size() == 2 && room.split('-')[1] == request.auth.uid
         && request.resource.data.host == request.auth.uid
-        && request.resource.data.keys().hasOnly(['host', 'stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'createdAt'])
-        && stageOk();
+        && request.resource.data.keys().hasOnly(['host', 'stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'createdAt', 'seating'])
+        && stageOk() && seatingOk();
       allow update: if signedIn() && (
         // l'hôte
         (request.auth.uid == resource.data.host
           && request.resource.data.host == resource.data.host
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since'])
-          && stageOk() && perfMusicOk())
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'seating'])
+          && stageOk() && perfMusicOk() && seatingOk())
         // Mic d'Or : la personne au mic affiche ou retire le micro Zembo devant elle (rien d'autre)
         || (resource.data.get('perf', null) != null
           && resource.data.perf.uid == request.auth.uid
@@ -342,6 +348,11 @@ service cloud.firestore {
         allow delete: if signedIn() && hostOf(room) == request.auth.uid;
         allow update: if false;
       }
+      // table ou partie « entre amis » : seuls les invités de l'hôte peuvent demander à monter
+      function friendsOk(uid) {
+        let seating = get(/databases/$(database)/documents/lives/$(room)).data.get('seating', null);
+        return seating == null || seating.get('friends', false) == false || uid in seating.get('invited', []);
+      }
       match /requests/{uid} {
         allow read: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
         allow create: if isMe(uid)
@@ -351,7 +362,8 @@ service cloud.firestore {
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
           && request.resource.data.createdAt == request.time
           && !blockedBy(hostOf(room))
-          && !bannedFrom(room);
+          && !bannedFrom(room)
+          && friendsOk(uid);
         allow delete: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
         allow update: if false;
       }

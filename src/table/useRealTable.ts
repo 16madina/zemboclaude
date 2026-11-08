@@ -8,6 +8,7 @@ import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp,
 import { auth, db } from '../lib/firebase';
 import { now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { TableLive } from './useTableLive';
+import { useSendSeatInvites } from '../games/GameSetup';
 
 const SHIRTS = ['#8C6A2E', '#5B2335', '#2F4A3A', '#B9B2A4', '#7A3B1E', '#2C3A55', '#4B3B63', '#6E5A2A'];
 
@@ -22,7 +23,18 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const isHost = !hostRoom;
   const room = hostRoom ?? (me ? roomOf('table', me) : null);
   const pseudo = profile?.pseudo ?? '';
-  const stage = useStage(room, { host: isHost, slots: config.capacity - 1, pseudo, capacity: config.capacity });
+  // entre amis : les invités du départ, plus ceux que l'hôte invite pendant le live
+  const [extraInvited, setExtraInvited] = useState<string[]>([]);
+  const invited = useMemo(() => [...new Set([...(config.invited ?? []).map((f) => f.uid), ...extraInvited])], [config.invited, extraInvited]);
+  const stage = useStage(room, {
+    host: isHost,
+    slots: config.capacity - 1,
+    pseudo,
+    capacity: config.capacity,
+    seating: isHost ? { friends: !!config.friends, invited } : undefined,
+  });
+  // les amis choisis au départ reçoivent leur invitation
+  useSendSeatInvites(isHost ? room : null, config.invited ?? [], isHost);
   const onAirNow = useOnAirLive(room);
 
   // côté hôte : la table apparaît sur l'accueil
@@ -126,6 +138,18 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const tick = () => Haptics.selectionAsync().catch(() => {});
 
   const occupied = seats.filter((s) => s.name).length;
+
+  // un ami invité demande sa place : il s'assoit tout de suite, micro ouvert (on est entre amis)
+  const autoSeated = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isHost) return;
+    for (const r of stage.requests) {
+      if (!invited.includes(r.uid) || autoSeated.current.has(r.uid) || stage.stage.includes(r.uid)) continue;
+      autoSeated.current.add(r.uid);
+      stage.accept(r.uid, r.pseudo || 'Invité', { muted: !config.friends }).catch(() => autoSeated.current.delete(r.uid));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, stage.requests, invited]);
   const ended = !isHost && onAirNow === null;
   const status = !room
     ? 'Connecte-toi pour rejoindre la table.'
@@ -139,6 +163,9 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     room: room ?? undefined,
     stopped: hostAir.stopped,
     config: { title: config.title, capacity: (stage.stage.length + 1) as TableConfig['capacity'] },
+    friendsOnly: stage.seating.friends,
+    canRequest: isHost || stage.canRequest,
+    addInvited: (uid) => setExtraInvited((l) => (l.includes(uid) ? l : [...l, uid])),
     seats,
     queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true })),
     speaking: speakingIdx >= 0 ? speakingIdx : null,
@@ -178,6 +205,10 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     camera: (s) => (!s.uid ? null : s.you ? media.cameraOf('me') : media.cameraOf(s.uid)),
     request: () => {
       tick();
+      if (!stage.canRequest) {
+        post({ name: 'Zembo', text: 'Table entre amis : seuls les invités de l’hôte s’assoient. Tu peux regarder et commenter.', system: true });
+        return;
+      }
       stage
         .request(pseudo)
         .then(() => post({ name: 'Zembo', text: 'Ta demande est envoyée. L’hôte va te répondre.', system: true }))

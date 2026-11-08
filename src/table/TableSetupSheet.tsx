@@ -5,6 +5,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { CAPACITIES, DEFAULT_TITLE, type TableConfig } from './data';
+import { FriendMultiPicker } from '../games/GameSetup';
+import { Avatar } from '../lib/profiles';
 
 type Props = { visible: boolean; onClose: () => void; onStart: (c: TableConfig) => void };
 
@@ -13,6 +15,11 @@ export function TableSetupSheet({ visible, onClose, onStart }: Props) {
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState(DEFAULT_TITLE);
   const [capacity, setCapacity] = useState<TableConfig['capacity']>(6);
+  // qui s'assoit : tout le monde (demandes acceptées par l'hôte) ou seulement mes amis invités
+  const [friends, setFriends] = useState(false);
+  const [invited, setInvited] = useState<{ uid: string; pseudo: string }[]>([]);
+  const [picking, setPicking] = useState(false);
+  const shownInvited = invited.slice(0, capacity - 1);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -52,7 +59,50 @@ export function TableSetupSheet({ visible, onClose, onStart }: Props) {
             <MiniTable capacity={capacity} />
           </View>
 
-          <Pressable disabled={!title.trim()} onPress={() => onStart({ title: title.trim(), capacity })} style={{ opacity: title.trim() ? 1 : 0.4 }}>
+          <Text style={styles.label}>QUI S’ASSOIT</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              { v: false, t: '🌍 Ouverte', d: 'Les spectateurs demandent une place, tu acceptes' },
+              { v: true, t: '💛 Entre amis', d: 'Seuls tes amis invités s’assoient' },
+            ].map((o) => {
+              const on = friends === o.v;
+              return (
+                <Pressable key={String(o.v)} onPress={() => setFriends(o.v)} style={[styles.mode, on && styles.choiceActive]}>
+                  {on && <LinearGradient colors={goldGradient} style={StyleSheet.absoluteFill} />}
+                  <Text style={[styles.modeT, on && { color: colors.bg }]}>{o.t}</Text>
+                  <Text style={[styles.modeD, on && { color: colors.bg }]}>{o.d}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable onPress={() => setPicking(true)} style={styles.friendsRow}>
+            {shownInvited.length ? (
+              <View style={{ flexDirection: 'row' }}>
+                {shownInvited.slice(0, 5).map((f, i) => (
+                  <View key={f.uid} style={{ marginLeft: i ? -10 : 0 }}>
+                    <Avatar uid={f.uid} name={f.pseudo} size={30} />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Ionicons name="person-add" size={18} color={colors.goldLight} />
+            )}
+            <Text style={styles.friendsText} numberOfLines={1}>
+              {shownInvited.length
+                ? `${shownInvited.length} ami${shownInvited.length > 1 ? 's' : ''} invité${shownInvited.length > 1 ? 's' : ''}`
+                : friends
+                  ? 'Choisis tes amis'
+                  : 'Inviter des amis (facultatif)'}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textDim} />
+          </Pressable>
+          {friends && !shownInvited.length && <Text style={styles.counter}>Invite au moins un ami, ou ajoute-les pendant le live avec le bouton 👤+.</Text>}
+
+          <Pressable
+            disabled={!title.trim()}
+            onPress={() => onStart({ title: title.trim(), capacity, friends, invited: shownInvited })}
+            style={{ opacity: title.trim() ? 1 : 0.4 }}
+          >
             <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
               <Ionicons name="radio" size={18} color={colors.bg} />
               <Text style={styles.ctaText}>Lancer le live</Text>
@@ -60,6 +110,17 @@ export function TableSetupSheet({ visible, onClose, onStart }: Props) {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <FriendMultiPicker
+        open={picking}
+        max={capacity - 1}
+        picked={shownInvited}
+        gold={colors.gold}
+        onClose={() => setPicking(false)}
+        onDone={(p) => {
+          setInvited(p);
+          setPicking(false);
+        }}
+      />
     </Modal>
   );
 }
@@ -138,6 +199,11 @@ const styles = StyleSheet.create({
   miniFelt: { position: 'absolute', top: 6, bottom: 6, left: 6, right: 6, backgroundColor: '#14110c', borderWidth: 1, borderColor: 'rgba(212,175,55,0.7)' },
   miniSeat: { position: 'absolute', width: 14, height: 14, borderRadius: 7, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.gold },
   miniSeatHost: { backgroundColor: colors.gold },
+  mode: { flex: 1, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(212,175,55,0.35)', backgroundColor: colors.surface2, overflow: 'hidden' },
+  modeT: { color: colors.goldLight, fontSize: 14, fontWeight: '900' },
+  modeD: { color: colors.textDim, fontSize: 11, fontWeight: '700', marginTop: 3, lineHeight: 14 },
+  friendsRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(212,175,55,0.35)', backgroundColor: colors.surface2 },
+  friendsText: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '800' },
   cta: { marginTop: 22, height: 52, borderRadius: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   ctaText: { color: colors.bg, fontSize: 16, fontWeight: '900' },
 });

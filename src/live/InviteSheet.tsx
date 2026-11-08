@@ -13,7 +13,20 @@ import { Sheet } from '../talk/LiveKit';
 // tous les deux). Inviter = invites/{id} ; le serveur prévient la personne (bandeau dans l'app + notification),
 // et toucher l'invitation l'amène directement dans le live.
 
-export function InviteSheet({ room, open, onClose, what }: { room: string | null; open: boolean; onClose: () => void; what: string }) {
+export function InviteSheet({
+  room,
+  open,
+  onClose,
+  what,
+  onInvited,
+}: {
+  room: string | null;
+  open: boolean;
+  onClose: () => void;
+  what: string;
+  /** la personne a été invitée (table entre amis : elle pourra s'asseoir) */
+  onInvited?: (uid: string) => void;
+}) {
   const me = auth.currentUser?.uid ?? null;
   const hidden = useHidden();
   const [following, setFollowing] = useState<string[] | null>(null);
@@ -43,6 +56,7 @@ export function InviteSheet({ room, open, onClose, what }: { room: string | null
   const invite = async (to: string) => {
     if (!me || !room || sent.has(to)) return;
     setSent((s) => new Set(s).add(to));
+    onInvited?.(to);
     await addDoc(collection(db, 'invites'), { from: me, to, room, createdAt: serverTimestamp() }).catch(() =>
       setSent((s) => {
         const n = new Set(s);

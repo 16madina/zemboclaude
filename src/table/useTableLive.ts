@@ -12,6 +12,12 @@ export type TableLive = {
   /** la modération Zembo a arrêté ce live */
   stopped?: boolean;
   config: TableConfig;
+  /** table entre amis : seuls les invités s'assoient */
+  friendsOnly?: boolean;
+  /** je peux demander une place (table ouverte, ou je suis invité) */
+  canRequest?: boolean;
+  /** l'hôte a invité quelqu'un de plus (il pourra s'asseoir à une table entre amis) */
+  addInvited?: (uid: string) => void;
   seats: Seat[];
   queue: QueueItem[];
   speaking: number | null;

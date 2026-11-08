@@ -15,7 +15,14 @@ export type Seat = {
   shirt: string; // couleur du haut du joueur en 3D
 };
 
-export type TableConfig = { title: string; capacity: 2 | 4 | 6 | 8 };
+export type TableConfig = {
+  title: string;
+  capacity: 2 | 4 | 6 | 8;
+  /** entre amis : seuls les invités de l'hôte s'assoient (personne d'autre ne peut demander) */
+  friends?: boolean;
+  /** amis invités au départ */
+  invited?: { uid: string; pseudo: string }[];
+};
 
 export const CAPACITIES = [2, 4, 6, 8] as const;
 export const DEFAULT_TITLE = "L'amour et l'argent : peut-on tout partager ?";

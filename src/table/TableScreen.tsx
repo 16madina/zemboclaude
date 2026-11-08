@@ -133,7 +133,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
     else if (live.role === 'requested') live.cancelRequest?.();
     else if (live.raiseHand) live.raiseHand(); // assis : je lève (ou baisse) la main pour demander la parole
   };
-  const handLabel = live.role === 'viewer' ? 'Monter' : live.role === 'requested' ? 'Annuler' : live.role === 'stage' ? (live.myHand ? 'Main levée' : 'Parler') : null;
+  const handLabel = live.role === 'viewer' ? (live.canRequest === false ? '💛 Entre amis' : 'Monter') : live.role === 'requested' ? 'Annuler' : live.role === 'stage' ? (live.myHand ? 'Main levée' : 'Parler') : null;
 
   return (
     <View style={styles.root}>
@@ -244,7 +244,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       <GiftSheet live={live} visible={sheet === 'gift'} onClose={() => setSheet(null)} onGift={(emoji) => setBurst({ key: Date.now(), emoji })} />
       <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
-      <InviteSheet room={live.room ?? null} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à s’asseoir à ta Zembo Table" />
+      <InviteSheet room={live.room ?? null} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à s’asseoir à ta Zembo Table" onInvited={live.addInvited} />
 
       {live.ended && (
         <View style={styles.endWrap}>
