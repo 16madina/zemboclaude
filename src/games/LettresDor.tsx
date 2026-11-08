@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -294,6 +294,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const floaters = useFloaters();
   const [giftOpen, setGiftOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  // rejoindre une place libre : d'abord la caméra (aperçu), puis on s'assoit
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [camOk, setCamOk] = useState<'ask' | 'ok' | 'denied'>('ask');
   const [draft, setDraft] = useState('');
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const chatY = useRef(600);
@@ -395,7 +398,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo });
   useWatching(follower && !quiet ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
-    publish: follower ? meOnStage && phase !== 'mode' : camReady && meOnStage && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
+    publish: follower ? !quiet && meOnStage && phase !== 'mode' : camReady && meOnStage && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
     mic: myMic && phase !== 'play',
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images
@@ -836,19 +839,25 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
   // ── hôte : les vrais spectateurs qui demandent à monter entrent dans la file ──
   const seenRequests = useRef(new Set<string>());
+  // heure de mise à l'antenne : une demande plus ancienne vient d'une autre fois, on l'ignore
+  const liveSince = useRef(0);
+  useEffect(() => {
+    liveSince.current = liveRoom ? Date.now() : 0;
+  }, [liveRoom]);
+  const freshRequests = st.requests.filter((r) => !liveSince.current || r.at >= liveSince.current - 3000);
   useEffect(() => {
     if (!liveRoom) return;
     // une alerte pour chaque nouvelle demande (sinon elle passait inaperçue dans la file)
-    for (const r of st.requests) {
+    for (const r of freshRequests) {
       if (seenRequests.current.has(r.uid)) continue;
       seenRequests.current.add(r.uid);
       void hx.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       if (phase !== 'lobby') toast.show(`🙋 ${r.pseudo || 'Quelqu’un'} veut jouer : il montera à la prochaine place libre`);
     }
     setQueue((q) => {
-      const ids = new Set(st.requests.map((r) => r.uid));
+      const ids = new Set(freshRequests.map((r) => r.uid));
       let next = q.filter((p) => !p.real || ids.has(p.id));
-      for (const r of st.requests) {
+      for (const r of freshRequests) {
         if (next.some((p) => p.id === r.uid) || stage.some((p) => p.id === r.uid)) continue;
         next = [...next, { id: r.uid, name: r.pseudo || 'Invité', photo: '', level: LEVELS[0], score: 0, last: 0, real: true }];
         chat.push(r.pseudo || 'Invité', '🙋 demande à monter sur scène');
@@ -1713,9 +1722,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
               style={{ width: camW }}
               onPress={() => {
                 if (!follower) return toast.show('Les spectateurs touchent une place libre pour venir jouer');
-                if (meOnStage) return;
+                if (meOnStage || quiet) return;
                 if (st.role === 'requested') return toast.show('Tu montes dans un instant…');
-                requestStage();
+                tap();
+                setJoinOpen(true);
               }}
             >
               <View style={[styles.cam, styles.camFree, { height: card4 * 1.6 }]}>
@@ -2015,6 +2025,71 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         </ScrollView>
       </Sheet>
 
+      <Sheet
+        open={joinOpen}
+        onClose={() => setJoinOpen(false)}
+        title="Rejoindre la partie"
+        subtitle="Tu joues en direct : ta caméra est visible par tout le live pendant la partie."
+      >
+        <View style={styles.joinPreview}>
+          {camOk === 'ok' && mediaAvailable ? (
+            <CameraPreview active={joinOpen} style={StyleSheet.absoluteFill} />
+          ) : (
+            <View style={styles.joinPreviewOff}>
+              <Ionicons name={camOk === 'denied' ? 'videocam-off' : 'videocam'} size={34} color={GOLD} />
+              <Text style={styles.joinPreviewText}>
+                {camOk === 'denied'
+                  ? 'Zembo n’a pas accès à ta caméra. Autorise-la dans les réglages du téléphone pour jouer.'
+                  : !mediaAvailable
+                    ? 'La caméra marche dans l’app installée depuis l’App Store ou Google Play.'
+                    : 'Active ta caméra pour te voir avant de monter.'}
+              </Text>
+            </View>
+          )}
+        </View>
+        {camOk === 'ok' ? (
+          <Pressable
+            onPress={() => {
+              setJoinOpen(false);
+              requestStage();
+            }}
+            style={{ marginTop: 14 }}
+          >
+            <LinearGradient colors={goldGradient} style={styles.replay}>
+              <Text style={styles.replayText}>🎮 Je prends la place</Text>
+            </LinearGradient>
+          </Pressable>
+        ) : camOk === 'denied' ? (
+          <Pressable onPress={() => void Linking.openSettings()} style={{ marginTop: 14 }}>
+            <LinearGradient colors={goldGradient} style={styles.replay}>
+              <Text style={styles.replayText}>Ouvrir les réglages</Text>
+            </LinearGradient>
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={async () => {
+              tap();
+              try {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports -- chargé seulement au moment de jouer
+                const { Camera } = require('expo-camera') as typeof import('expo-camera');
+                const c = await Camera.requestCameraPermissionsAsync();
+                const m = await Camera.requestMicrophonePermissionsAsync();
+                setCamOk(c.granted && m.granted ? 'ok' : 'denied');
+              } catch {
+                setCamOk('denied');
+              }
+            }}
+            style={{ marginTop: 14 }}
+          >
+            <LinearGradient colors={goldGradient} style={styles.replay}>
+              <Text style={styles.replayText}>📷 Activer ma caméra</Text>
+            </LinearGradient>
+          </Pressable>
+        )}
+        <Pressable onPress={() => setJoinOpen(false)} style={{ alignSelf: 'center', marginTop: 10, padding: 6 }}>
+          <Text style={styles.quitText}>Annuler</Text>
+        </Pressable>
+      </Sheet>
       <Sheet open={queueOpen && !group} onClose={() => setQueueOpen(false)} title="File d’attente" subtitle="Les prochains à monter sur scène">
         <ScrollView style={{ maxHeight: 300 }}>
           {queue.length === 0 && <Text style={styles.queueEmpty}>Personne dans la file pour l’instant.</Text>}
@@ -3423,6 +3498,9 @@ const styles = StyleSheet.create({
   upTitle: { color: GREEN, fontSize: 13.5, fontWeight: '900' },
   upAv: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: GREEN },
   upName: { color: '#fff', fontSize: 12.5, fontWeight: '800', marginTop: 4 },
+  joinPreview: { height: 230, borderRadius: 18, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.35)' },
+  joinPreviewOff: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 10 },
+  joinPreviewText: { color: 'rgba(255,255,255,0.85)', fontSize: 13, textAlign: 'center', lineHeight: 18 },
   camFree: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
   camFreePlus: { color: GOLD, fontSize: 34, fontWeight: '700', lineHeight: 38 },
   camFreeText: { color: '#fff', fontSize: 13, fontWeight: '900', marginTop: 2 },
