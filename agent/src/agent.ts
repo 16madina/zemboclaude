@@ -44,6 +44,7 @@ export default defineAgent({
     const transcribe = async (track: RemoteTrack) => {
       if (running) return;
       running = true;
+      console.info('sous-titres : écoute de la personne au mic', { room: room.name });
       const recognizer = new deepgram.STT({
         model: 'nova-3',
         language,
@@ -76,7 +77,11 @@ export default defineAgent({
           if (!text) continue;
           const final = ev.type === stt.SpeechEventType.FINAL_TRANSCRIPT;
           void send({ i: seg, t: text.slice(0, 300), f: final });
-          if (final) seg += 1;
+          if (final) {
+            seg += 1;
+            // dans les journaux : seulement le nombre de mots (pas ce que la personne a dit)
+            console.info('sous-titres : phrase reconnue', { room: room.name, words: text.split(/\s+/).length });
+          }
         }
       } catch (e) {
         console.warn('transcription', e);

@@ -1,5 +1,7 @@
 # Agent des sous-titres en direct (Mic d'Or Thérapie), hébergé sur LiveKit Cloud
 FROM node:22-slim
+# certificats des connexions chiffrées (LiveKit, Deepgram) : absents de l'image « slim »
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
