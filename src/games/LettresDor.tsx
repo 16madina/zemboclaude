@@ -16,10 +16,11 @@ import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, us
 import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
-import { auth } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
+import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
-import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
+import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
@@ -267,6 +268,7 @@ export function LettresDor({
   muted,
   instant,
   follow,
+  resume,
 }: {
   open: boolean;
   onClose: () => void;
@@ -275,6 +277,8 @@ export function LettresDor({
   muted?: boolean;
   instant?: boolean;
   follow?: OnAirLive;
+  /** l'hôte revient après une coupure : sa partie reprend (mêmes joueurs, mêmes scores) */
+  resume?: boolean;
 }) {
   // follow + quiet : aperçu d'une vraie partie dans le fil d'accueil (on regarde, sans compter comme spectateur)
   if (follow) return <Game onClose={onClose} follow={follow} quiet={quiet} muted={muted} />;
@@ -283,12 +287,26 @@ export function LettresDor({
   if (instant) return <Game onClose={onClose} preview={preview} />;
   return (
     <LiveSlide open={open}>
-      <Game onClose={onClose} preview={preview} />
+      <Game onClose={onClose} preview={preview} resume={resume} />
     </LiveSlide>
   );
 }
 
-function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void; preview?: boolean; quiet?: boolean; muted?: boolean; follow?: OnAirLive }) {
+function Game({
+  onClose,
+  preview,
+  quiet,
+  muted,
+  follow,
+  resume,
+}: {
+  onClose: () => void;
+  preview?: boolean;
+  quiet?: boolean;
+  muted?: boolean;
+  follow?: OnAirLive;
+  resume?: boolean;
+}) {
   useQuiet(quiet);
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
@@ -450,7 +468,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
-  const ended = follower && !quiet && followAir === null;
+  // l'hôte ne donne plus signe de vie (coupure, batterie, app fermée) : on l'attend 3 min, puis le live est terminé
+  const silent = useHostSilence(follower && !quiet ? followAir : null);
+  const ended = follower && !quiet && (followAir === null || silent > HOST_GONE_MS);
+  const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
@@ -481,6 +502,13 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useEffect(() => {
     if (onAir.stopped) onClose();
   }, [onAir.stopped, onClose]);
+  // hôte : ma connexion a été coupée plus de 3 min, mon live a été arrêté
+  useEffect(() => {
+    if (!onAir.lost) return;
+    Alert.alert('Live terminé', 'Ta connexion a été coupée plus de 3 minutes : ton live s’est arrêté. Tu peux en relancer un.');
+    onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onAir.lost]);
   const micsOff = phase === 'play';
   useEffect(() => {
     if (media.status === 'error') toast.show('Caméra indisponible pour le moment. Le jeu continue.');
@@ -940,6 +968,55 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRoom, st.requests]);
+
+  // ── reprise après une coupure : l'hôte retrouve sa partie telle qu'elle était publiée ──
+  // mêmes joueurs, mêmes scores, même manche ; l'épreuve en cours recommence depuis le début
+  const resumed = useRef(false);
+  const needStageSync = useRef(false);
+  useEffect(() => {
+    if (!resume || follower || resumed.current || !myUid) return;
+    resumed.current = true;
+    getDoc(fsDoc(db, 'lives', `lettres-${myUid}`, 'game', 'state'))
+      .then((d) => {
+        const json = d.data()?.json;
+        if (typeof json !== 'string') return toast.show('Impossible de retrouver ta partie. Lance-en une nouvelle.');
+        const g = unshareDeep(JSON.parse(json), myUid, (id, name) => findPerson(id)?.photo ?? faceOf(name, 300)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+        // moi : je redeviens « Toi » (le partage me marquait comme vraie personne sous mon pseudo)
+        const back = (p: Player): Player => (p.me ? { ...ME, score: p.score ?? 0, last: p.last ?? 0 } : { ...p, bot: !p.real });
+        const players: Player[] = (g.stage ?? []).map(back);
+        setFormat(g.format ?? 'tournoi');
+        if (g.level) setLevel(g.level);
+        setHostPlays(!!g.hostPlays);
+        setCamReady(!!g.hostPlays);
+        setSeatPlan(g.plan ?? []);
+        setAccepted(g.accepted ?? []);
+        setBenched((g.benched ?? []).map(back));
+        setQueue((g.queue ?? []).filter((p: Player) => !p.me));
+        setCrowns(g.crowns ?? {});
+        setManche(g.manche ?? 1);
+        setStageIdx(g.stageIdx ?? 0);
+        setEpreuve(g.epreuve ?? 0);
+        setStage(players);
+        mancheStart.current = players;
+        setOverlay(null);
+        setData(null);
+        setResults([]);
+        setLetters([]);
+        setMine(null);
+        needStageSync.current = true;
+        chat.push('Zembo', '🔄 L’hôte est de retour : la partie reprend');
+        setPhase(g.phase === 'lobby' ? 'lobby' : 'intro');
+      })
+      .catch(() => toast.show('Impossible de retrouver ta partie. Lance-en une nouvelle.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume]);
+  // la scène vient d'être rouverte : les vrais joueurs retrouvent leur caméra
+  useEffect(() => {
+    if (!needStageSync.current || !st.ready || !liveRoom) return;
+    needStageSync.current = false;
+    st.setStageList([...stage, ...benched].filter((p) => p.real && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.ready, liveRoom]);
 
   // ── joueur / spectateur : la partie telle que l'hôte la publie ──
   const snap = useGameState<{ json?: string }>(follower ? follow!.room : null);
@@ -2539,6 +2616,14 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       />
       <Toast text={toast.text} top={T + 110} />
       {/* l'hôte a terminé son live */}
+      {hostWaiting && (
+        <View style={[styles.hostWait, { top: T + 54 }]} pointerEvents="none">
+          <Text style={styles.hostWaitTitle}>⏳ L’hôte a perdu la connexion</Text>
+          <Text style={styles.hostWaitSub}>
+            On l’attend encore {Math.floor(Math.max(0, HOST_GONE_MS - silent) / 60000)}:{String(Math.floor((Math.max(0, HOST_GONE_MS - silent) % 60000) / 1000)).padStart(2, '0')} · la partie reprend dès son retour
+          </Text>
+        </View>
+      )}
       {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
     </View>
   );
@@ -3192,6 +3277,9 @@ const purpleGlow = {
 };
 
 const styles = StyleSheet.create({
+  hostWait: { position: 'absolute', left: 16, right: 16, zIndex: 60, padding: 12, borderRadius: 16, backgroundColor: 'rgba(20,14,4,0.94)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.6)', alignItems: 'center' },
+  hostWaitTitle: { color: '#F3D27A', fontSize: 15, fontWeight: '900' },
+  hostWaitSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12, textAlign: 'center', marginTop: 3 },
   // en-tête
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
   roundBtn: {

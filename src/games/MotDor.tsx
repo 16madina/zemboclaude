@@ -29,10 +29,11 @@ import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, us
 import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
-import { auth } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
+import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
-import { sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
+import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
@@ -162,6 +163,9 @@ type MotSnap = {
   queue: { id: string; name: string; photo: string | null; real: boolean; status: QItem['status'] }[];
   /** places à côté de l'hôte : un ami (uid) ou ouverte (null) */
   plan?: SeatPick[];
+  /** Duo, Entre amis ou Tournoi (pour reprendre la partie après une coupure) */
+  mode?: Mode;
+  level?: Level;
 };
 
 /** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
@@ -199,6 +203,7 @@ export function MotDor({
   muted,
   instant,
   follow,
+  resume,
 }: {
   open: boolean;
   onClose: () => void;
@@ -207,6 +212,8 @@ export function MotDor({
   muted?: boolean;
   instant?: boolean;
   follow?: OnAirLive;
+  /** l'hôte revient après une coupure : sa partie reprend (mêmes joueurs, mêmes scores) */
+  resume?: boolean;
 }) {
   // follow + quiet : aperçu d'une vraie partie dans le fil d'accueil (on regarde, sans compter comme spectateur)
   if (follow) return <Game onClose={onClose} follow={follow} quiet={quiet} muted={muted} />;
@@ -215,12 +222,26 @@ export function MotDor({
   if (instant) return <Game onClose={onClose} preview={preview} />;
   return (
     <LiveSlide open={open}>
-      <Game onClose={onClose} preview={preview} />
+      <Game onClose={onClose} preview={preview} resume={resume} />
     </LiveSlide>
   );
 }
 
-function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void; preview?: boolean; quiet?: boolean; muted?: boolean; follow?: OnAirLive }) {
+function Game({
+  onClose,
+  preview,
+  quiet,
+  muted,
+  follow,
+  resume,
+}: {
+  onClose: () => void;
+  preview?: boolean;
+  quiet?: boolean;
+  muted?: boolean;
+  follow?: OnAirLive;
+  resume?: boolean;
+}) {
   useQuiet(quiet);
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
@@ -351,7 +372,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
-  const ended = follower && !quiet && followAir === null;
+  // l'hôte ne donne plus signe de vie (coupure, batterie, app fermée) : on l'attend 3 min, puis le live est terminé
+  const silent = useHostSilence(follower && !quiet ? followAir : null);
+  const ended = follower && !quiet && (followAir === null || silent > HOST_GONE_MS);
+  const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
@@ -382,6 +406,13 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   useEffect(() => {
     if (onAir.stopped) onClose();
   }, [onAir.stopped, onClose]);
+  // hôte : ma connexion a été coupée plus de 3 min, mon live a été arrêté
+  useEffect(() => {
+    if (!onAir.lost) return;
+    Alert.alert('Live terminé', 'Ta connexion a été coupée plus de 3 minutes : ton live s’est arrêté. Tu peux en relancer un.');
+    onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onAir.lost]);
 
   // ── la partie ──
   const startLevel = (idx: number, ids: string[], retryN = 0, tb = false) => {
@@ -952,10 +983,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       streaks: mapKeys(streaks, sh),
       queue: queue.map((x) => ({ id: sh(x.p.id), name: x.p.name, photo: typeof x.p.photo === 'string' ? x.p.photo : null, real: !!(x.p.real || x.p.me), status: x.status })),
       plan: seatPlan,
+      mode,
+      level,
     };
     publishGame(liveRoom, state).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan]);
+  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan, mode, level]);
 
   // ── hôte : la saisie et les propositions du vrai joueur dont c'est le tour ──
   useMoves(liveRoom, (m) => {
@@ -990,6 +1023,60 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRoom, st.requests]);
+
+  // ── reprise après une coupure : l'hôte retrouve sa partie (mêmes joueurs, mêmes scores) ;
+  // le niveau en cours recommence avec de nouveaux mots ──
+  const resumed = useRef(false);
+  const needStageSync = useRef(false);
+  useEffect(() => {
+    if (!resume || follower || resumed.current || !myUid) return;
+    resumed.current = true;
+    getDoc(fsDoc(db, 'lives', `motdor-${myUid}`, 'game', 'state'))
+      .then((d) => {
+        const g = d.data() as MotSnap | undefined;
+        if (!g?.players) return toast.show('Impossible de retrouver ta partie. Lance-en une nouvelle.');
+        const players: P[] = g.players.map((x) =>
+          x.id === myUid
+            ? { ...ME }
+            : { id: lo(x.id), name: x.name, photo: x.photo ?? findPerson(x.id)?.photo ?? faceOf(x.name, 300), real: x.real, bot: x.bot, skill: x.skill },
+        );
+        const out = (g.out ?? []).map(lo);
+        if (g.mode) setMode(g.mode);
+        if (g.level) setLevel(g.level);
+        setHostPlays(players.some((p) => p.me));
+        setCamReady(players.some((p) => p.me));
+        setSeatPlan(g.plan ?? []);
+        setStage(players);
+        setOut(out);
+        totalsRef.current = mapKeys(g.totals, lo);
+        setTotals(totalsRef.current);
+        setStreaks(mapKeys(g.streaks, lo));
+        setQueue(
+          (g.queue ?? []).map((x) => ({
+            p: { id: lo(x.id), name: x.name, photo: x.photo ?? faceOf(x.name, 300), real: x.real, me: x.id === myUid, skill: 0 },
+            status: x.status,
+          })),
+        );
+        needStageSync.current = true;
+        chat.push('Zembo', '🔄 L’hôte est de retour : la partie reprend');
+        if (g.phase === 'room') return go('room');
+        if (g.phase === 'champion' && g.champion) {
+          setChampion(lo(g.champion));
+          return go('champion');
+        }
+        const order = (g.order ?? []).map(lo).filter((id) => !out.includes(id));
+        startLevel(g.levelIdx ?? 0, order.length ? order : players.map((p) => p.id));
+      })
+      .catch(() => toast.show('Impossible de retrouver ta partie. Lance-en une nouvelle.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume]);
+  // la scène vient d'être rouverte : les vrais joueurs retrouvent leur caméra
+  useEffect(() => {
+    if (!needStageSync.current || !st.ready || !liveRoom) return;
+    needStageSync.current = false;
+    st.setStageList(stage.filter((p) => p.real && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.ready, liveRoom]);
 
   // ── joueur / spectateur : la partie telle que l'hôte la publie ──
   const lastRows = useRef(0);
@@ -1818,6 +1905,14 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       />
       <Toast text={toast.text} top={T + 110} />
       {/* l'hôte a terminé son live */}
+      {hostWaiting && (
+        <View style={[styles.hostWait, { top: T + 54 }]} pointerEvents="none">
+          <Text style={styles.hostWaitTitle}>⏳ L’hôte a perdu la connexion</Text>
+          <Text style={styles.hostWaitSub}>
+            On l’attend encore {Math.floor(Math.max(0, HOST_GONE_MS - silent) / 60000)}:{String(Math.floor((Math.max(0, HOST_GONE_MS - silent) % 60000) / 1000)).padStart(2, '0')} · la partie reprend dès son retour
+          </Text>
+        </View>
+      )}
       {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
     </View>
   );
@@ -2523,6 +2618,9 @@ function QueueDrawer({
 const glow = { shadowColor: '#FFB347', shadowOpacity: 0.7, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } };
 
 const styles = StyleSheet.create({
+  hostWait: { position: 'absolute', left: 16, right: 16, zIndex: 60, padding: 12, borderRadius: 16, backgroundColor: 'rgba(20,14,4,0.94)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.6)', alignItems: 'center' },
+  hostWaitTitle: { color: '#F3D27A', fontSize: 15, fontWeight: '900' },
+  hostWaitSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12, textAlign: 'center', marginTop: 3 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
   roundBtn: {
     width: 34,

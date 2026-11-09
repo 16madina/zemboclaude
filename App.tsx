@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { setAudioModeAsync } from 'expo-audio';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from './src/theme';
@@ -37,7 +37,8 @@ import { UserProfile, type ProfileTarget } from './src/post/UserProfile';
 import { VideoViewer } from './src/components/VideoViewer';
 import { toPost } from './src/post/posts';
 import type { Post } from './src/data/feed';
-import { doc, getDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc } from 'firebase/firestore';
+import { HOST_GONE_MS } from './src/live/onair';
 import { db } from './src/lib/firebase';
 import type { MediaKind } from './src/post/posts';
 
@@ -82,6 +83,39 @@ function Main() {
   const [talkConfig, setTalkConfig] = useState<TalkConfig | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
   const [motOpen, setMotOpen] = useState(false);
+  // l'hôte rouvre l'app après une coupure (batterie, app fermée) : sa partie en live l'attend encore
+  const [resumeGame, setResumeGame] = useState<'lettres' | 'motdor' | null>(null);
+  const resumeAsked = useRef('');
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || resumeAsked.current === uid) return;
+    resumeAsked.current = uid;
+    let off = false;
+    void (async () => {
+      for (const f of ['lettres', 'motdor'] as const) {
+        const d = await getDoc(doc(db, 'onAir', `${f}-${uid}`)).catch(() => null);
+        const at = (d?.data()?.aliveAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+        if (!d?.exists() || Date.now() - at > HOST_GONE_MS) continue;
+        if (off) return;
+        const name = f === 'lettres' ? 'Lettres d’Or' : 'Mot d’Or';
+        Alert.alert('Ta partie est encore en cours', `${name} : tes joueurs t’attendent depuis la coupure. Tu veux reprendre ?`, [
+          { text: 'Terminer le live', style: 'destructive', onPress: () => void deleteDoc(doc(db, 'onAir', `${f}-${uid}`)).catch(() => {}) },
+          {
+            text: 'Reprendre',
+            onPress: () => {
+              setResumeGame(f);
+              if (f === 'lettres') setGameOpen(true);
+              else setMotOpen(true);
+            },
+          },
+        ]);
+        return;
+      }
+    })();
+    return () => {
+      off = true;
+    };
+  }, [user?.uid]);
   const [publish, setPublish] = useState<MediaKind | null>(null);
 
   // notifications push : on range l'adresse du téléphone, et une alerte touchée ouvre le bon onglet
@@ -209,8 +243,22 @@ function Main() {
       />
       <SlamTherapie open={talk === 'slam'} config={talkConfig} onClose={() => setTalk(null)} />
       <MicroOuvert open={talk === 'open-mic'} config={talkConfig} onClose={() => setTalk(null)} />
-      <LettresDor open={gameOpen} onClose={() => setGameOpen(false)} />
-      <MotDor open={motOpen} onClose={() => setMotOpen(false)} />
+      <LettresDor
+        open={gameOpen}
+        resume={resumeGame === 'lettres'}
+        onClose={() => {
+          setGameOpen(false);
+          setResumeGame(null);
+        }}
+      />
+      <MotDor
+        open={motOpen}
+        resume={resumeGame === 'motdor'}
+        onClose={() => {
+          setMotOpen(false);
+          setResumeGame(null);
+        }}
+      />
       <PublishScreen
         kind={publish}
         onClose={() => setPublish(null)}

@@ -1032,7 +1032,8 @@ exports.worldProfileRemoved = onDocumentDeleted({ ...on('worldProfiles/{uid}'), 
 // L'hôte a quitté sans terminer (app fermée de force, téléphone éteint, plus de réseau) : son live ne donne plus
 // signe de vie (aliveAt toutes les 30 s). Au bout de 3 minutes on le retire, ce qui ferme aussi sa salle LiveKit.
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-exports.cleanStaleLives = onSchedule({ schedule: 'every 5 minutes', region: REGION, timeoutSeconds: 120 }, async () => {
+// un live sans signe de son hôte depuis 3 min (coupure, batterie, app fermée) est terminé pour tout le monde ; vérifié chaque minute
+exports.cleanStaleLives = onSchedule({ schedule: 'every 1 minutes', region: REGION, timeoutSeconds: 120 }, async () => {
   const db = getFirestore();
   const limit = new Date(Date.now() - 3 * 60_000);
   const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();

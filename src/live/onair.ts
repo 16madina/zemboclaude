@@ -72,8 +72,31 @@ export type OnAirLive = {
 
 export type LiveChatMsg = { id: string; uid: string; pseudo: string; text: string; at: number };
 
-const BEAT = 30_000;
+const BEAT = 15_000;
 const STALE = 90_000;
+/** Sans signe de l'hôte depuis ce temps : « l'hôte a perdu la connexion, on l'attend » */
+export const HOST_WAIT_MS = 45_000;
+/** Sans signe de l'hôte depuis ce temps : le live est terminé pour tout le monde */
+export const HOST_GONE_MS = 180_000;
+
+/**
+ * Depuis combien de temps l'hôte ne donne plus signe de vie (en ms), vu de mon téléphone.
+ * On mesure avec l'heure de MON téléphone le moment où son signal (toutes les 15 s) arrive, pour ne pas
+ * dépendre d'une horloge mal réglée. Être éliminé ou descendu de scène ne compte pas : seul le téléphone compte.
+ */
+export function useHostSilence(live: OnAirLive | null | undefined) {
+  const last = useRef({ beat: 0, at: Date.now() });
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (live && live.aliveAt !== last.current.beat) last.current = { beat: live.aliveAt, at: Date.now() };
+  }, [live]);
+  if (!live) return 0;
+  return Math.max(0, now - last.current.at);
+}
 
 /** Nom de la salle d'un live : format + identifiant de l'hôte (ex. table-abc123) */
 export const roomOf = (format: LiveFormat, uid: string) => `${format}-${uid}`;
@@ -206,7 +229,7 @@ export function useHostOnAir(
   const configRef = useRef(opts.config);
   configRef.current = opts.config;
 
-  // mise à l'antenne, signe de vie toutes les 30 s, retrait à la fermeture
+  // mise à l'antenne, signe de vie toutes les 15 s, retrait à la fermeture
   useEffect(() => {
     if (!room || !uid) return;
     const ref = doc(db, 'onAir', room);
@@ -284,5 +307,11 @@ export function useHostOnAir(
     );
   }, [room]);
 
-  return { room, viewers: live?.viewers ?? 0, send, stopped };
+  // mon live a été retiré pendant mon absence (plus de 3 min sans connexion) : il est terminé
+  const had = useRef(false);
+  if (live) had.current = true;
+  if (!room) had.current = false;
+  const lost = had.current && live === null;
+
+  return { room, viewers: live?.viewers ?? 0, send, stopped, lost };
 }
