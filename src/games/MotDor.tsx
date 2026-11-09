@@ -377,7 +377,7 @@ function Game({
   const canAsk = true;
   const playersOf = (ids: string[]) => ids.map((id) => stage.find((p) => p.id === id)).filter((p): p is P => !!p);
 
-  // ── caméras (LiveKit) : seul le joueur actif a le micro ouvert pendant son tour ──
+  // ── caméras (LiveKit) : pendant un tour, seul le joueur actif a le micro ouvert ; entre les tours, tout le monde parle ──
   const [camReady, setCamReady] = useState(false);
   const [myMic, setMyMic] = useState(true);
   const liveRoom = !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
@@ -399,7 +399,8 @@ function Game({
   const media = useLiveMedia(sharedRoom, {
     // entre amis : éliminé, on reste à l'écran caméra allumée
     publish: (follower || camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
-    mic: myMic && phase === 'turn' && activeId === 'me', // fermé pour tous les autres, impossible à rallumer
+    // pendant un tour, seul le joueur actif parle (personne ne souffle le mot) ; entre les tours, tout le monde peut parler
+    mic: myMic && (phase !== 'turn' || activeId === 'me'),
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images
     audio: !(quiet && muted),
@@ -1472,7 +1473,7 @@ function Game({
           const isOut = out.includes(p.id);
           const tries = triesOf(p);
           const crown = streaks[p.id] ?? 0;
-          const micOn = phase === 'turn' && p.id === activeId && (!p.me || myMic);
+          const micOn = (phase !== 'turn' || p.id === activeId) && (!p.me || myMic);
           return (
             <Pressable
               key={p.id}
@@ -1496,7 +1497,7 @@ function Game({
                 <View style={[styles.mic, !micOn && { backgroundColor: 'rgba(229,72,77,0.85)' }]}>
                   <Ionicons name={micOn ? 'mic' : 'mic-off'} size={11} color="#fff" />
                 </View>
-                {p.me && media.status === 'on' && myTurn && (
+                {p.me && media.status === 'on' && (phase !== 'turn' || myTurn) && (
                   <Pressable onPress={() => setMyMic((m) => !m)} hitSlop={6} style={[styles.myMicBtn, !myMic && { backgroundColor: RED }]}>
                     <Ionicons name={myMic ? 'mic' : 'mic-off'} size={12} color="#fff" />
                   </Pressable>
