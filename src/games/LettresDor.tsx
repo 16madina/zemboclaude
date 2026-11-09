@@ -510,7 +510,10 @@ function Game({
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     // éliminé entre amis : on reste à l'écran, caméra allumée
-    publish: follower ? !quiet && (meOnStage || meBenched) && phase !== 'mode' : camReady && (meOnStage || meBenched) && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
+    // l'hôte parle toujours à son live, même pendant les inscriptions ou s'il présente sans jouer ;
+    // sa caméra s'allume quand il est sur scène
+    publish: follower ? !quiet && (meOnStage || meBenched) && phase !== 'mode' : !['mode', 'size', 'camcheck'].includes(phase),
+    camera: follower ? true : camReady && (meOnStage || meBenched) && phase !== 'signup',
     mic: myMic && phase !== 'play',
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images

@@ -175,7 +175,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const stageFile: number | { uri: string } | undefined = perf?.soundUrl ? { uri: perf.soundUrl } : zemboFile;
   const fileKey = perf?.soundUrl ?? (zemboFile !== undefined ? String(zemboFile) : undefined);
   const [musicOn, setMusicOn] = useState(true);
-  const player = useAudioPlayer(null);
+  // garder la session audio active à la fin de la mélodie : sinon l'iPhone coupe aussi les micros du live
+  const player = useAudioPlayer(null, { keepAudioSessionActive: true });
   const fileRef = useRef<string | undefined>(undefined);
   const [flow, setFlow] = useState<'request' | 'confirm' | 'notice' | null>(null);
   // micro ouvert (hôte, personne au mic) : lecture + enregistrement ; spectateurs : lecture seule (pas de demande d'accès au micro)

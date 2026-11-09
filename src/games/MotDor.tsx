@@ -418,8 +418,10 @@ function Game({
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
+    // l'hôte parle toujours à son live (même s'il présente sans jouer) ; caméra seulement quand il est sur scène.
     // entre amis : éliminé, on reste à l'écran caméra allumée
-    publish: (follower || camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
+    publish: follower ? (amis ? stage.some((p) => p.me) : meOnStage) : true,
+    camera: (follower || camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
     // pendant un tour, seul le joueur actif parle (personne ne souffle le mot) ; entre les tours, tout le monde peut parler
     mic: myMic && (phase !== 'turn' || activeId === 'me'),
     name: profile?.pseudo,

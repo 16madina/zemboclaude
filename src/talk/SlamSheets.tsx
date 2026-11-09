@@ -106,7 +106,8 @@ export function PassageFields({
   const p = value;
   const set = (patch: Partial<Passage>) => onChange({ ...p, ...patch });
   // vraie écoute des mélodies (Zembo Sounds)
-  const player = useAudioPlayer(null);
+  // garder la session audio active à la fin de l'écoute : sinon l'iPhone coupe aussi les micros du live
+  const player = useAudioPlayer(null, { keepAudioSessionActive: true });
   const status = useAudioPlayerStatus(player);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [soon, setSoon] = useState<string | null>(null);
