@@ -9,7 +9,7 @@ import type { Gesture, Mood } from './protocol';
 
 const MARK_X = -0.25;
 const SIDE_X = -4.6;
-const WALK_SPEED = 1.15;
+const WALK_SPEED = 1.25;
 const HEIGHT = 2.1;
 
 const B = {
@@ -81,6 +81,13 @@ export class HumanHost {
   private tmpQ = new THREE.Quaternion();
   private tmpQ2 = new THREE.Quaternion();
   private tmpE = new THREE.Euler();
+  // animations Mixamo (si le fichier en contient) : marche, repos, parole, gestes
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private base: THREE.AnimationAction | null = null;
+  private playingOnce = false;
+  private speakFor = 0;
+  private silentFor = 0;
 
   constructor(gltf: GLTF) {
     this.model = gltf.scene;
@@ -112,10 +119,49 @@ export class HumanHost {
     this.root.position.set(this.x, 0, 0);
     this.root.rotation.y = this.yaw;
     this.baseY = this.bones.get('hips')?.position.y ?? 0;
+    if (gltf.animations.length) {
+      this.mixer = new THREE.AnimationMixer(this.model);
+      for (const clip of gltf.animations) {
+        const a = this.mixer.clipAction(clip);
+        if (!['idle', 'walk', 'talk'].includes(clip.name)) {
+          // le salut Mixamo dure une demi-seconde : on le répète ; les applaudissements deux fois
+          const reps = clip.name === 'wave' ? 3 : clip.name === 'clap' ? 2 : 1;
+          a.setLoop(reps > 1 ? THREE.LoopRepeat : THREE.LoopOnce, reps);
+          a.clampWhenFinished = true;
+        }
+        this.actions.set(clip.name, a);
+      }
+      this.mixer.addEventListener('finished', () => {
+        this.playingOnce = false;
+        this.fadeTo(this.baseName(), 0.45);
+      });
+      this.fadeTo('idle', 0);
+    }
+  }
+
+  private baseName() {
+    return this.walkTarget !== null ? 'walk' : this.speakFor > 0.25 ? 'talk' : 'idle';
+  }
+  private fadeTo(name: string, dur: number) {
+    const next = this.actions.get(name);
+    if (!next || next === this.base) return;
+    next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).fadeIn(dur).play();
+    this.base?.fadeOut(dur);
+    this.base = next;
+  }
+  /** un geste Mixamo joué une fois, puis retour à la marche / au repos / à la parole */
+  private playOnce(name: string) {
+    const a = this.actions.get(name);
+    if (!a) return false;
+    a.reset().setEffectiveWeight(1).fadeIn(0.3).play();
+    if (this.base && this.base !== a) this.base.fadeOut(0.3);
+    this.base = a;
+    this.playingOnce = true;
+    return true;
   }
 
   get clips() {
-    return [`${this.bones.size} os animés`, `${this.faces.length} visage(s)`, `${Object.keys(this.faces[0]?.morphTargetDictionary ?? {}).length} formes`];
+    return [`${this.actions.size} animations Mixamo`, `${this.bones.size} os animés`, `${this.faces.length} visage(s)`, `${Object.keys(this.faces[0]?.morphTargetDictionary ?? {}).length} formes`];
   }
   get position() {
     return this.root.position;
@@ -139,6 +185,11 @@ export class HumanHost {
     this.gesture('wave');
   }
   gesture(g: Gesture) {
+    if (g === 'point') this.lookTarget = 0.45;
+    if (this.mixer) {
+      const clip: Record<Gesture, string> = { wave: 'wave', clap: 'clap', point: 'point', thumbs_up: 'thumbs_up', yes: 'yes', no: 'no', jump: 'celebrate' };
+      if (this.playOnce(clip[g])) return;
+    }
     this.gestureName = g;
     this.gestureT = 0;
     this.gestureLen = g === 'wave' ? 2.4 : g === 'clap' ? 2.2 : g === 'point' ? 2.2 : g === 'thumbs_up' ? 1.8 : g === 'jump' ? 1.2 : 1.4;
@@ -152,11 +203,14 @@ export class HumanHost {
     this.mood = mood;
     this.moodUntil = this.time + 2.6;
     if (mood === 'happy' || mood === 'excited') this.gesture('yes');
-    else if (mood === 'sad') this.gesture('no');
+    else if (mood === 'sad') {
+      if (!(this.mixer && this.playOnce('disappointed'))) this.gesture('no');
+    }
   }
   celebrate() {
     this.mood = 'excited';
     this.moodUntil = this.time + 6;
+    if (this.mixer && this.playOnce('celebrate')) return;
     this.gestureName = 'celebrate';
     this.gestureT = 0;
     this.gestureLen = 5;
@@ -247,6 +301,18 @@ export class HumanHost {
     bone.quaternion.premultiply(local);
   }
 
+  /** ajoute une rotation (repère du personnage) par-dessus la pose donnée par l'animation */
+  private addBone(bone: THREE.Bone, rot: [number, number, number]) {
+    if (!rot[0] && !rot[1] && !rot[2]) return;
+    const parent = bone.parent!;
+    parent.updateWorldMatrix(true, false);
+    const pw = parent.getWorldQuaternion(this.tmpQ);
+    const rootQ = this.root.getWorldQuaternion(this.tmpQ2);
+    const delta = new THREE.Quaternion().setFromEuler(this.tmpE.set(rot[0], rot[1], rot[2], 'YXZ'));
+    const world = rootQ.clone().multiply(delta).multiply(rootQ.clone().invert());
+    bone.quaternion.premultiply(pw.clone().invert().multiply(world).multiply(pw));
+  }
+
   update(dt: number, level: number) {
     this.time += dt;
     // déplacement sur le plateau
@@ -268,14 +334,32 @@ export class HumanHost {
     this.look += (this.lookTarget - this.look) * Math.min(1, dt * 6);
     // petit rebond du bassin en marchant
     const hips = this.bones.get('hips');
-    if (hips) hips.position.y = this.baseY + Math.abs(Math.sin(this.walkPhase)) * 0.25 * this.walkAmount;
-    // squelette
-    const pose = this.pose(dt, level);
-    this.root.updateMatrixWorld(true);
-    for (const k of ORDER) {
-      const bone = this.bones.get(k);
-      const rest = this.rest.get(k);
-      if (bone && rest) this.applyBone(bone, rest, pose[k] ?? [0, 0, 0]);
+    if (hips && !this.mixer) hips.position.y = this.baseY + Math.abs(Math.sin(this.walkPhase)) * 0.25 * this.walkAmount;
+    // squelette : animations Mixamo (+ regard par-dessus), sinon mouvements calculés
+    if (this.mixer) {
+      // parle-t-il ? (un peu d'inertie pour ne pas changer d'animation à chaque syllabe)
+      if (level > 0.03) {
+        this.speakFor += dt;
+        this.silentFor = 0;
+      } else {
+        this.silentFor += dt;
+        if (this.silentFor > 0.7) this.speakFor = 0;
+      }
+      if (!this.playingOnce) this.fadeTo(this.baseName(), 0.4);
+      this.mixer.update(dt);
+      this.root.updateMatrixWorld(true);
+      const head = this.bones.get('head');
+      const neck = this.bones.get('neck');
+      if (neck) this.addBone(neck, [0, this.look * 0.3, 0]);
+      if (head) this.addBone(head, [0, this.look * 0.6, 0]);
+    } else {
+      const pose = this.pose(dt, level);
+      this.root.updateMatrixWorld(true);
+      for (const k of ORDER) {
+        const bone = this.bones.get(k);
+        const rest = this.rest.get(k);
+        if (bone && rest) this.applyBone(bone, rest, pose[k] ?? [0, 0, 0]);
+      }
     }
     // visage : clignements, humeur, lèvres
     this.nextBlink -= dt;

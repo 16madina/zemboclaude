@@ -36,7 +36,7 @@ camera.position.set(0.25, 2.0, 8.8);
 camera.lookAt(0.25, 1.85, 0);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.55, 0.6, 0.82));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.4, 0.55, 0.9));
 composer.addPass(new OutputPass());
 const set = buildSet(scene);
 
@@ -108,6 +108,8 @@ function command(c: HostCommand): Promise<void> {
   return Promise.resolve();
 }
 (window as unknown as { zemboHost: { send: (c: HostCommand) => Promise<void> } }).zemboHost = { send: command };
+// diagnostic : position et état de l'animateur
+(window as unknown as { __zemboDebug: () => unknown }).__zemboDebug = () => (host ? { x: +host.position.x.toFixed(2), loaded: true } : { loaded: false });
 
 // ── boucle d'affichage ──
 const clock = new THREE.Clock();

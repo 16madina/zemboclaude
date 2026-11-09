@@ -189,6 +189,100 @@ for img in bpy.data.images:
     if img.size[0] > 2048:
         img.scale(2048, int(img.size[1] * 2048 / img.size[0]))
 
+# ── animations Mixamo (dossier --anims) : copiées sur le squelette du personnage ──
+# Les fichiers Mixamo sont en pose « T » (bras à l'horizontale) ; MakeHuman est bras baissés.
+# Pour chaque os, on reproduit sa DIRECTION dans l'espace (pas sa rotation brute), ce qui corrige l'écart de pose.
+ANIMS = args[args.index("--anims") + 1] if "--anims" in args else None
+CLIPS = {
+    "Breathing Idle": "idle", "Walking": "walk", "Waving": "wave", "Talking": "talk", "Clapping": "clap",
+    "Pointing": "point", "Standing Thumbs Up": "thumbs_up", "Head Nod Yes": "yes", "Shaking Head No": "no",
+    "Cheering": "celebrate", "Disappointed": "disappointed",
+}
+PREVIEW_CLIP = args[args.index("--preview") + 1] if "--preview" in args else None
+if ANIMS:
+    from mathutils import Quaternion
+    scene = bpy.context.scene
+    scene.render.fps = 30
+    tgt = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    tgt_w = tgt.matrix_world.to_3x3().normalized().to_quaternion()
+    rest_a = {b.name: b.matrix_local.to_3x3().normalized().to_quaternion() for b in tgt.data.bones}
+    order = []
+    def walk_bones(b):
+        order.append(b)
+        for c in b.children:
+            walk_bones(c)
+    for b in tgt.data.bones:
+        if b.parent is None:
+            walk_bones(b)
+    for fbx, clip in CLIPS.items():
+        path = os.path.join(ANIMS, fbx + ".fbx")
+        if not os.path.exists(path):
+            print("[zembo] animation absente :", fbx)
+            continue
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.fbx(filepath=path, automatic_bone_orientation=False)
+        new_objs = [o for o in bpy.data.objects if o not in before]
+        src = next(o for o in new_objs if o.type == "ARMATURE")
+        src_act = src.animation_data.action
+        f0, f1 = (int(round(v)) for v in src_act.frame_range)
+        src_w = src.matrix_world.to_3x3().normalized().to_quaternion()
+        src_rest_w = {b.name: src_w @ b.matrix_local.to_3x3().normalized().to_quaternion() for b in src.data.bones}
+        # orientation « alignée » de chaque os cible : même direction que l'os Mixamo au repos, en gardant son propre repère
+        aligned_w = {}
+        for b in tgt.data.bones:
+            if b.name not in src_rest_w:
+                continue
+            sb = src.data.bones[b.name]
+            src_dir = (src.matrix_world.to_3x3() @ (sb.tail_local - sb.head_local)).normalized()
+            tgt_dir = (tgt.matrix_world.to_3x3() @ (b.tail_local - b.head_local)).normalized()
+            aligned_w[b.name] = tgt_dir.rotation_difference(src_dir) @ (tgt_w @ rest_a[b.name])
+        act = bpy.data.actions.new(clip)
+        act.use_fake_user = True
+        tgt.animation_data_create()
+        tgt.animation_data.action = act
+        last = {}
+        for f in range(f0, f1 + 1):
+            scene.frame_set(f)
+            pose_a = {}
+            for b in order:
+                pb = tgt.pose.bones[b.name]
+                parent_pose = pose_a.get(b.parent.name) if b.parent else None
+                if b.name in aligned_w:
+                    spb = src.pose.bones[b.name]
+                    src_pose_w = src_w @ spb.matrix.to_3x3().normalized().to_quaternion()
+                    pose_w = src_pose_w @ src_rest_w[b.name].inverted() @ aligned_w[b.name]
+                    pose_a[b.name] = tgt_w.inverted() @ pose_w
+                else:
+                    # os absent chez Mixamo : il suit son parent
+                    rel = (rest_a[b.parent.name].inverted() @ rest_a[b.name]) if b.parent else rest_a[b.name]
+                    pose_a[b.name] = (parent_pose @ rel) if parent_pose else rest_a[b.name]
+                    continue
+                if b.parent:
+                    rest_rel = rest_a[b.parent.name].inverted() @ rest_a[b.name]
+                    basis = rest_rel.inverted() @ (parent_pose or rest_a[b.parent.name]).inverted() @ pose_a[b.name]
+                else:
+                    basis = rest_a[b.name].inverted() @ pose_a[b.name]
+                if b.name in last and last[b.name].dot(basis) < 0:
+                    basis.negate()
+                last[b.name] = basis
+                pb.rotation_mode = "QUATERNION"
+                pb.rotation_quaternion = basis
+                pb.keyframe_insert("rotation_quaternion", frame=f - f0 + 1, group=b.name)
+        for o in new_objs:
+            bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.actions.remove(src_act)
+        print(f"[zembo] animation « {clip} » : {f1 - f0 + 1} images")
+    # aperçu d'un geste, sinon la pose de repos
+    if PREVIEW_CLIP and PREVIEW_CLIP in bpy.data.actions:
+        tgt.animation_data.action = bpy.data.actions[PREVIEW_CLIP]
+        a0, a1 = bpy.data.actions[PREVIEW_CLIP].frame_range
+        scene.frame_set(int((a0 + a1) / 2))
+    else:
+        tgt.animation_data.action = None
+        for pb in tgt.pose.bones:
+            pb.rotation_quaternion = (1, 0, 0, 0)
+        scene.frame_set(1)
+
 # ── image d'aperçu ──
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_EEVEE_NEXT"
@@ -218,7 +312,7 @@ for (x, y, z, e) in [(1.5, -3, 3, 260), (-2, -2.5, 2, 110), (0, 3, 3, 300)]:
     l.rotation_euler = (Vector((0, 0, top * 0.6)) - Vector((x, y, z))).to_track_quat("-Z", "Y").to_euler()
     bpy.context.collection.objects.link(l)
 os.makedirs(OUT, exist_ok=True)
-scene.render.filepath = os.path.join(OUT, f"{WHO}{TAG}.png")
+scene.render.filepath = os.path.join(OUT, f"{WHO}{TAG}{'_' + PREVIEW_CLIP if PREVIEW_CLIP else ''}.png")
 bpy.ops.render.render(write_still=True)
 print("[zembo] aperçu :", scene.render.filepath)
 
@@ -250,7 +344,12 @@ if WANT_GLB:
                 o.modifiers.remove(mod)
                 print("[zembo] peau cachée retirée :", o.name, len(kill), "points")
     glb = os.path.join(OUT, f"{WHO}.glb")
+    if ANIMS:
+        tgt.animation_data.action = None
+        for pb in tgt.pose.bones:
+            pb.rotation_quaternion = (1, 0, 0, 0)
     bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", export_skins=True, export_morph=True,
-                              export_morph_normal=False, export_animations=False, export_apply=False,
+                              export_morph_normal=False, export_animations=bool(ANIMS), export_animation_mode="ACTIONS",
+                              export_apply=False,
                               export_image_format="JPEG", export_jpeg_quality=85)
     print("[zembo] 3D :", glb, round(os.path.getsize(glb) / 1e6, 1), "Mo")
