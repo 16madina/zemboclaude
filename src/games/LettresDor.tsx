@@ -793,10 +793,37 @@ function Game({
   }, [phase, revealed, results, sfx]);
 
   // ── 2a. Lettres : chaque joueur choisit Voyelle ou Consonne à son tour ──
+  // mon choix voyelle / consonne en attente (chez un joueur, la lettre arrive du téléphone de l'hôte)
+  const [pendingPick, setPendingPick] = useState<'V' | 'C' | null>(null);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setPendingPick(null);
+    if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    // nouveau tirage : mon bouton peut de nouveau servir
+    if (phase !== 'choose') myPickAt.current = -1;
+  }, [letters.length, phase]);
+  // mon propre bouton : une seule lettre par appui, même si le doigt tape deux fois très vite
+  const myPickAt = useRef(-1);
+  const pressPick = (want: 'V' | 'C') => {
+    if (myPickAt.current === letters.length) return;
+    myPickAt.current = letters.length;
+    choose(want);
+  };
   const choose = (want: 'V' | 'C') => {
     if (phase !== 'choose' || letters.length >= LETTER_COUNT) return;
     if (follower) {
-      if (chooser?.me) sendMove(follow!.room, { pick: want, seq: Date.now() }).catch(() => {});
+      if (!chooser?.me || pendingPick) return;
+      // réponse immédiate : vibration, bouton enfoncé, « ? » à la place de la prochaine lettre
+      setPendingPick(want);
+      void hx.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      const retry = () => {
+        setPendingPick(null);
+        myPickAt.current = -1;
+      };
+      sendMove(follow!.room, { pick: want, seq: Date.now() }).catch(retry);
+      // pas de réponse de l'hôte au bout de 5 s (connexion) : on peut retoucher
+      if (pendingTimer.current) clearTimeout(pendingTimer.current);
+      pendingTimer.current = setTimeout(retry, 5000);
       return;
     }
     const v = letters.filter(isVowel).length;
@@ -1697,6 +1724,14 @@ function Game({
               <View style={styles.tiles}>
                 {Array.from({ length: LETTER_COUNT }).map((_, i) => {
                   const l = boardLetters[i];
+                  if (!l && pendingPick && phase === 'choose' && i === boardLetters.length) {
+                    // ma lettre arrive
+                    return (
+                      <View key={i} style={[styles.tile, styles.tilePending, { width: tile, height: 46 }]}>
+                        <Text style={[styles.tileText, { color: GOLD, fontSize: Math.min(22, tile * 0.6) }]}>?</Text>
+                      </View>
+                    );
+                  }
                   if (!l) return <View key={i} style={[styles.tile, styles.tileEmpty, { width: tile, height: 46 }]} />;
                   const used = picked.includes(i) || !!mine || reveal || !meOnStage || phase === 'choose';
                   const dim = phase === 'play' && (picked.includes(i) || !!mine);
@@ -1838,14 +1873,25 @@ function Game({
                   <View>
                     <Text style={styles.myTurn}>À toi ! Voyelle ou consonne ?</Text>
                     <View style={styles.inputRow}>
-                      <Pressable onPress={() => choose('V')} style={{ flex: 1 }}>
+                      {/* dès que le doigt touche (pas au relâcher), et bouton bloqué tant que la lettre n'est pas arrivée */}
+                      <Pressable
+                        onPressIn={() => pressPick('V')}
+                        disabled={!!pendingPick}
+                        hitSlop={8}
+                        style={({ pressed }) => [{ flex: 1 }, (pressed || pendingPick === 'V') && styles.vcPressed, pendingPick === 'C' && { opacity: 0.35 }]}
+                      >
                         <LinearGradient colors={['#FFF6D0', '#F6D36A', '#C99A2E']} style={styles.vcBtn}>
-                          <Text style={styles.vcText}>Voyelle</Text>
+                          <Text style={styles.vcText}>{pendingPick === 'V' ? 'Voyelle…' : 'Voyelle'}</Text>
                         </LinearGradient>
                       </Pressable>
-                      <Pressable onPress={() => choose('C')} style={{ flex: 1 }}>
+                      <Pressable
+                        onPressIn={() => pressPick('C')}
+                        disabled={!!pendingPick}
+                        hitSlop={8}
+                        style={({ pressed }) => [{ flex: 1 }, (pressed || pendingPick === 'C') && styles.vcPressed, pendingPick === 'V' && { opacity: 0.35 }]}
+                      >
                         <LinearGradient colors={['#B79CFF', '#7C4DFF', '#4B2BB8']} style={styles.vcBtn}>
-                          <Text style={[styles.vcText, { color: '#fff' }]}>Consonne</Text>
+                          <Text style={[styles.vcText, { color: '#fff' }]}>{pendingPick === 'C' ? 'Consonne…' : 'Consonne'}</Text>
                         </LinearGradient>
                       </Pressable>
                     </View>
@@ -3879,8 +3925,10 @@ const styles = StyleSheet.create({
   quitText: { color: 'rgba(255,255,255,0.7)', fontSize: 13, fontWeight: '800' },
 
   // tournoi : manche, choix des lettres, couronnes, file
-  vcBtn: { height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  vcText: { color: INK, fontSize: 15, fontWeight: '900' },
+  vcBtn: { height: 54, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  vcText: { color: INK, fontSize: 17, fontWeight: '900' },
+  vcPressed: { transform: [{ scale: 0.95 }], opacity: 0.85 },
+  tilePending: { borderWidth: 2, borderColor: GOLD, borderStyle: 'dashed', backgroundColor: 'rgba(243,210,122,0.12)', alignItems: 'center', justifyContent: 'center' },
   pickNote: { color: 'rgba(255,255,255,0.6)', fontSize: 11.5, fontWeight: '700', marginTop: 3 },
   choosingTag: { position: 'absolute', top: 6, left: 6, paddingHorizontal: 7, height: 20, borderRadius: 10, backgroundColor: GOLD, justifyContent: 'center' },
   choosingText: { color: INK, fontSize: 10, fontWeight: '900' },
