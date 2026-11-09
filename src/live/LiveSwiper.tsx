@@ -82,7 +82,7 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // Barre à gauche de chaque live (pas pour l'hôte) : partager le live, et « ••• » pour signaler le live
+  // Barre en bas à droite de chaque live, comme sur les vidéos de l'accueil (pas pour l'hôte) : partager le live, et « ••• » pour signaler le live
   // (il arrive dans le panneau admin) ou bloquer l'hôte (son live disparaît tout de suite).
   // L'arrêt d'un live se fait depuis le panneau admin.
   const insets = useSafeAreaInsets();
@@ -149,7 +149,7 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
         />
       </Animated.View>
       {cur && !cur.demo && auth.currentUser && cur.uid !== auth.currentUser.uid && (
-        <View style={[styles.rail, { top: H * 0.44 }]} pointerEvents="box-none">
+        <View style={[styles.rail, { bottom: insets.bottom + 74 }]} pointerEvents="box-none">
           <Pressable
             onPress={() =>
               void Share.share({ message: `Viens voir le live de @${cur.pseudo || cur.name || 'Zembo'} sur Zembo 🎥 https://zembo-claude.web.app` }).catch(() => {})
