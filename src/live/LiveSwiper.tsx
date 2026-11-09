@@ -206,7 +206,8 @@ function Waiting({ live }: { live: OnAirLive }) {
 }
 
 const styles = StyleSheet.create({
-  rail: { position: 'absolute', left: 8, alignItems: 'center', zIndex: 60 },
+  // comme TikTok : les boutons sur le bord droit de l'écran
+  rail: { position: 'absolute', right: 8, alignItems: 'center', zIndex: 60 },
   railBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
   railText: { color: '#fff', fontSize: 10, fontWeight: '800', marginTop: 3, textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
   modBtn: {
