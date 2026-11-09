@@ -398,7 +398,9 @@ function Game({
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
   // l'hôte ne donne plus signe de vie (coupure, batterie, app fermée) : on l'attend 3 min, puis le live est terminé
-  const silent = useHostSilence(follower && !quiet ? followAir : null);
+  // autre signe de vie de l'hôte : sa vidéo arrive ou sa partie avance (voir plus bas)
+  const [hostPulse, setHostPulse] = useState(0);
+  const silent = useHostSilence(follower && !quiet ? followAir : null, hostPulse);
   const ended = follower && !quiet && (followAir === null || silent > HOST_GONE_MS);
   const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
@@ -1028,6 +1030,21 @@ function Game({
   );
 
   const snap = useGameState<MotSnap>(follower ? follow!.room : null);
+  // l'hôte est là tant que sa partie avance ou que sa vidéo arrive (même si son signal sur le serveur tarde)
+  useEffect(() => {
+    if (follower && snap) setHostPulse(Date.now());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap]);
+  useEffect(() => {
+    if (!follower || quiet || media.status !== 'on') return;
+    const check = () => {
+      if (media.present(follow!.uid)) setHostPulse(Date.now());
+    };
+    check();
+    const t = setInterval(check, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.status]);
   // les absents, avec l'heure (sur mon téléphone) où leur place sera perdue
   const [awayShared, setAwayShared] = useState<Record<string, number>>({});
   useEffect(() => {

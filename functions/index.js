@@ -1030,16 +1030,40 @@ exports.worldProfileRemoved = onDocumentDeleted({ ...on('worldProfiles/{uid}'), 
 
 // ── Lives abandonnés ──
 // L'hôte a quitté sans terminer (app fermée de force, téléphone éteint, plus de réseau) : son live ne donne plus
-// signe de vie (aliveAt toutes les 30 s). Au bout de 3 minutes on le retire, ce qui ferme aussi sa salle LiveKit.
+// signe de vie (aliveAt toutes les 15 s). Au bout de 3 minutes on le retire, ce qui ferme aussi sa salle LiveKit —
+// sauf si l'hôte est encore dans sa salle vidéo : il est là, seul son signal s'est perdu.
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 // un live sans signe de son hôte depuis 3 min (coupure, batterie, app fermée) est terminé pour tout le monde ; vérifié chaque minute
-exports.cleanStaleLives = onSchedule({ schedule: 'every 1 minutes', region: REGION, timeoutSeconds: 120 }, async () => {
-  const db = getFirestore();
-  const limit = new Date(Date.now() - 3 * 60_000);
-  const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();
-  await Promise.all(stale.docs.map((d) => d.ref.delete().catch(() => {})));
-  if (stale.size) console.info('lives abandonnés retirés', stale.size);
-});
+exports.cleanStaleLives = onSchedule(
+  { schedule: 'every 1 minutes', region: REGION, timeoutSeconds: 120, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] },
+  async () => {
+    const db = getFirestore();
+    const limit = new Date(Date.now() - 3 * 60_000);
+    const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();
+    if (!stale.size) return;
+    const svc = new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+    let removed = 0;
+    let kept = 0;
+    await Promise.all(
+      stale.docs.map(async (d) => {
+        // son signal n'arrive plus, mais l'hôte est encore dans la salle vidéo : il est là, on garde le live
+        // (sinon on couperait la vidéo de tout le monde pendant qu'il joue)
+        const host = d.get('uid');
+        const inVideo = await svc
+          .listParticipants(d.id)
+          .then((ps) => ps.some((p) => p.identity === host))
+          .catch(() => false);
+        if (inVideo) {
+          kept += 1;
+          return d.ref.update({ aliveAt: FieldValue.serverTimestamp() }).catch(() => {});
+        }
+        removed += 1;
+        return d.ref.delete().catch(() => {});
+      }),
+    );
+    console.info('lives sans signal', { retirés: removed, gardés_hôte_en_vidéo: kept });
+  },
+);
 
 // ── Invitations dans un live ──
 // invites/{id} : quelqu'un dans un live invite une personne qu'il suit (« viens t'asseoir à ma table », « viens jouer »).

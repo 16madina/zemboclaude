@@ -83,8 +83,10 @@ export const HOST_GONE_MS = 180_000;
  * Depuis combien de temps l'hôte ne donne plus signe de vie (en ms), vu de mon téléphone.
  * On mesure avec l'heure de MON téléphone le moment où son signal (toutes les 15 s) arrive, pour ne pas
  * dépendre d'une horloge mal réglée. Être éliminé ou descendu de scène ne compte pas : seul le téléphone compte.
+ * pulse : un autre signe de vie de l'hôte (sa vidéo arrive, sa partie avance) : chaque changement remet le compteur à zéro,
+ * pour ne jamais dire « l'hôte a perdu la connexion » alors qu'on le voit jouer.
  */
-export function useHostSilence(live: OnAirLive | null | undefined) {
+export function useHostSilence(live: OnAirLive | null | undefined, pulse?: number) {
   const last = useRef({ beat: 0, at: Date.now() });
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -94,6 +96,9 @@ export function useHostSilence(live: OnAirLive | null | undefined) {
   useEffect(() => {
     if (live && live.aliveAt !== last.current.beat) last.current = { beat: live.aliveAt, at: Date.now() };
   }, [live]);
+  useEffect(() => {
+    if (pulse) last.current = { ...last.current, at: Date.now() };
+  }, [pulse]);
   if (!live) return 0;
   return Math.max(0, now - last.current.at);
 }
