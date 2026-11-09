@@ -2205,11 +2205,7 @@ function Game({
                     </Pressable>
                   </View>
                 )}
-                <LinearGradient
-                  colors={['transparent', 'rgba(8,6,30,0.85)', 'rgba(8,6,30,0.97)']}
-                  locations={[0.45, 0.75, 1]}
-                  style={StyleSheet.absoluteFill}
-                />
+                {/* pas d'ombre sombre sur la caméra : le nom reste lisible grâce à l'ombre du texte */}
                 {!!awayEnds[p.id] && !p.me && <AwayBadge endsAt={awayEnds[p.id]} />}
                 <View style={styles.camDot} />
                 {(micsOff || (p.me ? !myMic : p.real && media.status === 'on' && !media.micOn(p.id))) && (
@@ -3976,7 +3972,7 @@ const styles = StyleSheet.create({
     bottom: 7,
     alignItems: 'center',
   },
-  camName: { color: '#fff', fontSize: 14, fontWeight: '900', maxWidth: '92%' },
+  camName: { color: '#fff', fontSize: 14, fontWeight: '900', maxWidth: '92%', textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   ptsPill: {
     marginTop: 4,
     paddingHorizontal: 12,

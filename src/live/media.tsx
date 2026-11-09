@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { NativeModules, Platform, TurboModuleRegistry, type ViewStyle } from 'react-native';
+import { Alert, Linking, NativeModules, PermissionsAndroid, Platform, TurboModuleRegistry, type ViewStyle } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import type { LocalVideoTrack, Participant, Room } from 'livekit-client';
@@ -65,6 +65,44 @@ function audioOff() {
   audioUsers = Math.max(0, audioUsers - 1);
   if (audioUsers === 0) void rn!.AudioSession.stopAudioSession();
 }
+
+// ── Caméra et micro bloqués (refusés une fois dans les réglages du téléphone) ──
+// Sans accès, la caméra et le micro ne partent pas : les autres ne te voient pas et ne t'entendent pas,
+// alors que toi tu les vois et les entends. On le dit clairement, une fois, avec un bouton vers les réglages.
+let warned = false;
+function warnBlocked(what: string) {
+  if (warned) return;
+  warned = true;
+  Alert.alert(
+    what === 'Caméra' ? 'Caméra bloquée' : what === 'Micro' ? 'Micro bloqué' : 'Caméra et micro bloqués',
+    `Zembo n’a pas accès à ${what === 'Caméra' ? 'ta caméra' : what === 'Micro' ? 'ton micro' : 'ta caméra et ton micro'} : les autres ne te voient pas ou ne t’entendent pas. Autorise-les dans les réglages du téléphone (Zembo → Autorisations), puis reviens dans le live.`,
+    [
+      { text: 'Plus tard', style: 'cancel' },
+      { text: 'Ouvrir les réglages', onPress: () => void Linking.openSettings().catch(() => {}) },
+    ],
+  );
+}
+/** Android : demande l'accès à la caméra et au micro avant de les allumer ; renvoie ce qui est autorisé */
+async function askAndroid(cam: boolean, mic: boolean) {
+  if (Platform.OS !== 'android') return { cam, mic };
+  const want = [...(cam ? [PermissionsAndroid.PERMISSIONS.CAMERA] : []), ...(mic ? [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] : [])];
+  if (!want.length) return { cam, mic };
+  try {
+    const res = await PermissionsAndroid.requestMultiple(want);
+    const ok = (p: string) => res[p as keyof typeof res] === PermissionsAndroid.RESULTS.GRANTED;
+    const camOk = !cam || ok(PermissionsAndroid.PERMISSIONS.CAMERA);
+    const micOk = !mic || ok(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    if (!camOk || !micOk) warnBlocked(!camOk && !micOk ? 'Caméra et micro' : !camOk ? 'Caméra' : 'Micro');
+    return { cam: cam && camOk, mic: mic && micOk };
+  } catch {
+    return { cam, mic };
+  }
+}
+/** L'allumage a échoué : si c'est un refus d'accès, on le dit */
+const failed = (what: string) => (e: unknown) => {
+  const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
+  if (/permission|notallowed|denied|not allowed/i.test(msg)) warnBlocked(what);
+};
 
 export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean }) {
   const [status, setStatus] = useState<MediaStatus>('off');
@@ -161,8 +199,19 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     const r = roomRef.current;
     if (status !== 'on' || !r) return;
     const can = !!r.localParticipant.permissions?.canPublish;
-    r.localParticipant.setCameraEnabled(can && opts.publish && opts.camera !== false).catch(() => {});
-    r.localParticipant.setMicrophoneEnabled(can && opts.publish && opts.mic).catch(() => {});
+    const wantCam = can && opts.publish && opts.camera !== false;
+    const wantMic = can && opts.publish && opts.mic;
+    let off = false;
+    void (async () => {
+      // Android : on demande l'accès d'abord (et on prévient s'il est bloqué) ; iPhone : le système le demande
+      const ok = await askAndroid(wantCam, wantMic);
+      if (off) return;
+      r.localParticipant.setCameraEnabled(ok.cam).catch(failed('Caméra'));
+      r.localParticipant.setMicrophoneEnabled(ok.mic).catch(failed('Micro'));
+    })();
+    return () => {
+      off = true;
+    };
   }, [status, canPublish, opts.publish, opts.mic, opts.camera]);
 
   /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */

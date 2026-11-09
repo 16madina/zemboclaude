@@ -1583,7 +1583,7 @@ function Game({
                 <Face p={p} style={StyleSheet.absoluteFill} />
                 {p.me && <CameraFeed trackRef={media.cameraOf('me')} mirror={media.facing === 'user'} style={StyleSheet.absoluteFill} />}
                 {!p.me && p.real && <CameraFeed trackRef={media.cameraOf(p.id)} style={StyleSheet.absoluteFill} />}
-                <LinearGradient colors={['transparent', 'rgba(8,6,30,0.9)', 'rgba(8,6,30,0.98)']} locations={[0.3, 0.6, 1]} style={StyleSheet.absoluteFill} />
+                {/* pas d'ombre sombre sur la caméra : le nom reste lisible grâce à l'ombre du texte */}
                 {!!awayEnds[p.id] && !p.me && <AwayBadge endsAt={awayEnds[p.id]} />}
                 {crown > 0 && (
                   <View style={styles.crown} pointerEvents="none">
@@ -3035,9 +3035,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   camBottom: { position: 'absolute', left: 0, right: 0, bottom: 6, alignItems: 'center' },
-  camName: { color: '#fff', fontSize: 14, fontWeight: '900', maxWidth: '92%' },
+  camName: { color: '#fff', fontSize: 14, fontWeight: '900', maxWidth: '92%', textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1, maxWidth: '94%' },
-  statusText: { fontSize: 11.5, fontWeight: '800' },
+  statusText: { fontSize: 11.5, fontWeight: '800', textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   triesPill: { marginTop: 4, paddingHorizontal: 10, height: 20, borderRadius: 10, justifyContent: 'center', backgroundColor: GOLD2 },
   triesEmpty: { backgroundColor: 'rgba(0,0,0,0.4)', borderWidth: 1, borderColor: 'rgba(233,185,73,0.5)' },
   triesText: { color: INK, fontSize: 11.5, fontWeight: '900' },
