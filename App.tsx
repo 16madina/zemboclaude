@@ -75,6 +75,8 @@ function Main() {
   const [worldOpen, setWorldOpen] = useState(false);
   const [worldGoTo, setWorldGoTo] = useState<{ tab: 'hellos' | 'messages'; n: number } | null>(null);
   const [liveToOpen, setLiveToOpen] = useState<{ room: string; n: number } | null>(null);
+  // une notification de message privé touchée : la conversation s'ouvre dans l'onglet Messages
+  const [chatToOpen, setChatToOpen] = useState<{ uid: string; pseudo?: string; n: number } | null>(null);
   // ouverts depuis une notification (bandeau Zembo ou notification du téléphone)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [postOpen, setPostOpen] = useState<Post | null>(null);
@@ -158,6 +160,10 @@ function Main() {
       setTab('home');
       if (d.room) setLiveToOpen({ room: d.room, n: Date.now() });
     }
+    else if (d.kind === 'dm' && d.from) {
+      setTab('inbox');
+      setChatToOpen({ uid: d.from, pseudo: d.pseudo, n: Date.now() });
+    }
     else if (d.kind === 'meet') {
       setWorldGoTo({ tab: d.tab === 'messages' ? 'messages' : 'hellos', n: Date.now() });
       setWorldOpen(true);
@@ -205,7 +211,19 @@ function Main() {
           )}
           <View style={page('inbox')} pointerEvents={tab === 'inbox' ? 'auto' : 'none'}>
             {/* toujours monté pour tenir le badge des messages à jour */}
-            <InboxScreen onUnread={onUnread} focused={tab === 'inbox'} />
+            <InboxScreen
+              onUnread={onUnread}
+              focused={tab === 'inbox'}
+              openChat={chatToOpen}
+              onOpenLive={(room) => {
+                setTab('home');
+                setLiveToOpen({ room, n: Date.now() });
+              }}
+              onOpenMeet={() => {
+                setWorldGoTo({ tab: 'hellos', n: Date.now() });
+                setWorldOpen(true);
+              }}
+            />
           </View>
           {visited.profile && (
             <View style={page('profile')}>

@@ -59,7 +59,11 @@ service cloud.firestore {
         && request.resource.data.get('pays', '') is string && request.resource.data.get('pays', '').size() <= 60;
       // modification : le pseudo (réservé dans /usernames), la suspension et les avertissements ne bougent pas
       allow update: if isMe(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushTokens', 'nom', 'prenom', 'pays', 'telephone', 'naissance'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushTokens', 'nom', 'prenom', 'pays', 'telephone', 'naissance', 'prefs'])
+        // réglages : qui peut m'envoyer des messages privés
+        && (!('prefs' in request.resource.data.diff(resource.data).affectedKeys())
+          || (request.resource.data.prefs is map && request.resource.data.prefs.keys().hasOnly(['dm'])
+            && request.resource.data.prefs.get('dm', 'friends') in ['everyone', 'friends', 'nobody']))
         // la date de naissance se donne une seule fois (membres inscrits avant qu'elle soit demandée)
         && (!('naissance' in request.resource.data.diff(resource.data).affectedKeys())
           || (!('naissance' in resource.data) && request.resource.data.naissance is string
@@ -115,6 +119,14 @@ service cloud.firestore {
       match /inbox/{nid} {
         allow read, delete: if isMe(uid);
         allow create, update: if false;
+      }
+      // mes conversations privées (une ligne par personne, tenue par le serveur) : je les lis,
+      // je remets mon compteur « non lus » à zéro, et je peux effacer une conversation de ma liste
+      match /chats/{cid} {
+        allow read, delete: if isMe(uid);
+        allow update: if isMe(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unread'])
+          && request.resource.data.unread == 0;
+        allow create: if false;
       }
       // Zembo Meet : profils passés (on ne les remontre pas pendant 30 jours)
       match /meetPassed/{other} {
@@ -261,6 +273,33 @@ service cloud.firestore {
         || (after.diff(before).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in before)
           && after[request.auth.uid] in ['connect', 'pass'] && resource.data.state == 'mutual');
     }
+    // Messages privés : chats/{a_b}/messages (a et b = les deux identifiants, dans l'ordre)
+    // On écrit à quelqu'un si : il accepte les messages de tout le monde, ou il me suit (« les personnes que je suis »),
+    // ou il m'a déjà écrit dans cette conversation. Jamais en cas de blocage, dans un sens ou dans l'autre.
+    match /chats/{cid} {
+      function members() { return cid.split('_'); }
+      function inChat() { return signedIn() && members().size() == 2 && request.auth.uid in members() && members()[0] < members()[1]; }
+      function otherOf() { return members()[0] == request.auth.uid ? members()[1] : members()[0]; }
+      function dmOpen(other) {
+        let pref = get(/databases/$(database)/documents/users/$(other)).data.get('prefs', {}).get('dm', 'friends');
+        let wrote = get(/databases/$(database)/documents/users/$(other)/chats/$(cid));
+        return pref == 'everyone'
+          || (pref == 'friends' && exists(/databases/$(database)/documents/users/$(other)/following/$(request.auth.uid)))
+          || (wrote != null && wrote.data.get('iWrote', false) == true);
+      }
+      match /messages/{mid} {
+        allow read: if inChat();
+        allow create: if inChat()
+          && request.resource.data.keys().hasOnly(['from', 'text', 'createdAt'])
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time
+          && !blockedBy(otherOf()) && !iBlocked(otherOf())
+          && dmOpen(otherOf());
+        allow update, delete: if false;
+      }
+    }
+
     match /worldMatches/{id} {
       allow read: if signedIn() && request.auth.uid in resource.data.users;
       allow create, delete: if false;

@@ -276,6 +276,17 @@ async function addActivity(uid, a) {
     .catch((err) => console.warn('activity', err.message));
 }
 
+/** La même ligne d'activité pour beaucoup de monde (abonnés prévenus d'un live), par paquets */
+async function addActivityMany(uids, a) {
+  const db = getFirestore();
+  const list = uids.filter((u) => u && u !== a.from);
+  for (let i = 0; i < list.length; i += 400) {
+    const b = db.batch();
+    for (const u of list.slice(i, i + 400)) b.set(db.collection(`users/${u}/activity`).doc(), { ...a, read: false, createdAt: FieldValue.serverTimestamp() });
+    await b.commit().catch((err) => console.warn('activity', err.message));
+  }
+}
+
 /** Ajoute n au compteur d'une publication (et au total de j'aime de son auteur) */
 async function bumpPost(postId, field, n) {
   const db = getFirestore();
@@ -408,10 +419,9 @@ exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
   const fans = await getFirestore().collection(`users/${l.uid}/followers`).limit(1000).get();
   const label = FORMAT_LABEL[l.format] || 'Live';
   const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
-  await notify(
-    fans.docs.map((d) => d.id),
-    { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room, from: l.uid } },
-  );
+  const uids = fans.docs.map((d) => d.id);
+  await notify(uids, { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room, from: l.uid } });
+  await addActivityMany(uids, { kind: 'live', from: l.uid, pseudo: l.pseudo || '', text: title, room: e.params.room });
 });
 
 /** Quelqu'un demande à monter sur scène : l'hôte est prévenu (la salle se termine par son identifiant) */
@@ -422,6 +432,7 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
   const r = e.data?.data() || {};
   if (!(await withinRate(`${e.params.uid}_request_${room}`, 3, 600))) return;
   const isTable = room.startsWith('table-');
+  await addActivity(host, { kind: 'request', from: e.params.uid, pseudo: r.pseudo || '', text: isTable ? 'veut s’asseoir à ta table' : 'veut monter sur scène', room });
   await notify([host], {
     title: isTable ? 'Demande pour ta table' : 'Demande pour monter sur scène',
     body: `@${r.pseudo || 'Quelqu’un'} veut ${isTable ? 's’asseoir à ta table' : 'monter sur scène'}`,
@@ -922,6 +933,7 @@ exports.worldHelloAdded = onDocumentCreated(on('worldHellos/{id}'), async (e) =>
   if (!reverse.exists) {
     // une seule alerte par personne et par jour pour un même expéditeur
     if (await withinRate(`${from}_${to}_hellonotif`, 1, 86400)) {
+      await addActivity(to, { kind: 'hello', from, pseudo: name, text: 't’a envoyé un Hello sur Zembo Meet 👋' });
       await notify([to], { title: '👋 Nouveau Hello', body: `@${name} t’a envoyé un Hello sur Zembo Meet`, data: { kind: 'meet', tab: 'hellos', from } });
     }
     return;
@@ -936,6 +948,8 @@ exports.worldHelloAdded = onDocumentCreated(on('worldHellos/{id}'), async (e) =>
   if (!created) return;
   const other = await meetName(to);
   await Promise.all([
+    addActivity(to, { kind: 'hello', from, pseudo: name, text: 'et toi vous êtes dit Hello 🎉 Lancez votre rencontre !' }),
+    addActivity(from, { kind: 'hello', from: to, pseudo: other, text: 'et toi vous êtes dit Hello 🎉 Lancez votre rencontre !' }),
     notify([to], { title: '🎉 Hello mutuel !', body: `@${name} et toi vous êtes dit Hello. Lancez votre rencontre de 60 secondes.`, data: { kind: 'meet', tab: 'hellos' } }),
     notify([from], { title: '🎉 Hello mutuel !', body: `@${other} et toi vous êtes dit Hello. Lancez votre rencontre de 60 secondes.`, data: { kind: 'meet', tab: 'hellos' } }),
   ]);
@@ -1093,6 +1107,13 @@ exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
       // un spectateur partage le live de quelqu'un d'autre (bouton « Partager » du live)
       const shared = host && host !== v.from;
       const hostName = shared ? String(live.data().pseudo || '') || (await pseudoOf(host)) : '';
+      await addActivity(v.to, {
+        kind: 'invite',
+        from: v.from,
+        pseudo: name,
+        text: shared ? `t’a partagé le live de @${hostName}` : `t’invite ${INVITE_TEXT[format] || 'à son live'}`,
+        room: v.room,
+      });
       await notify([v.to], {
         title: shared ? `📩 @${name} te partage un live` : `📩 @${name} t’invite`,
         body: shared
@@ -1103,6 +1124,29 @@ exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
     }
   }
   await ref.delete().catch(() => {});
+});
+
+// ── Messages privés ──
+// chats/{a_b}/messages/{id} : écrit par l'expéditeur (les règles vérifient qu'il a le droit d'écrire).
+// Ici : filtre d'insultes, anti-spam, la liste des conversations des deux personnes (users/{uid}/chats/{a_b}),
+// et la notification au destinataire.
+exports.chatMessageAdded = onDocumentCreated(on('chats/{cid}/messages/{mid}'), async (e) => {
+  const m = e.data?.data() || {};
+  const members = String(e.params.cid).split('_');
+  if (!m.from || members.length !== 2 || !members.includes(m.from)) return e.data?.ref.delete();
+  // anti-spam : 30 messages par minute au plus
+  if (!(await withinRate(`${m.from}_dm`, 30, 60))) return e.data.ref.delete();
+  const to = members.find((u) => u !== m.from);
+  const clean = await filterField(e.data.ref, 'text', { ...m, uid: m.from }, 'Message privé');
+  const db = getFirestore();
+  const at = FieldValue.serverTimestamp();
+  const last = clean.slice(0, 140);
+  await Promise.all([
+    db.doc(`users/${m.from}/chats/${e.params.cid}`).set({ with: to, last, lastFrom: m.from, at, iWrote: true }, { merge: true }),
+    db.doc(`users/${to}/chats/${e.params.cid}`).set({ with: m.from, last, lastFrom: m.from, at, unread: FieldValue.increment(1) }, { merge: true }),
+  ]).catch((err) => console.warn('chats', err.message));
+  const name = await pseudoOf(m.from);
+  await notify([to], { title: `💬 @${name}`, body: last, data: { kind: 'dm', from: m.from } });
 });
 
 // ── Recherche de membres (Explorer, loupe de l'accueil) ──

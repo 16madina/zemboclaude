@@ -10,6 +10,7 @@ import { useSession } from '../lib/session';
 import { useHidden } from '../lib/safety';
 import { Avatar } from '../lib/profiles';
 import type { PushData } from '../lib/push';
+import { openChatWith } from '../chat/chat';
 
 // Bandeau Zembo en haut de l'écran quand l'app est ouverte (comme sur TikTok) :
 // « @x t'a ajouté en ami », « @x t'invite à sa Zembo Table », « 👋 Nouveau Hello »…
@@ -55,7 +56,9 @@ export function InAppBanner({ onOpen }: { onOpen: (d: PushData) => void }) {
   useEffect(() => {
     if (!cur || !me) return;
     // quelqu'un de bloqué (dans un sens ou dans l'autre) : on ne montre rien
-    if (cur.data.from && hidden.has(cur.data.from)) {
+    // ou un message de la personne dont la conversation est déjà ouverte
+    if ((cur.data.from && hidden.has(cur.data.from)) || (cur.data.kind === 'dm' && cur.data.from && cur.data.from === openChatWith.uid)) {
+      if (cur.data.kind === 'dm') void deleteDoc(doc(db, 'users', me, 'inbox', cur.id)).catch(() => {});
       setQueue((q) => q.slice(1));
       return;
     }

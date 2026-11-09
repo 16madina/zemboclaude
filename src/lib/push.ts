@@ -26,7 +26,7 @@ function load(): Lib | null {
 
 /** Ce que contient une alerte : où aller quand on la touche */
 export type PushData = {
-  kind?: 'follow' | 'like' | 'comment' | 'live' | 'request' | 'meet' | 'support';
+  kind?: 'follow' | 'like' | 'comment' | 'live' | 'request' | 'meet' | 'support' | 'dm';
   /** la personne qui a déclenché la notification (et son pseudo) */
   from?: string;
   pseudo?: string;

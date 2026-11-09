@@ -3,7 +3,7 @@ import { useSafety } from '../lib/safety';
 import { isAdmin } from '../lib/admin';
 import { AdminScreen } from '../admin/AdminScreen';
 import { HelpScreen } from './HelpScreen';
-import { Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -15,7 +15,7 @@ import { Avatar, usePublicProfile } from '../lib/profiles';
 import { EditProfile } from './EditProfile';
 import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
-import { Sheet } from '../table/TableSheets';
+import { SettingsDrawer } from '../settings/SettingsDrawer';
 import { useSession } from '../lib/session';
 import { useDeleteAccount } from '../components/DeleteAccount';
 import { deletePost, useUserPosts } from '../post/posts';
@@ -260,82 +260,18 @@ function ProfileView({
       <VideoViewer posts={list} start={viewer} onClose={() => setViewer(null)} />
       <AdminScreen open={adminOpen} onClose={() => setAdminOpen(false)} />
       <HelpScreen open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <Sheet visible={menu} onClose={() => setMenu(false)} title="PARAMÈTRES">
-        {/* réglages qui ouvrent quelque chose de réel */}
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            void Linking.openSettings().catch(() => {});
-          }}
-        >
-          <Ionicons name="notifications-outline" size={22} color={colors.text} />
-          <Text style={styles.menuText}>Notifications</Text>
-        </Pressable>
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            void Linking.openURL('https://zembo-claude.web.app/privacy').catch(() => {});
-          }}
-        >
-          <Ionicons name="lock-closed-outline" size={22} color={colors.text} />
-          <Text style={styles.menuText}>Confidentialité</Text>
-        </Pressable>
-        {isAdmin() && (
-          <Pressable
-            style={styles.menuRow}
-            onPress={() => {
-              setMenu(false);
-              setTimeout(() => setAdminOpen(true), 380);
-            }}
-          >
-            <Ionicons name="shield-checkmark" size={22} color={colors.gold} />
-            <Text style={[styles.menuText, { color: colors.gold }]}>Administration</Text>
-          </Pressable>
-        )}
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            setTimeout(safety.openBlockedList, 380);
-          }}
-        >
-          <Ionicons name="ban-outline" size={22} color={colors.text} />
-          <Text style={styles.menuText}>Comptes bloqués{safety.blocked.length ? ` (${safety.blocked.length})` : ''}</Text>
-        </Pressable>
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            setTimeout(() => setHelpOpen(true), 380);
-          }}
-        >
-          <Ionicons name="help-buoy-outline" size={22} color={colors.text} />
-          <Text style={styles.menuText}>Aide et contact</Text>
-        </Pressable>
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            signOut();
-          }}
-        >
-          <Ionicons name="log-out-outline" size={22} color={colors.text} />
-          <Text style={styles.menuText}>Se déconnecter</Text>
-        </Pressable>
-        <Pressable
-          style={styles.menuRow}
-          onPress={() => {
-            setMenu(false);
-            // suppression du compte depuis l'app : exigée par l'App Store et Google Play
-            setTimeout(removal.start, 350);
-          }}
-        >
-          <Ionicons name="trash-outline" size={22} color="#F07167" />
-          <Text style={[styles.menuText, { color: '#F07167' }]}>Supprimer mon compte</Text>
-        </Pressable>
-      </Sheet>
+      <SettingsDrawer
+        open={menu}
+        onClose={() => setMenu(false)}
+        admin={isAdmin()}
+        blockedCount={safety.blocked.length}
+        onEditProfile={() => setEditOpen(true)}
+        onBlocked={safety.openBlockedList}
+        onHelp={() => setHelpOpen(true)}
+        onAdmin={() => setAdminOpen(true)}
+        onSignOut={signOut}
+        onDelete={removal.start}
+      />
       {removal.modal}
       <EditProfile visible={editOpen} onClose={() => setEditOpen(false)} />
     </View>
@@ -442,6 +378,4 @@ const styles = StyleSheet.create({
   outSub: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 },
   outBtn: { height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   outBtnText: { color: '#1D1405', fontSize: 15.5, fontWeight: '900' },
-  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
-  menuText: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });

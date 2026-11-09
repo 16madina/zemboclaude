@@ -15,11 +15,11 @@ import { setFollow, useFollows, useStats } from './social';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
 import { FORMAT_LABEL, useOnAirLives } from '../live/onair';
 import { Avatar, usePublicProfile } from '../lib/profiles';
+import { ChatRoom, type ChatWith } from '../chat/ChatRoom';
 
 // Profil public d'un membre, ouvert en touchant sa photo sur une publication
 
 export type ProfileTarget = { uid: string; pseudo: string; name: string };
-
 
 /** Le live d'un membre ouvert depuis son profil (chargé seulement à ce moment : évite une boucle d'imports avec les jeux) */
 function LiveFromProfile({ live, onClose }: { live: NonNullable<ReturnType<typeof useOnAirLives>[number]>; onClose: () => void }) {
@@ -57,6 +57,16 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
   // en direct en ce moment : on peut le rejoindre d'ici (regarder, demander à jouer)
   const live = useOnAirLives().find((l) => l.uid === target.uid) ?? null;
   const [watching, setWatching] = useState(false);
+  // « Message » : la conversation privée avec ce membre
+  const [chat, setChat] = useState<ChatWith | null>(null);
+  const openChat = () => {
+    if (!me) {
+      if (guest) Alert.alert('Crée ton compte', 'En mode test sans compte, tu ne peux pas envoyer de message.');
+      else requireAuth('Connecte-toi pour envoyer un message.');
+      return;
+    }
+    setChat({ uid: target.uid, pseudo: target.pseudo });
+  };
   // bloqué dans un sens ou dans l'autre : on ne montre plus ses publications
   const off = !isMe && hidden.has(target.uid);
 
@@ -159,25 +169,39 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
           )}
 
           {!isMe && !off && (
-            <Pressable onPress={toggle} disabled={busy} style={({ pressed }) => [{ marginTop: 16 }, pressed && { opacity: 0.85 }]}>
-              {follows ? (
+            <View style={styles.actions}>
+              <Pressable onPress={toggle} disabled={busy} style={({ pressed }) => [{ flex: 1 }, pressed && { opacity: 0.85 }]}>
+                {follows ? (
+                  <View style={[styles.followBtn, styles.followingBtn]}>
+                    <Ionicons name={followsMe ? 'heart' : 'checkmark'} size={18} color={followsMe ? colors.gold : colors.text} />
+                    <Text style={[styles.followText, { color: colors.text }]}>{followsMe ? 'Amis' : 'Ajouté·e'}</Text>
+                  </View>
+                ) : (
+                  <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.followBtn}>
+                    <Ionicons name="person-add" size={16} color={colors.bg} />
+                    <Text style={styles.followText}>{followsMe ? 'Ajouter en retour' : 'Ajouter en ami'}</Text>
+                  </LinearGradient>
+                )}
+              </Pressable>
+              <Pressable
+                onPress={openChat}
+                style={({ pressed }) => [{ flex: 1 }, pressed && { opacity: 0.85 }]}
+                accessibilityLabel={`Envoyer un message à @${target.pseudo}`}
+              >
                 <View style={[styles.followBtn, styles.followingBtn]}>
-                  <Ionicons name={followsMe ? 'heart' : 'checkmark'} size={18} color={followsMe ? colors.gold : colors.text} />
-                  <Text style={[styles.followText, { color: colors.text }]}>{followsMe ? 'Amis' : 'Ajouté·e'}</Text>
+                  <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.text} />
+                  <Text style={[styles.followText, { color: colors.text }]}>Message</Text>
                 </View>
-              ) : (
-                <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.followBtn}>
-                  <Ionicons name="person-add" size={16} color={colors.bg} />
-                  <Text style={styles.followText}>{followsMe ? 'Ajouter en retour' : 'Ajouter en ami'}</Text>
-                </LinearGradient>
-              )}
-            </Pressable>
+              </Pressable>
+            </View>
           )}
         </View>
 
         <View style={styles.gridHead}>
           <Ionicons name="grid" size={20} color={colors.text} />
-          <Text style={styles.gridHeadText}>{posts.length} publication{posts.length > 1 ? 's' : ''}</Text>
+          <Text style={styles.gridHeadText}>
+            {posts.length} publication{posts.length > 1 ? 's' : ''}
+          </Text>
         </View>
 
         {off ? null : posts.length === 0 ? (
@@ -199,6 +223,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
 
       <VideoViewer posts={off ? [] : posts} start={viewer} onClose={() => setViewer(null)} />
       {live && watching && <LiveFromProfile live={live} onClose={() => setWatching(false)} />}
+      <ChatRoom other={chat} onClose={() => setChat(null)} />
     </View>
   );
 }
@@ -258,7 +283,8 @@ const styles = StyleSheet.create({
   sep: { width: StyleSheet.hairlineWidth, height: 26, backgroundColor: colors.border },
   statN: { color: colors.text, fontSize: 18, fontWeight: '900' },
   statL: { color: colors.textDim, fontSize: 12.5, marginTop: 2 },
-  followBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, width: 200, height: 44, borderRadius: 10 },
+  actions: { flexDirection: 'row', gap: 8, alignSelf: 'stretch', marginTop: 16, paddingHorizontal: 24 },
+  followBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 10 },
   followingBtn: { backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
   followText: { color: colors.bg, fontSize: 15.5, fontWeight: '900' },
   gridHead: {
