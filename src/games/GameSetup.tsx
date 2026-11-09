@@ -60,32 +60,55 @@ export function ModeTabs({ value, onChange, gold, ink }: { value: PlayMode; onCh
 }
 
 /** Les places à côté de l'hôte : on touche une place pour la réserver à un ami, ou la laisser ouverte */
-/** `friendsOnly` (Entre amis) : une place sans ami reste vide (personne d'autre ne peut la prendre) */
-export function SeatPlanner({ seats, onChange, gold, friendsOnly }: { seats: SeatPick[]; onChange: (s: SeatPick[]) => void; gold: string; friendsOnly?: boolean }) {
+/**
+ * Les places sur scène, en ronds : toi d'abord, puis une case par place.
+ * Case vide avec « + » : on la touche pour inviter un ami (il reçoit l'invitation).
+ * `friendsOnly` (Entre amis) : une case sans ami reste vide ; sinon (Duo) elle est ouverte à un spectateur.
+ */
+export function SeatPlanner({
+  seats,
+  onChange,
+  gold,
+  friendsOnly,
+}: {
+  seats: SeatPick[];
+  onChange: (s: SeatPick[]) => void;
+  gold: string;
+  friendsOnly?: boolean;
+}) {
   const [editing, setEditing] = useState<number | null>(null);
   const taken = seats.filter(Boolean).map((s) => s!.uid);
+  const me = auth.currentUser?.uid ?? null;
+  const mine = usePublicProfile(me);
   return (
     <View>
-      {seats.map((s, i) => (
-        <Pressable key={i} onPress={() => setEditing(i)} style={[styles.seat, { borderColor: s ? gold : 'rgba(255,255,255,0.18)' }]}>
-          {s ? (
-            <Avatar uid={s.uid} name={s.pseudo} size={34} />
-          ) : (
-            <View style={[styles.seatIcon, { borderColor: gold }]}>
-              <Ionicons name={friendsOnly ? 'person-add-outline' : 'globe-outline'} size={17} color={gold} />
-            </View>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={styles.seatTitle} numberOfLines={1}>
-              {s ? `@${s.pseudo}` : friendsOnly ? 'Place vide' : 'Place ouverte'}
-            </Text>
-            <Text style={styles.seatSub} numberOfLines={1}>
-              {s ? 'Ton ami reçoit une invitation' : friendsOnly ? 'Invite un ami, ou joue à moins de 4' : 'Un spectateur vient jouer avec toi'}
-            </Text>
+      <View style={styles.circles}>
+        <View style={styles.circleCol}>
+          <View style={[styles.circle, { borderColor: gold }]}>
+            <Avatar uid={me} name={mine?.pseudo || 'Toi'} size={56} />
           </View>
-          <Text style={[styles.seatEdit, { color: gold }]}>{s ? 'Changer' : 'Inviter un ami'}</Text>
-        </Pressable>
-      ))}
+          <Text style={styles.circleName}>Toi</Text>
+        </View>
+        {seats.map((s, i) => (
+          <Pressable key={i} onPress={() => setEditing(i)} style={styles.circleCol} hitSlop={4}>
+            {s ? (
+              <View style={[styles.circle, { borderColor: gold }]}>
+                <Avatar uid={s.uid} name={s.pseudo} size={56} />
+              </View>
+            ) : (
+              <View style={[styles.circle, styles.circleEmpty, { borderColor: gold }]}>
+                <Ionicons name="add" size={30} color={gold} />
+              </View>
+            )}
+            <Text style={styles.circleName} numberOfLines={1}>
+              {s ? `@${s.pseudo}` : friendsOnly ? 'Inviter' : 'Ouverte'}
+            </Text>
+            <Text style={[styles.circleSub, { color: s ? gold : 'rgba(255,255,255,0.55)' }]} numberOfLines={1}>
+              {s ? 'invité' : friendsOnly ? 'un ami' : 'ou un ami'}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
       <FriendPicker
         open={editing !== null}
         exclude={taken.filter((u) => u !== seats[editing ?? -1]?.uid)}
@@ -326,6 +349,12 @@ export function useSendSeatInvites(room: string | null, seats: SeatPick[], activ
 }
 
 const styles = StyleSheet.create({
+  circles: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' },
+  circleCol: { alignItems: 'center', width: 70 },
+  circle: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  circleEmpty: { borderStyle: 'dashed', backgroundColor: 'rgba(255,255,255,0.05)' },
+  circleName: { color: '#fff', fontSize: 12.5, fontWeight: '900', marginTop: 5, maxWidth: 70 },
+  circleSub: { fontSize: 10.5, fontWeight: '700' },
   tabs: {
     flexDirection: 'row',
     borderWidth: 1.5,

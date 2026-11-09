@@ -160,6 +160,8 @@ type MotSnap = {
   typed: string;
   revealRow: number | null;
   turnStartAt: number;
+  /** heure de l'hôte au moment de l'envoi (pour le chrono des joueurs, sans dépendre de leur horloge) */
+  sentAt?: number;
   turnTotal: number;
   known: (string | null)[];
   turnEnd: { found: boolean; word: string; pts: number } | null;
@@ -329,6 +331,7 @@ function Game({
   const [revealRow, setRevealRow] = useState<number | null>(null);
   const busyRef = useRef(false);
   const turnStartRef = useRef(0);
+  const lastTurnStart = useRef(0);
   const turnTotalRef = useRef(0); // durée du tour en cours (s)
   const [timeLeft, setTimeLeft] = useState(0);
   const tokenRef = useRef(0);
@@ -505,7 +508,7 @@ function Game({
     if (phase !== 'turn') return;
     let lastSec = -1;
     const t = setInterval(() => {
-      const left = turnTotalRef.current - (Date.now() - turnStartRef.current) / 1000;
+      const left = Math.max(0, turnTotalRef.current - (Date.now() - turnStartRef.current) / 1000);
       setTimeLeft(left);
       const sec = Math.ceil(left);
       if (sec <= 10 && sec > 0 && sec !== lastSec) sfx('tick');
@@ -1017,6 +1020,7 @@ function Game({
       typed,
       revealRow,
       turnStartAt: turnStartRef.current,
+      sentAt: Date.now(),
       turnTotal: turnTotalRef.current,
       known: knownHere,
       turnEnd,
@@ -1160,7 +1164,12 @@ function Game({
     if (!mine || !typedRef.current) setTyping(snap.typed ?? '');
     if (mine && newRows.length && typedRef.current === newRows[newRows.length - 1].guess) setTyping('');
     setRevealRow(snap.revealRow ?? null);
-    turnStartRef.current = snap.turnStartAt ?? 0;
+    // chrono : mesuré avec MON horloge à partir de la réception (les horloges des téléphones peuvent différer)
+    if (snap.turnStartAt !== lastTurnStart.current) {
+      lastTurnStart.current = snap.turnStartAt ?? 0;
+      const hostElapsed = snap.sentAt && snap.turnStartAt ? Math.max(0, snap.sentAt - snap.turnStartAt) : 0;
+      turnStartRef.current = Date.now() - hostElapsed;
+    }
     turnTotalRef.current = snap.turnTotal ?? 0;
     setTurnEnd(snap.turnEnd ?? null);
     setSummary(snap.summary ? { ...snap.summary, qualified: snap.summary.qualified.map(lo), eliminated: snap.summary.eliminated.map(lo) } : null);
@@ -2234,7 +2243,7 @@ function Lobby({
         </View>
       )}
 
-      {(mode === 'duo' || mode === 'amis') && realHost ? (
+      {(mode === 'duo' || mode === 'amis') ? (
         <>
           <Text style={styles.formLabel}>{mode === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
           <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={mode === 'amis'} />
@@ -2246,7 +2255,7 @@ function Lobby({
                 : 'Le premier spectateur qui demande prend la place. Personne ? Choisis un joueur IA dans les demandes.'}
           </Text>
         </>
-      ) : mode === 'live' && realHost ? (
+      ) : mode === 'live' ? (
         <Text style={styles.formHint}>Tournoi ouvert à tous : les spectateurs s’inscrivent avec 🙋 et montent dans l’ordre d’arrivée. Le champion reste sur scène. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes.</Text>
       ) : (
         <>

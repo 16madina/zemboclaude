@@ -83,6 +83,8 @@ const DURS: Record<Level, { L: number; C: number }> = { facile: { L: 45, C: 60 }
 // entraînement : 6 épreuves contre l'ordinateur, sans élimination
 const TRAIN_STAGE = { n: 4, label: 'Entraînement', rounds: ['L', 'L', 'C', 'L', 'L', 'C'] as Kind[] };
 const TICK = 250;
+/** Durée de l'animation du nombre à trouver (les chiffres roulent, puis se fixent un par un de droite à gauche) */
+const ROLL_MS = 2300;
 const MANCHES = 5;
 const CHOOSE_TIME = 6;
 
@@ -901,13 +903,14 @@ function Game({
         setShown((n) => n + 1);
         void hx.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       },
-      shown === data.plaques.length ? 700 : 260,
+      shown === data.plaques.length ? ROLL_MS : 260,
     );
     return () => clearTimeout(t);
   }, [phase, data, shown]);
 
   // ── 3. Le chrono ──
   const playStartRef = useRef(0);
+  const lastPlayStart = useRef(0);
   useEffect(() => {
     if (phase !== 'play') return;
     if (follower) {
@@ -949,6 +952,8 @@ function Game({
       standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level,
       answered: answeredKey ? answeredKey.split(',') : [],
       playStartAt: playStartRef.current,
+      // l'heure de l'hôte au moment de l'envoi : chaque joueur en déduit le temps écoulé sans dépendre de son horloge
+      sentAt: Date.now(),
       lobbyUntil,
       plan: seatPlan,
       accepted,
@@ -1098,7 +1103,13 @@ function Game({
     setSeatPlan(g.plan ?? []);
     setAccepted(g.accepted ?? []);
     setBenched((g.benched ?? []).map((p: Player) => ({ ...p, bot: !p.real && !p.me })));
-    playStartRef.current = g.playStartAt ?? 0;
+    // chrono : on mesure avec MON horloge, à partir du moment où je reçois l'état (les horloges des téléphones
+    // peuvent avoir une minute d'écart : avant, le chrono d'un joueur pouvait finir trop tôt et descendre à -63)
+    if (g.playStartAt !== lastPlayStart.current) {
+      lastPlayStart.current = g.playStartAt ?? 0;
+      const hostElapsed = g.sentAt && g.playStartAt ? Math.max(0, g.sentAt - g.playStartAt) : 0;
+      playStartRef.current = Date.now() - hostElapsed;
+    }
     if (g.phase !== lastPhase.current) {
       // nouvelle épreuve : je repars d'une saisie vide
       if (g.phase === 'intro' || g.phase === 'choose' || g.phase === 'draw') {
@@ -1762,7 +1773,27 @@ function Game({
               <View>
                 <View style={styles.targetRow}>
                   <Text style={styles.targetLabel}>À TROUVER</Text>
-                  <Text style={styles.target}>{shown > data.plaques.length || phase !== 'draw' ? data.target : '???'}</Text>
+                  {shown > data.plaques.length || phase !== 'draw' ? (
+                    <View style={{ flexDirection: 'row' }}>
+                      {String(data.target)
+                        .split('')
+                        .map((d, i) => (
+                          <Text key={i} style={[styles.target, styles.rollDigit]}>
+                            {d}
+                          </Text>
+                        ))}
+                    </View>
+                  ) : shown === data.plaques.length ? (
+                    <RollingTarget
+                      value={data.target}
+                      onLock={() => {
+                        sfx('key');
+                        void hx.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      }}
+                    />
+                  ) : (
+                    <Text style={styles.target}>???</Text>
+                  )}
 
                 </View>
                 <View style={styles.plaques}>
@@ -2843,7 +2874,7 @@ function TimerRing({ size, value, total, paused }: { size: number; value: number
         <Path path={path} start={0} end={p} style="stroke" strokeWidth={3.5} strokeCap="round" color={urgent ? '#FFB3BC' : '#BFD0FF'} />
       </Canvas>
       <Text style={[styles.ringNum, { fontSize: size * 0.36 }, urgent && { color: '#FF8A97' }]}>
-        {Math.ceil(value)}
+        {Math.max(0, Math.ceil(value))}
         <Text style={{ fontSize: size * 0.18 }}>s</Text>
       </Text>
       {paused && <Ionicons name="pause" size={9} color={GOLD} style={{ position: 'absolute', bottom: 8 }} />}
@@ -2977,7 +3008,7 @@ function StartForm({
         </View>
       )}
 
-      {(format === 'duo' || format === 'amis') && realHost ? (
+      {(format === 'duo' || format === 'amis') ? (
         <>
           <Text style={styles.formLabel}>{format === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
           <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={format === 'amis'} />
@@ -2989,7 +3020,7 @@ function StartForm({
                 : 'Le premier spectateur qui demande prend la place. Personne ? Choisis un joueur IA dans les demandes.'}
           </Text>
         </>
-      ) : format === 'tournoi' && realHost ? (
+      ) : format === 'tournoi' ? (
         <Text style={[styles.formHint, { marginTop: 2 }]}>
           Les spectateurs s’inscrivent avec 🙋 et montent dans l’ordre d’arrivée. Il manque des joueurs ? Tu ajoutes des joueurs IA dans les demandes.
         </Text>
@@ -3372,6 +3403,51 @@ function EndCard({ o, crowns, top, host, onRelaunch, onClose }: { o: Overlay; cr
   );
 }
 
+/**
+ * Le nombre à trouver, façon machine à sous : tous les chiffres roulent, puis ils se fixent
+ * un par un de droite à gauche (580 : le 0, puis le 8, puis le 5).
+ */
+function RollingTarget({ value, onLock }: { value: number; onLock: () => void }) {
+  const digits = String(value).split('');
+  const n = digits.length;
+  const [locked, setLocked] = useState(0); // nombre de chiffres fixés, en partant de la droite
+  const [, setSpin] = useState(0);
+  const pops = useRef(digits.map(() => new Animated.Value(1))).current;
+  const lockRef = useRef(onLock);
+  lockRef.current = onLock;
+  useEffect(() => {
+    const spin = setInterval(() => setSpin((x) => x + 1), 55);
+    const first = 650;
+    const step = Math.max(350, Math.floor((ROLL_MS - first - 350) / Math.max(1, n - 1)));
+    const timers = digits.map((_, k) =>
+      setTimeout(() => {
+        setLocked(k + 1);
+        lockRef.current();
+        const i = n - 1 - k;
+        pops[i].setValue(1.6);
+        Animated.spring(pops[i], { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }).start();
+      }, first + k * step),
+    );
+    return () => {
+      clearInterval(spin);
+      timers.forEach(clearTimeout);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <View style={{ flexDirection: 'row' }}>
+      {digits.map((d, i) => {
+        const fixed = i >= n - locked;
+        return (
+          <Animated.Text key={i} style={[styles.target, styles.rollDigit, !fixed && styles.rollSpin, { transform: [{ scale: pops[i] }] }]}>
+            {fixed ? d : String(Math.floor(Math.random() * 10))}
+          </Animated.Text>
+        );
+      })}
+    </View>
+  );
+}
+
 function SubmitBtn({ done, onPress, small }: { done: boolean; onPress: () => void; small?: boolean }) {
   return (
     <Pressable onPress={onPress} disabled={done} style={small ? { flex: 1 } : { width: 88 }}>
@@ -3578,6 +3654,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   plaques: { flexDirection: 'row', gap: 5, minHeight: 44 },
+  rollDigit: { width: 24, textAlign: 'center' },
+  rollSpin: { color: 'rgba(255,255,255,0.75)' },
   plaque: {
     height: 44,
     borderRadius: 10,
