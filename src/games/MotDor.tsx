@@ -258,7 +258,7 @@ function Game({
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const T = insets.top;
   const { profile } = useSession();
   const toast = useToast();
@@ -1281,9 +1281,11 @@ function Game({
 
   // ── mise en page ──
   const boardInner = width - 24 - 4 - 20;
+  // la grille prend toute la largeur du cadre ; les cases grandissent aussi en hauteur sur les grands écrans
   const gridW = boardInner;
-  const tileW = Math.min(78, Math.floor((gridW - (len - 1) * 5) / len));
-  const tileH = Math.min(36, Math.max(30, tileW));
+  const tileW = Math.floor((gridW - (len - 1) * 5) / len);
+  const maxTileH = Math.max(34, Math.min(46, Math.floor((height - 590) / 6.2)));
+  const tileH = Math.min(maxTileH, Math.max(30, tileW));
   const camW = (width - 24 - 3 * 8) / 4;
   const chatRows = Math.max(myTurn ? 0 : 2, Math.floor((chatH - 6) / 27)); // pendant ton tour, pas de ligne coupée sous le clavier
   const timeTotal = turnTime(len, level);
