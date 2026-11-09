@@ -1072,3 +1072,72 @@ exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
   }
   await ref.delete().catch(() => {});
 });
+
+// ── Recherche de membres (Explorer, loupe de l'accueil) ──
+// Pour chaque membre, profiles/{uid}.search contient le début de chaque mot de son prénom, de son nom et de son pseudo
+// (sans accents, en minuscules) : taper « yv », « kou » ou « yves_k » le retrouve.
+// Calculé ici à partir de la fiche privée users/{uid} : personne ne peut tricher sur ses mots de recherche.
+const SEARCH_V = 1;
+const normSearch = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase();
+function searchKeys(u) {
+  const words = new Set();
+  const add = (s) =>
+    normSearch(s)
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .forEach((w) => words.add(w));
+  add(u.prenom);
+  add(u.nom);
+  add(u.pseudo);
+  const pseudo = normSearch(u.pseudo).replace(/[^a-z0-9._]/g, '');
+  if (pseudo) words.add(pseudo);
+  // le prénom et le nom collés (« yveskouassi »)
+  const full = normSearch(`${u.prenom || ''}${u.nom || ''}`).replace(/[^a-z0-9]/g, '');
+  if (full) words.add(full);
+  const keys = new Set();
+  for (const w of words) for (let i = 1; i <= Math.min(w.length, 20); i++) keys.add(w.slice(0, i));
+  return [...keys].slice(0, 300);
+}
+async function indexMember(uid, u) {
+  const db = getFirestore();
+  if (!u) {
+    const s = await db.doc(`users/${uid}`).get();
+    if (!s.exists) return;
+    u = s.data();
+  }
+  const ref = db.doc(`profiles/${uid}`);
+  const cur = (await ref.get()).data() || {};
+  const name = `${u.prenom || ''} ${u.nom || ''}`.trim().slice(0, 60);
+  const keys = u.banned ? [] : searchKeys(u);
+  const same = cur.searchV === SEARCH_V && cur.pseudo === (u.pseudo || '') && Array.isArray(cur.search) && cur.search.join(',') === keys.join(',');
+  if (same) return;
+  await ref.set({ search: keys, searchV: SEARCH_V, pseudo: u.pseudo || '', ...(cur.name ? {} : { name }) }, { merge: true });
+}
+/** Inscription, changement de prénom / nom : la recherche suit */
+exports.userIndexed = onDocumentWritten(on('users/{uid}'), async (e) => {
+  const after = e.data?.after?.data();
+  if (!after) return;
+  const before = e.data?.before?.data() || {};
+  if (e.data?.before?.exists && ['prenom', 'nom', 'pseudo', 'banned'].every((k) => before[k] === after[k])) return;
+  await indexMember(e.params.uid, after);
+});
+/** L'app demande à être trouvable (membres inscrits avant la recherche) */
+exports.indexMe = onCall({ region: REGION }, async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Connecte-toi.');
+  await indexMember(req.auth.uid);
+  return { ok: true };
+});
+/** Rattrapage chaque nuit : les membres qui ne sont pas encore dans la recherche */
+exports.indexMembers = onSchedule({ schedule: 'every day 04:00', timeZone: 'Europe/Paris', region: REGION, timeoutSeconds: 540 }, async () => {
+  const db = getFirestore();
+  const users = await db.collection('users').select('prenom', 'nom', 'pseudo', 'banned').limit(5000).get();
+  for (const d of users.docs) {
+    const p = await db.doc(`profiles/${d.id}`).get();
+    if (p.data()?.searchV === SEARCH_V) continue;
+    await indexMember(d.id, d.data()).catch(() => {});
+  }
+});

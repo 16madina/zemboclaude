@@ -1,8 +1,9 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { type ImageStyle, type StyleProp } from 'react-native';
 import { Image } from 'expo-image';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { app, auth, db } from './firebase';
 import { upload } from '../post/posts';
 import { Initial } from '../live/LiveViewer';
 
@@ -10,7 +11,7 @@ import { Initial } from '../live/LiveViewer';
 // plus les compteurs tenus par le serveur (abonnés, abonnements, j'aime).
 // La photo est dans le stockage : avatars/{uid}/… (visible par tout le monde, envoyée seulement par la personne).
 
-export type PublicProfile = { photo?: string | null; bio?: string; name?: string; pseudo?: string };
+export type PublicProfile = { photo?: string | null; bio?: string; name?: string; pseudo?: string; /** déjà dans la recherche (version de l'index) */ searchV?: number };
 
 // une seule écoute par membre, partagée par tous les écrans qui l'affichent
 const cache = new Map<string, PublicProfile | null>();
@@ -30,6 +31,7 @@ function listen(uid: string, cb: (p: PublicProfile | null) => void) {
               bio: typeof d.bio === 'string' ? d.bio : '',
               name: typeof d.name === 'string' ? d.name : '',
               pseudo: typeof d.pseudo === 'string' ? d.pseudo : '',
+              searchV: typeof d.searchV === 'number' ? d.searchV : 0,
             }
           : null;
         cache.set(uid, p);
@@ -89,6 +91,18 @@ export async function saveMyPublicProfile(p: PublicProfile) {
 /** Mon pseudo et mon nom sur ma fiche publique (pour qu'on me trouve dans les listes d'amis et d'invitations) */
 export function useEnsurePublicIdentity(uid: string | null | undefined, pseudo: string | undefined, name: string) {
   const p = usePublicProfile(uid);
+  // pas encore dans la recherche (compte créé avant elle) : le serveur m'y ajoute
+  const asked = useRef('');
+  useEffect(() => {
+    if (!uid || !p || p.searchV || asked.current === uid) return;
+    const t = setTimeout(() => {
+      asked.current = uid;
+      httpsCallable(getFunctions(app, 'europe-west1'), 'indexMe')().catch(() => {
+        asked.current = '';
+      });
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [uid, p]);
   useEffect(() => {
     if (!uid || !pseudo) return;
     if (p && p.pseudo === pseudo && (p.name || !name)) return;

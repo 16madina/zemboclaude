@@ -117,6 +117,8 @@ function Main() {
   const onUnread = useCallback((n: number) => setInboxBadge(n), []);
 
   // le bouton « + » ouvre le menu de création au lieu de changer d'onglet
+  // la loupe de l'accueil : Explorer, barre de recherche ouverte
+  const [searchAt, setSearchAt] = useState(0);
   const onTab = (t: MainTab) => {
     if (t === 'create') return requireAuth('Connecte-toi pour lancer un live sur Zembo.', () => setCreateOpen(true));
     setVisited((v) => (v[t] ? v : { ...v, [t]: true }));
@@ -134,10 +136,14 @@ function Main() {
             focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !publish}
             jumpTop={homeTop}
             openRoom={liveToOpen}
+            onSearch={() => {
+              setSearchAt(Date.now());
+              onTab('discover');
+            }}
           />
           {visited.discover && (
             <View style={page('discover')}>
-              <DiscoverScreen />
+              <DiscoverScreen focusSearch={searchAt} />
             </View>
           )}
           <View style={page('inbox')} pointerEvents={tab === 'inbox' ? 'auto' : 'none'}>

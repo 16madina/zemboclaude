@@ -13,7 +13,7 @@ const TABS: { key: FeedTab; label: string; dot?: boolean }[] = [
 ];
 
 // Barre du haut posée sur la vidéo : LIVE · onglets · recherche
-export function TopTabs({ value, onChange, onLive }: { value: FeedTab; onChange: (t: FeedTab) => void; onLive: () => void }) {
+export function TopTabs({ value, onChange, onLive, onSearch }: { value: FeedTab; onChange: (t: FeedTab) => void; onLive: () => void; onSearch?: () => void }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
@@ -39,7 +39,7 @@ export function TopTabs({ value, onChange, onLive }: { value: FeedTab; onChange:
         })}
       </View>
 
-      <Pressable style={[styles.side, { alignItems: 'flex-end' }]} hitSlop={10}>
+      <Pressable onPress={onSearch} style={[styles.side, { alignItems: 'flex-end' }]} hitSlop={10} accessibilityLabel="Rechercher">
         <Ionicons name="search" size={26} color={colors.white} style={textShadow} />
       </Pressable>
     </View>

@@ -53,7 +53,10 @@ export function HomeScreen({
   focused,
   jumpTop = 0,
   openRoom,
+  onSearch,
 }: {
+  /** la loupe : ouvre la recherche (Explorer) */
+  onSearch?: () => void;
   focused: boolean;
   jumpTop?: number;
   /** une alerte « … est en live » touchée : ce live s'ouvre directement */
@@ -220,7 +223,7 @@ export function HomeScreen({
           />
         )}
 
-        <TopTabs value={tab} onChange={changeTab} onLive={goLive} />
+        <TopTabs value={tab} onChange={changeTab} onLive={goLive} onSearch={onSearch} />
         {noLive && (
           <View style={styles.toast} pointerEvents="none">
             <Text style={styles.toastText}>Aucun live en ce moment. Lance le tien avec le bouton + !</Text>

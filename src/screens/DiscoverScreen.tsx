@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,7 +10,8 @@ import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
 import { PostActionsHost } from '../post/PostActionsHost';
 import { useOpenHashtag, type TagCount } from '../post/hashtags';
-import { useDiscoverPosts, useMemberByPseudo, useTagSearch, useTrendingTags, type FoundMember } from '../post/discover';
+import { useDiscoverPosts, useMemberByPseudo, useMemberSearch, useTagSearch, useTrendingTags, type FoundMember } from '../post/discover';
+import { Avatar } from '../lib/profiles';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useOnAirLives, type OnAirLive } from '../live/onair';
 import { LiveSwiper } from '../live/LiveSwiper';
@@ -19,16 +20,23 @@ import { normalizePseudo, useSession } from '../lib/session';
 
 // Onglet Découvrir : recherche (pseudo exact, hashtags), lives en cours, tendances et dernières publications.
 // Uniquement des données réelles (Firestore).
-export function DiscoverScreen() {
+/** `focusSearch` : change à chaque appui sur la loupe de l'accueil → la barre de recherche s'ouvre avec le clavier */
+export function DiscoverScreen({ focusSearch = 0 }: { focusSearch?: number }) {
   // fournit la page d'un hashtag (useOpenHashtag)
   return (
     <PostActionsHost>
-      <Discover />
+      <Discover focusSearch={focusSearch} />
     </PostActionsHost>
   );
 }
 
-function Discover() {
+function Discover({ focusSearch }: { focusSearch: number }) {
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (!focusSearch) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 250);
+    return () => clearTimeout(t);
+  }, [focusSearch]);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user, requireAuth } = useSession();
@@ -51,6 +59,12 @@ function Discover() {
   const asPseudo = normalizePseudo(raw);
   const pseudo = !raw.startsWith('#') && asPseudo === q ? asPseudo : '';
   const member = useMemberByPseudo(pseudo);
+  // membres par prénom, nom ou pseudo (le pseudo exact en premier)
+  const search = useMemberSearch(raw.startsWith('#') ? '' : raw);
+  const members = useMemo(() => {
+    const list = member ? [member, ...search.members.filter((m) => m.uid !== member.uid)] : search.members;
+    return list.filter((m) => m.uid !== user?.uid).slice(0, 20);
+  }, [member, search.members, user?.uid]);
   const tagHits = useTagSearch(raw.startsWith('@') ? '' : q.replace(/\s+/g, ''));
   const found = useMemo(
     () => (q ? recent.filter((p) => [p.caption, p.user.handle, p.user.name, ...p.hashtags].some((s) => s.toLowerCase().includes(q))) : recent),
@@ -61,7 +75,7 @@ function Discover() {
   const left = found.filter((_, i) => i % 2 === 0);
   const right = found.filter((_, i) => i % 2 === 1);
   const open = (p: Post) => setViewer({ posts: found, start: found.indexOf(p) });
-  const openMember = (m: FoundMember) => setProfileOf({ uid: m.uid, pseudo: m.pseudo, name: m.pseudo });
+  const openMember = (m: FoundMember) => setProfileOf({ uid: m.uid, pseudo: m.pseudo, name: m.name || m.pseudo });
   const openLive = (l: OnAirLive) => {
     const i = Math.max(
       0,
@@ -71,7 +85,7 @@ function Discover() {
   };
   const searching = focused || !!q;
   const nothing = ready && !q && !recent.length && !lives.length && !trending.length;
-  const noResult = !!q && !member && !tagHits.length && !found.length;
+  const noResult = !!q && !members.length && !search.loading && !tagHits.length && !found.length;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6 }]}>
@@ -80,11 +94,12 @@ function Discover() {
         <View style={styles.search}>
           <Ionicons name="search" size={18} color={colors.textDim} />
           <TextInput
+            ref={inputRef}
             value={query}
             onChangeText={setQuery}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder="Rechercher un @pseudo ou un #hashtag"
+            placeholder="Rechercher un nom, un @pseudo, un #hashtag"
             placeholderTextColor={colors.textFaint}
             style={styles.searchInput}
             returnKeyType="search"
@@ -159,20 +174,27 @@ function Discover() {
           </>
         )}
 
-        {/* membre trouvé (pseudo exact) */}
-        {!!q && member && (
+        {/* membres trouvés : prénom, nom ou pseudo */}
+        {!!q && members.length > 0 && (
           <>
-            <SectionTitle title="Comptes" icon="person" />
-            <Pressable onPress={() => openMember(member)} style={styles.personRow}>
-              <Initial name={member.pseudo} size={48} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.personName}>@{member.pseudo}</Text>
-                <Text style={styles.personHandle}>Voir le profil</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
-            </Pressable>
+            <SectionTitle title="Membres" icon="person" />
+            {members.map((m) => (
+              <Pressable key={m.uid} onPress={() => openMember(m)} style={styles.personRow}>
+                <Avatar uid={m.uid} name={m.name || m.pseudo} size={48} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.personName} numberOfLines={1}>
+                    {m.name || `@${m.pseudo}`}
+                  </Text>
+                  <Text style={styles.personHandle} numberOfLines={1}>
+                    @{m.pseudo}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+              </Pressable>
+            ))}
           </>
         )}
+        {!!q && !members.length && search.loading && !raw.startsWith('#') && <ActivityIndicator color={colors.gold} style={{ marginTop: 18 }} />}
 
         {/* hashtags trouvés */}
         {!!q && tagHits.length > 0 && (

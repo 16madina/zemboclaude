@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, doc, documentId, getDoc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useHidden } from '../lib/safety';
 import type { Post } from '../data/feed';
@@ -65,7 +65,50 @@ export function useTagSearch(prefix: string) {
   return p && state?.p === p ? state.tags : [];
 }
 
-export type FoundMember = { uid: string; pseudo: string };
+export type FoundMember = { uid: string; pseudo: string; name?: string };
+
+/** Sans accents, en minuscules (comme les mots de recherche calculés par le serveur) */
+export const normSearch = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/**
+ * Membres dont le prénom, le nom ou le pseudo commence par ce qui est tapé (profiles/{uid}.search).
+ * Plusieurs mots (« yves kou ») : le premier sert à chercher, les autres doivent aussi correspondre.
+ */
+export function useMemberSearch(text: string) {
+  const words = normSearch(text.replace(/^@/, ''))
+    .split(/[^a-z0-9._]+/)
+    .filter(Boolean);
+  const key = words.join(' ');
+  const [state, setState] = useState<{ key: string; members: FoundMember[] } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let off = false;
+    const first = key.split(' ')[0].slice(0, 20);
+    const rest = key.split(' ').slice(1);
+    const t = setTimeout(() => {
+      getDocs(query(collection(db, 'profiles'), where('search', 'array-contains', first), limit(25)))
+        .then((snap) => {
+          const members = snap.docs
+            .map((d) => ({ uid: d.id, pseudo: String(d.data().pseudo ?? ''), name: String(d.data().name ?? ''), keys: (d.data().search ?? []) as string[] }))
+            .filter((m) => m.pseudo && rest.every((w) => m.keys.includes(w.slice(0, 20))))
+            .map(({ keys: _k, ...m }) => m);
+          if (!off) setState({ key, members });
+        })
+        .catch(() => !off && setState({ key, members: [] }));
+    }, 250);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [key]);
+  const hidden = useHidden();
+  const members = key && state?.key === key ? state.members : [];
+  return { members: members.filter((m) => !hidden.has(m.uid)), loading: !!key && state?.key !== key };
+}
 
 /** Le membre qui porte exactement ce pseudo (usernames/{pseudo}), cherché après une courte pause de frappe */
 export function useMemberByPseudo(pseudo: string) {
