@@ -84,7 +84,7 @@ const DURS: Record<Level, { L: number; C: number }> = { facile: { L: 45, C: 60 }
 const TRAIN_STAGE = { n: 4, label: 'Entraînement', rounds: ['L', 'L', 'C', 'L', 'L', 'C'] as Kind[] };
 const TICK = 250;
 /** Durée de l'animation du nombre à trouver (les chiffres roulent, puis se fixent un par un de droite à gauche) */
-const ROLL_MS = 2300;
+const ROLL_MS = 4000;
 const MANCHES = 5;
 const CHOOSE_TIME = 6;
 
@@ -467,7 +467,6 @@ function Game({
   /** je peux demander à jouer : il y a des places ouvertes, ou une place m'est réservée */
   const canAsk = true;
   const iAmAccepted = accepted.some((u) => toUid(u) === myUid);
-  const nextChooser = letters.length + 1 < LETTER_COUNT ? stage[(epreuve + stageIdx + letters.length + 1) % stage.length] : null;
 
   // ── caméras et micros (LiveKit) : ta caméra est diffusée quand tu es sur scène,
   // les micros se coupent pendant le chrono pour ne pas gâcher les réponses cachées ──
@@ -1564,19 +1563,28 @@ function Game({
     setOp(null);
     void hx.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   };
+  /**
+   * La flèche retour efface une seule chose à la fois, dans l'ordre inverse :
+   * 50 × 4 = 200 → « 50 × ? » (on peut changer d'opération) → « 50 » → plus rien.
+   */
   const undo = () => {
     if (!canPlay) return;
-    const last = steps[steps.length - 1];
     tap();
-    if (!last) {
-      setSel(null);
-      setOp(null);
+    // 1. une opération choisie : on la retire (le premier nombre reste choisi)
+    if (op !== null) return setOp(null);
+    const last = steps[steps.length - 1];
+    const lastIdx = items.length - 1;
+    // 2. on vient de calculer (ou rien n'est choisi) : on reprend le dernier calcul,
+    //    son résultat disparaît et on revient à « premier nombre + opération »
+    if (last && (sel === null || sel === lastIdx)) {
+      setItems(items.slice(0, -1).map((x, k) => (k === last.a || k === last.b ? { ...x, used: false } : x)));
+      setSteps(steps.slice(0, -1));
+      setSel(last.a);
+      setOp(last.text.split(' ')[1] as Op);
       return;
     }
-    setItems(items.slice(0, -1).map((x, k) => (k === last.a || k === last.b ? { ...x, used: false } : x)));
-    setSteps(steps.slice(0, -1));
+    // 3. un nombre choisi seul : on le relâche
     setSel(null);
-    setOp(null);
   };
 
   // ── réactions du live ──
@@ -1931,7 +1939,6 @@ function Game({
                   <View>
                     <Text style={styles.hint}>
                       <Text style={{ color: GOLD, fontWeight: '900' }}>{nameOf(chooser)}</Text> choisit…
-                      {nextChooser ? <Text style={styles.nextUp}>{`  ·  ensuite : ${nameOf(nextChooser)}`}</Text> : null}
                     </Text>
                     {lastPick && (
                       <Text style={styles.pickNote}>
@@ -2079,12 +2086,16 @@ function Game({
                     <Pressable
                       onPress={() => {
                         tap();
-                        setMyMic((m) => !m);
+                        // pendant le chrono, les micros de tout le monde sont coupés : on le dit au lieu de ne rien faire
+                        if (micsOff) return toast.show('🔇 Les micros sont coupés pendant le chrono. Ils se rallument à la révélation.');
+                        toast.show(myMic ? '🔇 Ton micro est coupé' : '🎤 Ton micro est ouvert');
+                        setMyMic(!myMic);
                       }}
-                      hitSlop={6}
-                      style={[styles.camTool, !myMic && styles.camToolOff]}
+                      hitSlop={10}
+                      style={[styles.camTool, (!myMic || micsOff) && styles.camToolOff]}
+                      accessibilityLabel={myMic ? 'Couper mon micro' : 'Ouvrir mon micro'}
                     >
-                      <Ionicons name={myMic ? 'mic' : 'mic-off'} size={13} color="#fff" />
+                      <Ionicons name={myMic && !micsOff ? 'mic' : 'mic-off'} size={13} color="#fff" />
                     </Pressable>
                     <Pressable
                       onPress={() => {
@@ -2104,7 +2115,7 @@ function Game({
                   style={StyleSheet.absoluteFill}
                 />
                 <View style={styles.camDot} />
-                {(micsOff || (p.me && !myMic)) && (
+                {(micsOff || (p.me ? !myMic : p.real && media.status === 'on' && !media.micOn(p.id))) && (
                   <View style={styles.micOff} pointerEvents="none">
                     <Ionicons name="mic-off" size={12} color="#fff" />
                   </View>
@@ -2286,11 +2297,6 @@ function Game({
             );
           })}
         </View>
-        {!training && (
-          <Pressable onPress={hearts} style={styles.likeBubble}>
-            <Ionicons name="thumbs-up" size={18} color="#fff" />
-          </Pressable>
-        )}
       </View>
 
       {/* ── barre du bas ── */}
@@ -3403,47 +3409,65 @@ function EndCard({ o, crowns, top, host, onRelaunch, onClose }: { o: Overlay; cr
   );
 }
 
+/** Hauteur d'un chiffre dans les rouleaux du nombre à trouver */
+const REEL_CELL = 42;
+/** La bande d'un rouleau : 0 à 9, trois fois (le rouleau descend : …3, 2, 1, 0, 9, 8…) */
+const REEL_STRIP = Array.from({ length: 30 }, (_, i) => i % 10);
+const REEL_FIRST = 1300; // le premier chiffre (les unités) se fixe
+const REEL_STEP = 900; // puis un chiffre de plus toutes les 0,9 s, de droite à gauche
+
 /**
- * Le nombre à trouver, façon machine à sous : tous les chiffres roulent, puis ils se fixent
- * un par un de droite à gauche (580 : le 0, puis le 8, puis le 5).
+ * Le nombre à trouver, façon machine à sous : chaque chiffre est un rouleau qui tourne,
+ * puis ralentit et s'arrête sur le bon chiffre avec un petit rebond, de droite à gauche
+ * (580 : le 0, puis le 8, puis le 5).
  */
 function RollingTarget({ value, onLock }: { value: number; onLock: () => void }) {
-  const digits = String(value).split('');
+  const digits = String(value).split('').map(Number);
   const n = digits.length;
-  const [locked, setLocked] = useState(0); // nombre de chiffres fixés, en partant de la droite
-  const [, setSpin] = useState(0);
-  const pops = useRef(digits.map(() => new Animated.Value(1))).current;
+  return (
+    <View style={{ flexDirection: 'row' }}>
+      {digits.map((d, i) => (
+        <Reel key={i} digit={d} lockAt={REEL_FIRST + (n - 1 - i) * REEL_STEP} onLock={onLock} />
+      ))}
+    </View>
+  );
+}
+
+function Reel({ digit, lockAt, onLock }: { digit: number; lockAt: number; onLock: () => void }) {
+  // translateY = -i × hauteur : la case i de la bande est visible
+  const y = useRef(new Animated.Value(-20 * REEL_CELL)).current;
+  const [locked, setLocked] = useState(false);
   const lockRef = useRef(onLock);
   lockRef.current = onLock;
   useEffect(() => {
-    const spin = setInterval(() => setSpin((x) => x + 1), 55);
-    const first = 650;
-    const step = Math.max(350, Math.floor((ROLL_MS - first - 350) / Math.max(1, n - 1)));
-    const timers = digits.map((_, k) =>
+    // le rouleau tourne : de la case 20 à la case 10 (0, 9, 8 … 1, 0), en boucle
+    y.setValue(-20 * REEL_CELL);
+    const spin = Animated.loop(Animated.timing(y, { toValue: -10 * REEL_CELL, duration: 650, easing: Easing.linear, useNativeDriver: true }));
+    spin.start();
+    const t = setTimeout(() => {
+      spin.stop();
+      // il ralentit et s'arrête sur le bon chiffre (première bande), avec un petit rebond
+      Animated.timing(y, { toValue: -digit * REEL_CELL, duration: 700, easing: Easing.out(Easing.back(1.4)), useNativeDriver: true }).start();
       setTimeout(() => {
-        setLocked(k + 1);
+        setLocked(true);
         lockRef.current();
-        const i = n - 1 - k;
-        pops[i].setValue(1.6);
-        Animated.spring(pops[i], { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }).start();
-      }, first + k * step),
-    );
+      }, 450);
+    }, lockAt);
     return () => {
-      clearInterval(spin);
-      timers.forEach(clearTimeout);
+      spin.stop();
+      clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }, [digit]);
   return (
-    <View style={{ flexDirection: 'row' }}>
-      {digits.map((d, i) => {
-        const fixed = i >= n - locked;
-        return (
-          <Animated.Text key={i} style={[styles.target, styles.rollDigit, !fixed && styles.rollSpin, { transform: [{ scale: pops[i] }] }]}>
-            {fixed ? d : String(Math.floor(Math.random() * 10))}
-          </Animated.Text>
-        );
-      })}
+    <View style={styles.reel}>
+      <Animated.View style={{ transform: [{ translateY: y }] }}>
+        {REEL_STRIP.map((v, i) => (
+          <Text key={i} style={[styles.target, styles.reelDigit, !locked && styles.rollSpin, locked && i === digit && styles.reelLocked]}>
+            {v}
+          </Text>
+        ))}
+      </Animated.View>
     </View>
   );
 }
@@ -3654,7 +3678,10 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   plaques: { flexDirection: 'row', gap: 5, minHeight: 44 },
-  rollDigit: { width: 24, textAlign: 'center' },
+  rollDigit: { width: 28, textAlign: 'center', height: REEL_CELL, lineHeight: REEL_CELL },
+  reel: { width: 28, height: REEL_CELL, overflow: 'hidden' },
+  reelDigit: { width: 28, textAlign: 'center', height: REEL_CELL, lineHeight: REEL_CELL },
+  reelLocked: { color: GOLD },
   rollSpin: { color: 'rgba(255,255,255,0.75)' },
   plaque: {
     height: 44,

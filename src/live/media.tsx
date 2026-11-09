@@ -165,6 +165,15 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     r.localParticipant.setMicrophoneEnabled(can && opts.publish && opts.mic).catch(() => {});
   }, [status, canPublish, opts.publish, opts.mic, opts.camera]);
 
+  /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */
+  const micOn = (id: string): boolean => {
+    const r = roomRef.current;
+    if (!r || status !== 'on') return false;
+    if (id === 'me') return r.localParticipant.isMicrophoneEnabled;
+    const p = r.remoteParticipants.get(id);
+    return !!p && p.isMicrophoneEnabled;
+  };
+
   /** Identifiants des personnes qui parlent en ce moment ('me' pour toi) */
   const speakers = (): Set<string> => {
     const r = roomRef.current;
@@ -249,7 +258,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     };
   };
 
-  return { status, error, cameraOf, cameras, speakers, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
+  return { status, error, cameraOf, cameras, speakers, micOn, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */

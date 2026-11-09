@@ -7,6 +7,7 @@ import {
   Modal,
   PanResponder,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -81,8 +82,9 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // « Signaler » en haut de chaque live (pas pour l'hôte) : signaler le live (il arrive dans le panneau admin)
-  // ou bloquer l'hôte (son live disparaît tout de suite). L'arrêt d'un live se fait depuis le panneau admin.
+  // Barre à gauche de chaque live (pas pour l'hôte) : partager le live, et « ••• » pour signaler le live
+  // (il arrive dans le panneau admin) ou bloquer l'hôte (son live disparaît tout de suite).
+  // L'arrêt d'un live se fait depuis le panneau admin.
   const insets = useSafeAreaInsets();
   const reportLive = () => {
     if (!cur) return;
@@ -147,10 +149,22 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
         />
       </Animated.View>
       {cur && !cur.demo && auth.currentUser && cur.uid !== auth.currentUser.uid && (
-        <Pressable onPress={reportLive} hitSlop={8} style={[styles.modBtn, { top: insets.top + 6 }]} accessibilityLabel="Signaler ce live">
-          <Ionicons name="flag-outline" size={13} color="#fff" />
-          <Text style={styles.modText}>Signaler</Text>
-        </Pressable>
+        <View style={[styles.rail, { top: H * 0.44 }]} pointerEvents="box-none">
+          <Pressable
+            onPress={() =>
+              void Share.share({ message: `Viens voir le live de @${cur.pseudo || cur.name || 'Zembo'} sur Zembo 🎥 https://zembo-claude.web.app` }).catch(() => {})
+            }
+            hitSlop={6}
+            style={styles.railBtn}
+            accessibilityLabel="Partager le live"
+          >
+            <Ionicons name="arrow-redo" size={20} color="#fff" />
+          </Pressable>
+          <Text style={styles.railText}>Partager</Text>
+          <Pressable onPress={reportLive} hitSlop={6} style={[styles.railBtn, { marginTop: 10 }]} accessibilityLabel="Signaler ou bloquer">
+            <Ionicons name="ellipsis-horizontal" size={20} color="#fff" />
+          </Pressable>
+        </View>
       )}
     </View>
   );
@@ -192,6 +206,9 @@ function Waiting({ live }: { live: OnAirLive }) {
 }
 
 const styles = StyleSheet.create({
+  rail: { position: 'absolute', left: 8, alignItems: 'center', zIndex: 60 },
+  railBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
+  railText: { color: '#fff', fontSize: 10, fontWeight: '800', marginTop: 3, textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
   modBtn: {
     position: 'absolute',
     alignSelf: 'center',

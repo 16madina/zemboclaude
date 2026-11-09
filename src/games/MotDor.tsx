@@ -1473,7 +1473,8 @@ function Game({
           const isOut = out.includes(p.id);
           const tries = triesOf(p);
           const crown = streaks[p.id] ?? 0;
-          const micOn = (phase !== 'turn' || p.id === activeId) && (!p.me || myMic);
+          // l'état réel du micro : la règle du jeu, et le bouton de chacun (un joueur peut couper le sien)
+          const micOn = (phase !== 'turn' || p.id === activeId) && (p.me ? myMic : !p.real || media.status !== 'on' || media.micOn(p.id));
           return (
             <Pressable
               key={p.id}
@@ -1498,7 +1499,16 @@ function Game({
                   <Ionicons name={micOn ? 'mic' : 'mic-off'} size={11} color="#fff" />
                 </View>
                 {p.me && media.status === 'on' && (phase !== 'turn' || myTurn) && (
-                  <Pressable onPress={() => setMyMic((m) => !m)} hitSlop={6} style={[styles.myMicBtn, !myMic && { backgroundColor: RED }]}>
+                  <Pressable
+                    onPress={() => {
+                      tap();
+                      toast.show(myMic ? '🔇 Ton micro est coupé' : '🎤 Ton micro est ouvert');
+                        setMyMic(!myMic);
+                    }}
+                    hitSlop={10}
+                    style={[styles.myMicBtn, !myMic && { backgroundColor: RED }]}
+                    accessibilityLabel={myMic ? 'Couper mon micro' : 'Ouvrir mon micro'}
+                  >
                     <Ionicons name={myMic ? 'mic' : 'mic-off'} size={12} color="#fff" />
                   </Pressable>
                 )}
@@ -1635,16 +1645,6 @@ function Game({
               }}
             >
               <Text style={{ fontSize: 20 }}>🌹</Text>
-            </RoundGold>
-            )}
-            {!kbOpen && (
-            <RoundGold
-              onPress={() => {
-                tap();
-                for (let k = 0; k < 3; k++) setTimeout(() => floaters.add(['❤️', '💖', '👍'][k], width - 46 - Math.random() * 26, T + 600), k * 120);
-              }}
-            >
-              <Text style={{ fontSize: 20 }}>👍</Text>
             </RoundGold>
             )}
           </View>
