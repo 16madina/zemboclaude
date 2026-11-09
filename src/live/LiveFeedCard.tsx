@@ -12,6 +12,7 @@ import { DemoPreview } from './DemoLive';
 import { FORMAT_LABEL, type OnAirLive } from './onair';
 import { LettresDor } from '../games/LettresDor';
 import { MotDor } from '../games/MotDor';
+import { Avatar } from '../lib/profiles';
 
 const noop = () => {};
 
@@ -92,7 +93,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
           <LinearGradient colors={['#3A2B10', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
           <View style={styles.avatarWrap}>
             <Animated.View style={[styles.ring, ring]} />
-            <Initial name={who} size={104} />
+            <Avatar uid={live.uid} name={who} size={104} />
           </View>
           <Text style={styles.centerName}>{who}</Text>
           <Text style={styles.centerSub}>est en direct</Text>
@@ -124,7 +125,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
         <View style={styles.hostRow}>
           <View>
             <Animated.View style={[styles.ringSmall, ring]} />
-            {live.face ? <Image source={live.face} style={styles.face} /> : <Initial name={who} size={38} />}
+            {live.face ? <Image source={live.face} style={styles.face} /> : <Avatar uid={live.uid} name={who} size={38} />}
           </View>
           <Text style={styles.host}>@{live.pseudo}</Text>
         </View>

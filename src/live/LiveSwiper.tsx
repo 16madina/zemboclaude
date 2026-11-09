@@ -31,6 +31,7 @@ import { DemoPreview, DemoScene } from './DemoLive';
 import { Initial, Viewer } from './LiveViewer';
 import type { OnAirLive } from './onair';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
+import { Avatar } from '../lib/profiles';
 
 // L'univers des lives, comme sur TikTok : une fois dans un live,
 // - on glisse vers le haut pour passer au live suivant (vers le bas pour revenir au précédent) ;
@@ -196,7 +197,7 @@ function Waiting({ live }: { live: OnAirLive }) {
   return (
     <View style={[StyleSheet.absoluteFill, styles.center]}>
       <LinearGradient colors={['#3A2B10', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
-      {live.face ? <Image source={live.face} style={styles.face} /> : <Initial name={who} size={104} />}
+      {live.face ? <Image source={live.face} style={styles.face} /> : <Avatar uid={live.uid} name={who} size={104} />}
       <Text style={styles.name}>{who}</Text>
       <Text style={styles.sub}>est en direct</Text>
     </View>

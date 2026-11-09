@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { DEENA_PHOTO } from '../table/data';
 import { Initial } from '../live/LiveViewer';
+import { Avatar } from '../lib/profiles';
 
 // Briques communes aux lives du Talk Show (Micro Ouvert)
 
@@ -92,7 +93,7 @@ export function LiveChat({
         >
           {m.real ? (
             <View style={styles.msgAv}>
-              <Initial name={m.user} size={styles.msgAv.width as number} />
+              <Avatar uid={m.uid} name={m.user} size={styles.msgAv.width as number} />
             </View>
           ) : (
             <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: colors.gold, borderWidth: 1.5 }]} />

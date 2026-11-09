@@ -10,6 +10,7 @@ import { throwImage } from './ThrowFx';
 import { useSafety } from '../lib/safety';
 import type { TableLive } from './useTableLive';
 import { Initial } from '../live/LiveViewer';
+import { Avatar } from '../lib/profiles';
 
 // Panneaux qui montent du bas : spectateurs, demandes, cadeaux, menu d'un invité
 
@@ -64,7 +65,7 @@ export function QueueSheet({ live, visible, onClose }: { live: TableLive; visibl
           <View key={q.id} style={styles.queueRow}>
             {q.real ? (
               <View style={styles.queueAvatar}>
-                <Initial name={q.name} size={40} />
+                <Avatar uid={q.real ? q.id : null} name={q.name} size={40} />
               </View>
             ) : (
               <Image source={photoUrl(q.name)} style={styles.queueAvatar} />

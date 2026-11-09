@@ -14,6 +14,7 @@ import { ago } from '../post/social';
 import { VideoViewer } from '../components/VideoViewer';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import type { Post } from '../data/feed';
+import { Avatar } from '../lib/profiles';
 
 // Onglet Activité : j'aime, commentaires et nouveaux abonnés (users/{moi}/activity, écrit par le serveur),
 // et les messages de l'équipe Zembo (users/{moi}/notices).
@@ -183,7 +184,7 @@ export function InboxScreen({ onUnread, focused = false }: { onUnread: (n: numbe
                   <Ionicons name="shield-checkmark" size={22} color={colors.bg} />
                 </LinearGradient>
               ) : (
-                <Initial name={a.pseudo} size={46} />
+                <Avatar uid={a.from} name={a.pseudo} size={46} />
               )}
               <View style={styles.rowBody}>
                 {a.kind === 'zembo' ? (

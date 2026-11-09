@@ -25,7 +25,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { Initial } from '../live/LiveViewer';
-import { Avatar } from '../lib/profiles';
+import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
 import { BOTS, LEVEL_INFO } from './bots';
@@ -202,13 +202,18 @@ const chunk4 = <T,>(a: T[]) => Array.from({ length: Math.ceil(a.length / 4) }, (
 const sortStandings = (st: Record<string, Standing>) => Object.values(st).sort((a, b) => b.pts - a.pts || b.game - a.game || b.wins - a.wins);
 const nameOf = (p: Player) => (p.me ? 'Toi' : p.bot ? `${p.name} · IA` : p.name);
 
-/** Photo d'un joueur : sa photo, ou son initiale pour une vraie personne */
+/** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
 function Face({ p, style }: { p: Player; style: object | object[] }) {
-  if (p.real && !p.me) {
+  const myUid = auth.currentUser?.uid ?? null;
+  // moi : ma propre fiche ; une vraie personne : la sienne
+  const uid = p.me ? myUid : p.real ? p.id : null;
+  const pub = usePublicProfile(uid);
+  if (pub?.photo) return <Image source={pub.photo} style={style} contentFit="cover" transition={150} />;
+  if (uid) {
     const f = StyleSheet.flatten(style) as { width?: number };
     return (
-      <View style={[style, { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }]}>
-        <Initial name={p.name} size={Math.min(56, f.width ?? 56)} />
+      <View style={[style, { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#1A1530' }]}>
+        <Avatar uid={uid} name={p.me ? (pub?.pseudo || p.name) : p.name} size={Math.min(56, f.width ?? 56)} />
       </View>
     );
   }
@@ -892,6 +897,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
   // ── hôte : le choix voyelle/consonne et les réponses des vrais joueurs ──
   useMoves(liveRoom, (m) => {
+    if (m.quit) return forfeit(m.uid);
     if (typeof m.pick === 'string' && phase === 'choose' && chooser?.id === m.uid) choose(m.pick === 'V' ? 'V' : 'C');
     const ans = m.answer as Answer | undefined;
     if (ans && phase === 'play' && stage.some((p) => p.id === m.uid) && !botAnswers.current[m.uid]) {
@@ -1143,7 +1149,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       return;
     }
     // finale terminée : couronne pour le gagnant
-    const winner = ranking[0];
+    winManche(ranking[0], ranking);
+  };
+
+  /** La manche est gagnée (finale, ou tous les autres ont abandonné) */
+  const winManche = (winner: Player, ranking: Player[]) => {
     setCrowns((c) => ({ ...c, [winner.id]: { n: (c[winner.id]?.n ?? 0) + 1, p: winner } }));
     if (manche >= MANCHES) {
       setOverlay({ who: winner, ranking });
@@ -1152,6 +1162,50 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     }
     setOverlay({ who: winner, ranking, up: nextUp(winner) });
     setPhase('champion');
+  };
+
+  /**
+   * Hôte : un joueur abandonne. Il quitte la scène (sa caméra s'arrête), la partie continue sans lui ;
+   * s'il ne reste qu'un joueur, il gagne la manche. Il ne remonte pas aux manches suivantes.
+   */
+  const forfeit = (id: string) => {
+    const who = stage.find((x) => x.id === id) ?? benched.find((x) => x.id === id);
+    mancheStart.current = mancheStart.current.filter((x) => x.id !== id);
+    setAccepted((a) => a.filter((x) => x !== id));
+    setQueue((q) => q.filter((x) => x.id !== id));
+    setBenched((b) => b.filter((x) => x.id !== id));
+    if (id === 'me') setHostPlays(false);
+    if (!who) return;
+    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} abandonne la partie`);
+    const rest = stage.filter((x) => x.id !== id);
+    setStage(rest);
+    if (liveRoom) st.setStageList([...rest, ...benched].filter((x) => x.real && x.id !== id).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
+    if (phase === 'lobby' || phase === 'mode' || phase === 'end' || phase === 'champion') return;
+    if (rest.length === 1) {
+      // plus qu'un joueur : il gagne la manche
+      const winner = { ...rest[0] };
+      winManche(winner, [winner, who]);
+    }
+  };
+  /** Moi : j'abandonne (ou je quitte ma place dans la salle d'attente) */
+  const quitGame = () => {
+    const lobby = phase === 'lobby';
+    Alert.alert(lobby ? 'Quitter ta place ?' : 'Abandonner la partie ?', lobby ? 'Ta place redevient libre.' : 'Tu quittes la scène et la partie continue sans toi.', [
+      { text: 'Rester', style: 'cancel' },
+      {
+        text: lobby ? 'Quitter la place' : 'Abandonner',
+        style: 'destructive',
+        onPress: () => {
+          tap();
+          if (follower) {
+            sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
+            st.cancelRequest().catch(() => {});
+            st.leave().catch(() => {});
+            toast.show(lobby ? 'Tu as quitté ta place' : 'Tu as abandonné 🏳️ Tu peux continuer à regarder');
+          } else forfeit('me');
+        },
+      },
+    ]);
   };
 
   /**
@@ -1837,6 +1891,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 <View style={styles.crownPill} pointerEvents="none">
                   <Text style={styles.crownText}>{rank > 0 ? `#${rank} · ${pts(standings[p.id]?.pts ?? 0)}` : `👑 ${crown}`}</Text>
                 </View>
+              )}
+              {p.me && !training && !preview && !quiet && !['mode', 'level', 'end'].includes(phase) && (
+                <Pressable onPress={quitGame} hitSlop={6} style={styles.quitPill}>
+                  <Text style={styles.quitPillText}>{phase === 'lobby' ? 'Quitter la place' : '🏳️ Abandonner'}</Text>
+                </Pressable>
               )}
             </Pressable>
           );
@@ -3805,6 +3864,8 @@ const styles = StyleSheet.create({
   lobbyBanner: { position: 'absolute', left: 16, right: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(14,16,52,0.88)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.45)', alignItems: 'center' },
   lobbyBannerTitle: { color: GOLD, fontSize: 15, fontWeight: '900' },
   lobbyBannerSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 4 },
+  quitPill: { alignSelf: 'center', marginTop: 5, paddingHorizontal: 10, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
+  quitPillText: { color: '#FF8A8A', fontSize: 11, fontWeight: '900' },
   outShade: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   outTag: { color: '#FF7A7A', fontSize: 10.5, fontWeight: '900' },
   lobbyGo: { height: 42, borderRadius: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },

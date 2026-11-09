@@ -44,7 +44,7 @@ import { Backdrop, RoundGold } from './LettresDor';
 import { PlayerSheet } from './PlayerSheet';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
-import { Avatar } from '../lib/profiles';
+import { Avatar, usePublicProfile } from '../lib/profiles';
 import {
   LEVELS,
   MAX_TRIES,
@@ -164,13 +164,18 @@ type MotSnap = {
   plan?: SeatPick[];
 };
 
-/** Photo d'un joueur : sa photo, ou son initiale pour une vraie personne */
+/** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
 function Face({ p, style }: { p: P; style: object | object[] }) {
-  if (p.real && !p.me) {
+  const myUid = auth.currentUser?.uid ?? null;
+  // moi : ma propre fiche ; une vraie personne : la sienne
+  const uid = p.me ? myUid : p.real ? p.id : null;
+  const pub = usePublicProfile(uid);
+  if (pub?.photo) return <Image source={pub.photo} style={style} contentFit="cover" transition={150} />;
+  if (uid) {
     const f = StyleSheet.flatten(style) as { width?: number };
     return (
-      <View style={[style, { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }]}>
-        <Initial name={p.name} size={Math.min(56, f.width ?? 56)} />
+      <View style={[style, { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#1A1530' }]}>
+        <Avatar uid={uid} name={p.me ? (pub?.pseudo || p.name) : p.name} size={Math.min(56, f.width ?? 56)} />
       </View>
     );
   }
@@ -397,9 +402,12 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     go('intro');
   };
 
+  // joueurs qui ont abandonné la partie en cours (leurs tours sont passés, ils sont éliminés)
+  const quitRef = useRef(new Set<string>());
   const startGame = (raw: P[]) => {
     // dans un vrai live, les joueurs simulés qui complètent la scène sont marqués « IA »
     const players = realHost ? raw.map((p) => (p.me || p.real ? p : { ...p, bot: true })) : raw;
+    quitRef.current = new Set();
     setStage(players);
     setOut([]);
     setChampion(null);
@@ -424,6 +432,15 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     const t = setTimeout(() => {
       const id = order[turnPos];
       const p = stage.find((x) => x.id === id);
+      if (quitRef.current.has(id)) {
+        // il a abandonné : son tour est passé
+        rowsRef.current = [];
+        setRows([]);
+        turnStartRef.current = Date.now();
+        go('turn');
+        endTurn(false);
+        return;
+      }
       rowsRef.current = [];
       setRows([]);
       setTyping('');
@@ -597,7 +614,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   };
 
   const finishLevel = () => {
-    const A = order;
+    // ceux qui ont abandonné ne comptent plus
+    const A = order.filter((id) => !quitRef.current.has(id));
+    if (A.length <= 1) return declare(A[0] ?? order[0]);
     const R = resultsRef.current;
     const F = A.filter((id) => R[id]?.found);
     const lost = A.filter((id) => !R[id]?.found);
@@ -770,9 +789,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     const n = amis ? Math.max(1, stage.length - 1) : size - 1;
     const up: P[] = [];
     const add = (p: P | undefined) => p && p.id !== champ.id && !up.some((x) => x.id === p.id) && up.length < n && up.push(p);
-    if (hostPlays) add(ME);
+    if (hostPlays && !quitRef.current.has('me')) add(ME);
     accepted.forEach((x) => add(x.p));
-    stage.forEach((p) => add(p));
+    stage.forEach((p) => !quitRef.current.has(p.id) && add(p));
     const base = lobbyPlayers(false).map((p) => ({ ...p, bot: true }));
     base.forEach((p) => add(p));
     return up;
@@ -836,6 +855,54 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, stage.length]);
 
+  /**
+   * Hôte : un joueur abandonne. Il est éliminé de la partie (vignette grisée), ses tours sont passés,
+   * sa caméra s'arrête ; s'il ne reste qu'un joueur, il est champion.
+   */
+  const forfeit = (id: string) => {
+    const who = stage.find((p) => p.id === id);
+    setQueue((q) => q.filter((x) => x.p.id !== id));
+    if (id === 'me') setHostPlays(false);
+    if (!who) return;
+    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} abandonne la partie`);
+    const reals = stage.filter((p) => p.real && p.id !== id);
+    if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    if (phaseRef.current === 'room' || phaseRef.current === 'lobby') {
+      setStage((s) => s.filter((p) => p.id !== id));
+      return;
+    }
+    if (phaseRef.current === 'champion') return;
+    quitRef.current.add(id);
+    setOut((o) => (o.includes(id) ? o : [...o, id]));
+    const left = order.filter((x) => !quitRef.current.has(x) && !out.includes(x));
+    if (left.length === 1) {
+      tokenRef.current += 1;
+      declare(left[0]);
+      return;
+    }
+    if (phaseRef.current === 'turn' && order[turnPos] === id) endTurn(false);
+  };
+  /** Moi : j'abandonne (ou je quitte ma place dans la salle d'attente) */
+  const quitGame = () => {
+    const room = phase === 'room';
+    Alert.alert(room ? 'Quitter ta place ?' : 'Abandonner la partie ?', room ? 'Ta place redevient libre.' : 'Tu es éliminé et la partie continue sans toi.', [
+      { text: 'Rester', style: 'cancel' },
+      {
+        text: room ? 'Quitter la place' : 'Abandonner',
+        style: 'destructive',
+        onPress: () => {
+          tap();
+          if (follower) {
+            sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
+            st.cancelRequest().catch(() => {});
+            st.leave().catch(() => {});
+            toast.show(room ? 'Tu as quitté ta place' : 'Tu as abandonné 🏳️ Tu peux continuer à regarder');
+          } else forfeit('me');
+        },
+      },
+    ]);
+  };
+
   // ── saisie au clavier ──
   const secretNow = secretsRef.current[activeId ?? ''] ?? '';
   const given = givenCount(len);
@@ -892,6 +959,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
   // ── hôte : la saisie et les propositions du vrai joueur dont c'est le tour ──
   useMoves(liveRoom, (m) => {
+    if (m.quit) return forfeit(m.uid);
     if (phaseRef.current !== 'turn' || m.uid !== order[turnPos]) return;
     if (typeof m.guess === 'string') {
       const secret = secretsRef.current[m.uid];
@@ -1311,6 +1379,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 </View>
               </View>
               {isActive && <ActiveGlow />}
+              {p.me && !training && !preview && !quiet && !isOut && ['room', 'intro', 'turn', 'turnEnd', 'levelEnd'].includes(phase) && (
+                <Pressable onPress={quitGame} hitSlop={6} style={styles.quitPill}>
+                  <Text style={styles.quitPillText}>{phase === 'room' ? 'Quitter la place' : '🏳️ Abandonner'}</Text>
+                </Pressable>
+              )}
             </Pressable>
           );
         })}
@@ -1542,6 +1615,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                     ? 'Touche une place libre pour jouer.'
                     : 'Les places sont réservées aux amis de l’hôte. Regarde et commente !'}
           </Text>
+          {follower && meOnStage && (
+            <Pressable onPress={quitGame} style={{ alignSelf: 'center', marginTop: 4, padding: 6 }}>
+              <Text style={styles.quitPillText}>Quitter ma place</Text>
+            </Pressable>
+          )}
           {!follower && (
             <Pressable
               onPress={() => {
@@ -2738,6 +2816,8 @@ const styles = StyleSheet.create({
   ctaGhost: { borderWidth: 1.5, borderColor: GOLD2 },
   ctaText: { color: INK, fontSize: 16, fontWeight: '900' },
   quit: { color: 'rgba(255,255,255,0.7)', fontSize: 13, fontWeight: '800' },
+  quitPill: { alignSelf: 'center', marginTop: 5, paddingHorizontal: 10, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
+  quitPillText: { color: '#FF8A8A', fontSize: 11, fontWeight: '900' },
   resRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 9, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', marginBottom: 6 },
   resOk: { backgroundColor: 'rgba(233,185,73,0.16)', borderWidth: 1, borderColor: GOLD2 },
   resAv: { width: 38, height: 38, borderRadius: 19 },

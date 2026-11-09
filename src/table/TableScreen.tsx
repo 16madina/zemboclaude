@@ -33,6 +33,7 @@ import { InviteSheet } from '../live/InviteSheet';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
+import { Avatar } from '../lib/profiles';
 
 // Affiché par-dessus l'app, avec une glissade depuis le bas
 export function TableScreen({ config, onClose }: { config: TableConfig | null; onClose: () => void }) {
@@ -380,7 +381,7 @@ function ChatLine({ m, fade, room, host }: { m: ChatMsg; fade: number; room?: st
     <Pressable onLongPress={onLong} delayLongPress={350} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
       {m.real ? (
         <View style={styles.lineAvatar}>
-          <Initial name={m.name} size={22} />
+          <Avatar uid={m.uid} name={m.name} size={22} />
         </View>
       ) : (
         <Image source={photoUrl(m.name, 64)} style={styles.lineAvatar} />

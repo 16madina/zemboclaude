@@ -8,6 +8,7 @@ import { auth, db } from '../lib/firebase';
 import { useHidden } from '../lib/safety';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { Sheet } from '../talk/LiveKit';
+import { normSearch } from '../post/discover';
 
 // « Inviter des amis » dans un live : la liste des personnes que je suis (mes amis d'abord : on s'est ajoutés
 // tous les deux). Inviter = invites/{id} ; le serveur prévient la personne (bandeau dans l'app + notification),
@@ -100,8 +101,8 @@ function Row({ uid, friend, filter, sent, onInvite }: { uid: string; friend: boo
   const p = usePublicProfile(uid);
   const pseudo = p?.pseudo || '';
   const name = p?.name || pseudo || 'Membre Zembo';
-  const f = filter.trim().toLowerCase();
-  if (f && !`${pseudo} ${name}`.toLowerCase().includes(f)) return null;
+  const f = normSearch(filter.trim());
+  if (f && !normSearch(`${pseudo} ${name}`).includes(f)) return null;
   return (
     <View style={styles.row}>
       <Avatar uid={uid} name={name} size={42} />

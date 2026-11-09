@@ -8,6 +8,7 @@ import { photoUrl, type Seat } from './data';
 import type { Projected } from './layout';
 import { CameraFeed, type TrackRef } from '../live/media';
 import { Initial } from '../live/LiveViewer';
+import { Avatar } from '../lib/profiles';
 
 type Props = {
   seat: Seat;
@@ -86,7 +87,7 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
                 <CameraFeed trackRef={camera} mirror={seat.you} style={{ width: size - 5, height: size - 5 }} />
               </View>
             ) : seat.real ? (
-              <Initial name={seat.name} size={size - 5} />
+              <Avatar uid={seat.uid} name={seat.name} size={size - 5} />
             ) : (
               <Image source={seat.photo ?? photoUrl(seat.name)} style={{ width: size - 5, height: size - 5, borderRadius: (size - 5) / 2 }} />
             )}

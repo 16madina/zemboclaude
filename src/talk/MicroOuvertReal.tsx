@@ -35,6 +35,7 @@ import { padBottom, useKeyboardOpen } from '../lib/keyboard';
 import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
+import { Avatar } from '../lib/profiles';
 
 // Micro Ouvert en vrai : l'hôte anime, jusqu'à 4 vraies personnes montent sur scène avec leur caméra.
 // Les invités arrivent micro coupé ; ils lèvent la main et l'hôte leur donne la parole.
@@ -219,7 +220,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
           <CameraFeed trackRef={hostCam} mirror={role === 'host'} style={StyleSheet.absoluteFill} />
         ) : (
           <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
-            <Initial name={hostName} size={96} />
+            <Avatar uid={stage.hostUid} name={hostName} size={96} />
             <Text style={{ color: colors.textDim, fontSize: 13, fontWeight: '600' }}>
               {status ?? (role === 'host' ? (camOn ? 'Ta caméra s’allume…' : 'Ta caméra est coupée') : `${hostName} n’a pas encore allumé sa caméra`)}
             </Text>
@@ -235,7 +236,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         />
         {/* pastille hôte */}
         <View style={styles.hostChip} pointerEvents="box-none">
-          <Initial name={hostName} size={30} />
+          <Avatar uid={stage.hostUid} name={hostName} size={30} />
           <View>
             <Text style={styles.hostName}>{hostName} 👑</Text>
             <Text style={styles.hostRole}>Hôte</Text>
@@ -323,7 +324,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
                 <CameraFeed trackRef={cam} mirror={g.me} style={StyleSheet.absoluteFill} />
               ) : (
                 <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-                  <Initial name={g.name} size={44} />
+                  <Avatar uid={g.uid} name={g.name} size={44} />
                 </View>
               )}
               <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']} style={[StyleSheet.absoluteFill, { top: '45%' }]} />
@@ -429,7 +430,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         {hands.map((g) => (
           <View key={g.slot} style={styles.reqCard}>
             <View style={styles.reqTop}>
-              <Initial name={g.name ?? '?'} size={36} />
+              <Avatar uid={g.uid} name={g.name ?? '?'} size={36} />
               <View style={{ flex: 1 }}>
                 <Text style={L.name}>{g.name}</Text>
                 <Text style={L.sub}>Place {g.slot} · ✋ main levée</Text>
@@ -507,7 +508,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         {guests.map((g) => (
           <View key={g.slot} style={L.rowCard}>
             {g.name ? (
-              <Initial name={g.name} size={36} />
+              <Avatar uid={g.uid} name={g.name} size={36} />
             ) : (
               <View style={[L.av36, styles.emptyAv]}>
                 <Text style={{ color: colors.gold, fontSize: 18, fontWeight: '800' }}>+</Text>
@@ -538,7 +539,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         {stage.requests.map((r) => (
           <View key={r.uid} style={styles.reqCard}>
             <View style={styles.reqTop}>
-              <Initial name={r.pseudo} size={36} />
+              <Avatar uid={r.uid} name={r.pseudo} size={36} />
               <View style={{ flex: 1 }}>
                 <Text style={L.name}>{r.pseudo || 'Invité'}</Text>
                 <Text style={L.sub}>Spectateur · ✋ veut monter</Text>
@@ -562,7 +563,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
       {ended && (
         <View style={endStyles.wrap}>
           <View style={endStyles.card}>
-            <Initial name={hostName} size={60} />
+            <Avatar uid={stage.hostUid} name={hostName} size={60} />
             <Text style={endStyles.title}>Le live est terminé</Text>
             <Text style={endStyles.text}>Merci d’être passé·e au Micro Ouvert de {hostName} !</Text>
             <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>

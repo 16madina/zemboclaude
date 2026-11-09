@@ -142,7 +142,7 @@ function Discover({ focusSearch }: { focusSearch: number }) {
                     <Pressable key={l.room} onPress={() => openLive(l)} style={styles.liveItem}>
                       <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.liveRing}>
                         <View style={styles.liveInner}>
-                          <Initial name={l.name || l.pseudo} size={57} />
+                          <Avatar uid={l.uid} name={l.name || l.pseudo} size={57} />
                         </View>
                       </LinearGradient>
                       <LinearGradient colors={goldGradient} style={styles.liveTag}>
@@ -297,7 +297,7 @@ function VideoCard({ post, w, tall, onPress }: { post: Post; w: number; tall: bo
           </Text>
         )}
         <View style={styles.cardFoot}>
-          <Initial name={post.user.handle} size={18} />
+          <Avatar uid={post.uid} name={post.user.handle} size={18} />
           <Text style={styles.cardUser} numberOfLines={1}>
             {post.user.handle}
           </Text>

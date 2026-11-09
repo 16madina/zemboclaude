@@ -5,7 +5,7 @@ import { Image } from 'expo-image';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { app, auth, db } from './firebase';
 import { upload } from '../post/posts';
-import { Initial } from '../live/LiveViewer';
+import { Initial } from '../components/Initial';
 
 // Fiche publique d'un membre (profiles/{uid}) : sa photo, sa petite bio et son nom affiché,
 // plus les compteurs tenus par le serveur (abonnés, abonnements, j'aime).

@@ -40,6 +40,7 @@ import { InviteSheet } from '../live/InviteSheet';
 import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
+import { Avatar } from '../lib/profiles';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
 // L'hôte accepte les demandes et lance les passages ; le décompte, le chrono, la mélodie et les paroles
@@ -343,7 +344,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           <Image source={SLAM_STAGE} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="center" blurRadius={perf ? 0 : 18} />
           {!perf && (
             <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]} pointerEvents="none">
-              <Initial name={hostName} size={92} />
+              <Avatar uid={stage.hostUid} name={hostName} size={92} />
             </View>
           )}
         </>
@@ -531,7 +532,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
               <CameraFeed trackRef={hostCam} mirror={isHost} style={StyleSheet.absoluteFill} />
             </View>
           ) : (
-            <Initial name={hostName} size={54} />
+            <Avatar uid={stage.hostUid} name={hostName} size={54} />
           )}
           <View style={styles.cam}>
             <View style={styles.camDot} />
@@ -611,7 +612,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
               style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}
             >
               <View style={styles.msgAv}>
-                <Initial name={m.user} size={(styles.msgAv as { width: number }).width} />
+                <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
               </View>
               <Text style={styles.msgText}>
                 <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user} </Text>
@@ -833,7 +834,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       {ended && (
         <View style={endStyles.wrap}>
           <View style={endStyles.card}>
-            <Initial name={hostName} size={60} />
+            <Avatar uid={stage.hostUid} name={hostName} size={60} />
             <Text style={endStyles.title}>Le live est terminé</Text>
             <Text style={endStyles.text}>Merci d’être passé·e au Mic d’Or Thérapie de {hostName} !</Text>
             <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>

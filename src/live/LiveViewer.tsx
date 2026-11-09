@@ -18,6 +18,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardOpen } from '../lib/keyboard';
+import { Initial } from '../components/Initial';
 import { colors, goldGradient, textShadow } from '../theme';
 import { formatCount } from '../utils/format';
 import { useSession } from '../lib/session';
@@ -32,6 +33,7 @@ import {
   type LiveChatMsg,
   type OnAirLive,
 } from './onair';
+import { Avatar } from '../lib/profiles';
 
 // Regarder le live d'un autre membre : sa caméra (et celles des personnes sur scène),
 // le chat en temps réel et le nombre de spectateurs.
@@ -45,13 +47,7 @@ export function LiveViewer({ live, onClose }: { live: OnAirLive | null; onClose:
 }
 
 /** Initiale du pseudo dans un rond doré (les membres n'ont pas encore de photo) */
-export function Initial({ name, size }: { name: string; size: number }) {
-  return (
-    <LinearGradient colors={goldGradient} style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: colors.bg, fontWeight: '900', fontSize: size * 0.45 }}>{(name || '?').charAt(0).toUpperCase()}</Text>
-    </LinearGradient>
-  );
-}
+export { Initial };
 
 /** L'écran d'un live, sans fenêtre autour (utilisé aussi dans le défilement entre lives) */
 export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => void }) {
@@ -103,7 +99,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.empty]}>
           <LinearGradient colors={['#2A2010', '#0A0806']} style={StyleSheet.absoluteFill} />
-          <Initial name={live.pseudo || live.name} size={110} />
+          <Avatar uid={live.uid} name={live.pseudo || live.name} size={110} />
           <Text style={styles.emptyName}>{live.pseudo || live.name}</Text>
           <View style={styles.emptyRow}>
             {mediaAvailable && media.status !== 'on' && media.status !== 'error' && <ActivityIndicator color={colors.gold} />}
@@ -118,7 +114,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
       {/* En-tête : hôte, s'abonner, spectateurs, fermer */}
       <View style={[styles.header, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
         <View style={styles.hostPill}>
-          <Initial name={live.pseudo || live.name} size={36} />
+          <Avatar uid={live.uid} name={live.pseudo || live.name} size={36} />
           <View style={{ marginHorizontal: 8, maxWidth: 130 }}>
             <Text style={styles.hostName} numberOfLines={1}>
               {live.name || live.pseudo}
@@ -206,7 +202,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
           }
           renderItem={({ item }) => (
             <View style={[styles.msg, item.uid === live.uid && styles.msgHost]}>
-              <Initial name={item.pseudo} size={22} />
+              <Avatar uid={item.uid} name={item.pseudo} size={22} />
               <Text style={styles.msgText}>
                 <Text style={[styles.msgUser, item.uid === live.uid && { color: colors.goldLight }]}>
                   {item.uid === live.uid ? '👑 ' : ''}
@@ -242,7 +238,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
       {ended && (
         <View style={styles.endWrap}>
           <View style={styles.endCard}>
-            <Initial name={live.pseudo || live.name} size={64} />
+            <Avatar uid={live.uid} name={live.pseudo || live.name} size={64} />
             <Text style={styles.endTitle}>Le live est terminé</Text>
             <Text style={styles.endText}>Merci d’être passé·e voir {live.pseudo || live.name} !</Text>
             <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>
