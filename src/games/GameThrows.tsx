@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, doc, setDoc, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { colors } from '../theme';
 import { db } from '../lib/firebase';
 import { hx } from '../live/quiet';
@@ -11,10 +11,11 @@ import { Avatar } from '../lib/profiles';
 import { THROWS } from '../table/data';
 import { FLIGHT, ThrowFx, buzz, throwImage } from '../table/ThrowFx';
 
-// Les lancers de la Zembo Table (œuf, tomate, cœur, couronne…) dans les jeux (Lettres d'Or, Mot d'Or) :
-// un bouton à côté du champ de message ouvre la feuille : on choisit un joueur, puis l'objet.
-// L'objet vole jusqu'à la caméra du joueur, chez tout le monde (lives/{salle}/throws, comme à la Table),
-// et le téléphone de la personne touchée vibre. Sans live (Solo), le lancer reste sur mon écran.
+// Les lancers de la Zembo Table (œuf, tomate, âne, couronne…) dans les jeux (Lettres d'Or, Mot d'Or),
+// comme à la Table : on touche la caméra d'un joueur, sa fiche propose « Lancer sur … » (le bouton 🍅 à côté
+// du champ de message ouvre la même chose avec le choix du joueur).
+// L'objet vole jusqu'à la caméra du joueur chez moi tout de suite, et chez tout le monde via
+// lives/{salle}/throws ; le téléphone de la personne touchée vibre. Sans live (Solo), il reste sur mon écran.
 
 export type GameThrow = { id: string; to: string; kind: string; from: string };
 export type ThrowTarget = { id: string; uid: string; name: string; photo: number | string; real?: boolean };
@@ -56,26 +57,67 @@ export function useGameThrows(room: string | null, myUid: string, pseudo: string
     if (Date.now() - last.current < 2000) return false;
     last.current = Date.now();
     void hx.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // chez moi, l'objet part tout de suite (sans attendre le serveur) ; le serveur le montre aux autres
     if (!room || !pseudo) {
       show({ id: `local-${Date.now()}`, to, kind, from: 'Toi' });
       return true;
     }
-    addDoc(collection(db, 'lives', room, 'throws'), { uid: myUid, pseudo, to, kind, createdAt: serverTimestamp() }).catch(() => {});
+    const ref = doc(collection(db, 'lives', room, 'throws'));
+    seen.current.add(ref.id);
+    show({ id: ref.id, to, kind, from: pseudo });
+    setDoc(ref, { uid: myUid, pseudo, to, kind, createdAt: serverTimestamp() }).catch(() => {});
     return true;
   };
 
   return { events, throwAt };
 }
 
-/** Les objets en vol, du bas de l'écran jusqu'à la caméra du joueur visé */
-export function GameThrowLayer({ events, posOf, from }: { events: GameThrow[]; posOf: (uid: string) => { x: number; y: number } | null; from: { x: number; y: number } }) {
+type Tile = React.ComponentRef<typeof View>;
+
+/** Les objets en vol, du bas de l'écran jusqu'à la caméra du joueur visé.
+ *  tileOf(uid) : la case (caméra) du joueur ; on la mesure à l'écran au moment du lancer. */
+export function GameThrowLayer({ events, tileOf }: { events: GameThrow[]; tileOf: (uid: string) => Tile | null | undefined }) {
+  const layer = useRef<Tile>(null);
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 45 }]} pointerEvents="none">
-      {events.map((e) => {
-        const to = posOf(e.to);
-        return to ? <ThrowFx key={e.id} kind={e.kind} from={from} to={to} size={70} /> : null;
-      })}
+    <View ref={layer} style={[StyleSheet.absoluteFill, { zIndex: 45, elevation: 45 }]} pointerEvents="none">
+      {events.map((e) => (
+        <Flight key={e.id} e={e} layer={layer} tile={tileOf(e.to)} />
+      ))}
     </View>
+  );
+}
+
+function Flight({ e, layer, tile }: { e: GameThrow; layer: React.RefObject<Tile | null>; tile: Tile | null | undefined }) {
+  const [path, setPath] = useState<{ from: { x: number; y: number }; to: { x: number; y: number } } | null>(null);
+  useEffect(() => {
+    const L = layer.current;
+    if (!L || !tile) return;
+    L.measureInWindow((lx, ly, lw, lh) => {
+      tile.measureInWindow((tx, ty, tw, th) => {
+        if (!tw || !th) return;
+        // comme à la Table : l'objet part du bas, au milieu, et vise le visage (haut de la caméra)
+        setPath({ from: { x: lw / 2, y: lh - 170 }, to: { x: tx - lx + tw / 2, y: ty - ly + Math.min(th, 160) * 0.4 } });
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return path ? <ThrowFx kind={e.kind} from={path.from} to={path.to} size={70} /> : null;
+}
+
+/** Le menu d'objets d'une fiche joueur : « Lancer sur Awa », comme à la Table */
+export function ThrowGrid({ name, onThrow }: { name: string; onThrow: (kind: string) => void }) {
+  return (
+    <>
+      <Text style={styles.gridTitle}>Lancer sur {name}</Text>
+      <View style={styles.grid}>
+        {THROWS.map((k) => (
+          <Pressable key={k.kind} onPress={() => onThrow(k.kind)} style={({ pressed }) => [styles.btn, pressed && { opacity: 0.6 }]}>
+            <Image source={throwImage(k.kind)} style={styles.img} contentFit="contain" />
+            <Text style={styles.label}>{k.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </>
   );
 }
 
@@ -135,7 +177,7 @@ export function ThrowPicker({
                     onPress={() => {
                       if (!target) return;
                       onClose();
-                      setTimeout(() => onThrow(target.uid, k.kind), 250);
+                      setTimeout(() => onThrow(target.uid, k.kind), 380);
                     }}
                     style={({ pressed }) => [styles.btn, pressed && { opacity: 0.6 }, !target && { opacity: 0.4 }]}
                   >
@@ -156,6 +198,7 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 1, borderColor: colors.border, paddingHorizontal: 16 },
   grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.textFaint, marginTop: 8 },
   title: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 12, marginBottom: 6 },
+  gridTitle: { color: colors.textDim, fontSize: 12, fontWeight: '800', letterSpacing: 0.5, marginTop: 14, marginBottom: 8 },
   sub: { color: colors.textDim, fontSize: 13, fontWeight: '700', marginTop: 8, marginBottom: 6 },
   empty: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginVertical: 24 },
   face: { width: 58, height: 58, borderRadius: 29, borderWidth: 2.5, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

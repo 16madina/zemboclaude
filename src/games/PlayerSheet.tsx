@@ -4,9 +4,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { GiftGrid, Sheet, type Gift } from '../talk/LiveKit';
+import { ThrowGrid } from './GameThrows';
 
 // Fiche d'un joueur sur scène (Lettres d'Or, Mot d'Or) : on touche sa case pour
-// lui envoyer un cadeau, l'applaudir ou voir son profil.
+// lui lancer un objet (œuf, âne, couronne… comme à la Table), lui envoyer un cadeau, l'applaudir ou voir son profil.
 
 const GOLD = '#F3D27A';
 
@@ -23,6 +24,7 @@ export function PlayerSheet({
   onGift,
   onApplaud,
   onOpenProfile,
+  onThrow,
 }: {
   player: SheetPlayer | null;
   stats: string[];
@@ -35,10 +37,13 @@ export function PlayerSheet({
   onApplaud: () => void;
   /** vrai profil d'une vraie personne (photo, bio, « Ajouter en ami ») */
   onOpenProfile?: (uid: string, name: string) => void;
+  /** lancer un objet sur ce joueur (la fiche se ferme, puis l'objet part) */
+  onThrow?: (kind: string) => void;
 }) {
   const [view, setView] = useState<'menu' | 'gift' | 'profile'>('menu');
   useEffect(() => {
-    if (player) setView(player.me || !actions ? 'profile' : 'menu');
+    if (player) setView(player.me || (!actions && !onThrow) ? 'profile' : 'menu');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player, actions]);
   const name = player?.me ? 'Toi' : (player?.name ?? '');
   return (
@@ -60,8 +65,19 @@ export function PlayerSheet({
               ))}
             </View>
           </View>
+          {onThrow && (
+            <ThrowGrid
+              name={player.name}
+              onThrow={(kind) => {
+                onClose();
+                // la fiche se ferme d'abord, puis l'objet vole (sinon il passe derrière la fiche)
+                setTimeout(() => onThrow(kind), 380);
+              }}
+            />
+          )}
           <View style={styles.row}>
-            {GIFTS && <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />}
+            {GIFTS && actions && <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />}
+            {actions && (
             <Action
               icon="hand-left"
               label="Applaudir"
@@ -70,6 +86,7 @@ export function PlayerSheet({
                 onClose();
               }}
             />
+            )}
             <Action
               icon="person-circle"
               label="Profil"
@@ -105,7 +122,7 @@ export function PlayerSheet({
               </Text>
             ))}
           </View>
-          {!player.me && actions && (
+          {!player.me && (actions || onThrow) && (
             <Pressable onPress={() => setView('menu')} style={{ padding: 8 }}>
               <Text style={styles.back}>Retour</Text>
             </Pressable>

@@ -456,9 +456,12 @@ function Game({
   const toUid = (id: string) => (id === 'me' ? myUid : id);
   // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
   const [throwOpen, setThrowOpen] = useState(false);
-  const playersRow = useRef<React.ComponentRef<typeof View>>(null);
-  const [rowPos, setRowPos] = useState<{ x: number; y: number; h: number } | null>(null);
-  const measureRow = () => playersRow.current?.measureInWindow((x, y, _w, h) => setRowPos({ x, y, h }));
+  // la case (caméra) de chaque joueur, par uid : l'objet lancé vole jusqu'à elle
+  const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
+  const tileRef = (id: string) => (r: React.ComponentRef<typeof View> | null) => {
+    if (r) tiles.current.set(toUid(id), r);
+    else tiles.current.delete(toUid(id));
+  };
   const hostUidG = follower ? follow!.uid : myUid;
   const planned = seatPlan.length > 0;
   const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => toUid(x.uid));
@@ -2069,7 +2072,7 @@ function Game({
       </View>
 
       {/* ── les joueurs sur scène (caméras) ── */}
-      <View style={styles.players} ref={playersRow} onLayout={measureRow}>
+      <View style={styles.players}>
         {stage.map((p) => {
           const r = resultOf(p.id);
           const flash = phase === 'reveal' && revealedIds.includes(p.id) && !!r?.points;
@@ -2079,6 +2082,7 @@ function Game({
           return (
             <Pressable
               key={p.id}
+              ref={tileRef(p.id)}
               style={{ width: camW }}
               onPress={() => {
                 tap();
@@ -2167,7 +2171,7 @@ function Game({
         })}
         {/* entre amis : les éliminés de la manche restent à l'écran, avec une croix */}
         {benched.map((p) => (
-          <View key={`out-${p.id}`} style={{ width: camW }}>
+          <View key={`out-${p.id}`} ref={tileRef(p.id)} style={{ width: camW }}>
             <View style={[styles.cam, { height: card4 * 1.6 }, p.me && styles.camMe]}>
               <Face p={p} style={StyleSheet.absoluteFill} />
               {p.me && <CameraFeed trackRef={media.cameraOf('me')} mirror={media.facing === 'user'} style={StyleSheet.absoluteFill} />}
@@ -2342,7 +2346,6 @@ function Game({
               <RoundGold
                 onPress={() => {
                   tap();
-                  measureRow();
                   setThrowOpen(true);
                 }}
               >
@@ -2382,17 +2385,7 @@ function Game({
       )}
 
       {floaters.layer}
-      <GameThrowLayer
-        events={throws.events}
-        from={{ x: width - 46, y: height - 90 }}
-        posOf={(uid) => {
-          const list = [...stage, ...benched];
-          const i = list.findIndex((p) => toUid(p.id) === uid);
-          if (i < 0 || !rowPos) return null;
-          // la rangée a 12 de marge à gauche, puis une caméra tous les camW + 8 ; on vise le visage
-          return { x: rowPos.x + 12 + i * (camW + 8) + camW / 2, y: rowPos.y + Math.min(rowPos.h, 130) * 0.42 };
-        }}
-      />
+      <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}
@@ -2804,6 +2797,7 @@ function Game({
         }
         gifts={GIFTS}
         actions={!training}
+        onThrow={focus && !focus.me ? (kind) => throws.throwAt(toUid(focus.id), kind) : undefined}
         onClose={() => setFocus(null)}
         onGift={(g) => {
           if (!focus) return;
