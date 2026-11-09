@@ -35,6 +35,7 @@ import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
+import { LiveSummary, useLiveRecap } from '../live/LiveSummary';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
@@ -398,7 +399,9 @@ function Game({
   // ── caméras (LiveKit) : pendant un tour, seul le joueur actif a le micro ouvert ; entre les tours, tout le monde parle ──
   const [camReady, setCamReady] = useState(false);
   const [myMic, setMyMic] = useState(true);
-  const liveRoom = !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
+  // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
+  const [hostEnded, setHostEnded] = useState(false);
+  const liveRoom = !hostEnded && !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -410,7 +413,7 @@ function Game({
   const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
-  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
+  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
@@ -435,8 +438,13 @@ function Game({
     title: 'Mot d’Or',
     pseudo: profile?.pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
-    onMessage: (m) => chat.push(m.pseudo, m.text, false, m.uid),
+    onMessage: (m) => {
+      recap.current.messages += 1;
+      chat.push(m.pseudo, m.text, false, m.uid);
+    },
   });
+  // le bilan du live (pour l'hôte, quand il le termine)
+  const recap = useLiveRecap(!!liveRoom, onAir.viewers, stage);
   useSendSeatInvites(liveRoom, seatPlan, !!liveRoom && !training);
   // la modération Zembo a arrêté le live : on ferme
   useEffect(() => {
@@ -630,6 +638,12 @@ function Game({
     const time = Math.min(turnTime(L, levelRef.current), (Date.now() - turnStartRef.current) / 1000);
     const greens = Math.max(0, ...rowsRef.current.map((r) => r.marks.filter((m) => m === 'ok').length));
     const points = found ? wordPoints(L, tries, 1 - time / turnTime(L, levelRef.current)) : 0;
+    // bilan du live : mes mots
+    if (liveRoom && id === 'me') {
+      recap.current.rounds += 1;
+      if (found) recap.current.roundsWon += 1;
+      recap.current.points += points;
+    }
     resultsRef.current = { ...resultsRef.current, [id]: { found, tries, time, greens, points } };
     setResults(resultsRef.current);
     totalsRef.current = { ...totalsRef.current, [id]: (totalsRef.current[id] ?? 0) + points };
@@ -762,6 +776,11 @@ function Game({
   /** Le champion reste sur scène */
   const declare = (id: string) => {
     setChampion(id);
+    // bilan du live : parties jouées et gagnées par l'hôte
+    if (liveRoom && order.includes('me')) {
+      recap.current.games += 1;
+      if (id === 'me') recap.current.gamesWon += 1;
+    }
     setStreaks((s) => {
       const wasChamp = Object.keys(s).filter((k) => s[k] > 0);
       const next: Record<string, number> = {};
@@ -1946,7 +1965,7 @@ function Game({
             setStage([]);
             go('lobby');
           }}
-          onClose={onClose}
+          onClose={follower ? onClose : leaveLive}
         />
       )}
 
@@ -2111,6 +2130,7 @@ function Game({
         </View>
       )}
       {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
+      {hostEnded && <LiveSummary recap={recap.current} game="Mot d’Or" roundsLabel="Mots trouvés" answers={false} onClose={onClose} />}
     </View>
   );
 }

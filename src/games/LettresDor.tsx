@@ -22,6 +22,7 @@ import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
+import { LiveSummary, useLiveRecap } from '../live/LiveSummary';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
@@ -489,7 +490,9 @@ function Game({
   // tu vérifies ta caméra avant le direct ; ensuite tu peux couper ton micro et retourner la caméra
   const [camReady, setCamReady] = useState(false);
   const [myMic, setMyMic] = useState(true);
-  const liveRoom = !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
+  // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
+  const [hostEnded, setHostEnded] = useState(false);
+  const liveRoom = !hostEnded && !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -501,7 +504,7 @@ function Game({
   const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
-  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
+  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
@@ -548,8 +551,13 @@ function Game({
     title: 'Lettres d’Or',
     pseudo: profile?.pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
-    onMessage: (m) => chat.push(m.pseudo, m.text, false, m.uid),
+    onMessage: (m) => {
+      recap.current.messages += 1;
+      chat.push(m.pseudo, m.text, false, m.uid);
+    },
   });
+  // le bilan du live (pour l'hôte, quand il le termine)
+  const recap = useLiveRecap(!!liveRoom, onAir.viewers, stage);
   useSendSeatInvites(liveRoom, seatPlan, !!liveRoom && !training);
   // la modération Zembo a arrêté le live : on ferme
   useEffect(() => {
@@ -1280,6 +1288,13 @@ function Game({
       res.sort((x, y) => (y.dist ?? 1e9) - (x.dist ?? 1e9));
     }
     setResults(res);
+    // bilan du live : mes réponses (si je joue)
+    const myRes = liveRoom ? res.find((x) => x.id === 'me') : undefined;
+    if (myRes) {
+      recap.current.answers += 1;
+      if (myRes.valid && myRes.points > 0) recap.current.goodAnswers += 1;
+      recap.current.points += myRes.points;
+    }
     setRevealed(0);
     setPhase('reveal');
   };
@@ -1346,6 +1361,20 @@ function Game({
   /** La manche est gagnée (finale, ou tous les autres ont abandonné) */
   const winManche = (winner: Player, ranking: Player[]) => {
     setCrowns((c) => ({ ...c, [winner.id]: { n: (c[winner.id]?.n ?? 0) + 1, p: winner } }));
+    // bilan du live : manches et tournois de l'hôte
+    if (liveRoom && ranking.some((p) => p.me)) {
+      recap.current.rounds += 1;
+      if (winner.me) recap.current.roundsWon += 1;
+    }
+    if (liveRoom && manche >= MANCHES) {
+      const after = { ...crowns, [winner.id]: { n: (crowns[winner.id]?.n ?? 0) + 1, p: winner } };
+      const best = Math.max(0, ...Object.values(after).map((c) => c.n));
+      const champMe = after[winner.id].n === best ? !!winner.me : (after.me?.n ?? 0) === best;
+      if (after.me || ranking.some((p) => p.me)) {
+        recap.current.games += 1;
+        if (champMe) recap.current.gamesWon += 1;
+      }
+    }
     if (manche >= MANCHES) {
       setOverlay({ who: winner, ranking });
       setPhase('end');
@@ -2622,7 +2651,7 @@ function Game({
       {phase === 'size' && !follower && <SizePicker top={T + 100} onPick={pickSize} onBack={() => setPhase('mode')} />}
       {phase === 'signup' && !follower && <SignupCard top={T + 90} size={lgSize} players={signups} onStart={startLeague} onBack={() => setPhase('size')} />}
       {phase === 'tableEnd' && tableEnd && <TableEndCard t={tableEnd} general={general} top={T + 80} />}
-      {phase === 'leagueEnd' && champ && <LeagueEndCard c={champ} general={general} top={T + 80} onRelaunch={() => setPhase('size')} onClose={onClose} />}
+      {phase === 'leagueEnd' && champ && <LeagueEndCard c={champ} general={general} top={T + 80} onRelaunch={() => setPhase('size')} onClose={follower ? onClose : leaveLive} />}
       {callUp && (
         <FadeIn style={[styles.callCard, { top: answersTop - 8 }]}>
           <View style={styles.callCam}>
@@ -2917,6 +2946,7 @@ function Game({
         </View>
       )}
       {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
+      {hostEnded && <LiveSummary recap={recap.current} game="Lettres d’Or" roundsLabel="Manches gagnées" onClose={onClose} />}
     </View>
   );
 }

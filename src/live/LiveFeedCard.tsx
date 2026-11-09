@@ -9,7 +9,7 @@ import { auth } from '../lib/firebase';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { Initial } from './LiveViewer';
 import { DemoPreview } from './DemoLive';
-import { FORMAT_LABEL, type OnAirLive } from './onair';
+import { FORMAT_LABEL, useOnAirLive, type OnAirLive } from './onair';
 import { LettresDor } from '../games/LettresDor';
 import { MotDor } from '../games/MotDor';
 import { Avatar } from '../lib/profiles';
@@ -44,11 +44,14 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   muted?: boolean;
   onOpen: (l: OnAirLive) => void;
 }) {
+  // le live s'est terminé pendant qu'on était ailleurs : la carte le dit, et ne le rouvre plus
+  const air = useOnAirLive(live.demo || !isActive ? null : live.room);
+  const over = !live.demo && isActive && air === null;
   // aperçu de la caméra seulement quand la carte est à l'écran (et pour les membres connectés)
-  const preview = isActive && mediaAvailable && !!auth.currentUser && !live.demo;
+  const preview = !over && isActive && mediaAvailable && !!auth.currentUser && !live.demo;
   // une partie (Lettres d'Or, Mot d'Or) : on montre le jeu lui-même, pas seulement la caméra de l'hôte
   const game = live.format === 'lettres' || live.format === 'motdor';
-  const gamePreview = isActive && !!auth.currentUser && !live.demo && game;
+  const gamePreview = !over && isActive && !!auth.currentUser && !live.demo && game;
   // le son du live aussi, comme sur TikTok
   const media = useLiveMedia(preview && !game ? live.room : null, { publish: false, mic: false, audio: !muted });
   const cams = media.cameras();
@@ -71,8 +74,15 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   const who = live.pseudo || live.name;
 
   return (
-    <Pressable style={[styles.container, { height }]} onPress={() => onOpen(live)}>
-      {gamePreview ? (
+    <Pressable style={[styles.container, { height }]} onPress={() => !over && onOpen(live)}>
+      {over ? (
+        <View style={[StyleSheet.absoluteFill, styles.center]}>
+          <LinearGradient colors={['#2A2418', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
+          {live.face ? <Image source={live.face} style={styles.face} /> : <Avatar uid={live.uid} name={who} size={104} />}
+          <Text style={styles.centerName}>Live terminé</Text>
+          <Text style={[styles.centerSub, { textAlign: 'center', paddingHorizontal: 30 }]}>@{live.pseudo || who} a terminé son live. Glisse pour voir la suite.</Text>
+        </View>
+      ) : gamePreview ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {live.format === 'lettres' ? (
             <LettresDor open instant follow={live} quiet muted={muted} onClose={noop} />
@@ -108,6 +118,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
         pointerEvents="none"
       />
 
+      {!over && (
       <View style={styles.info} pointerEvents="none">
         <View style={styles.row}>
           <LinearGradient colors={goldGradient} style={styles.liveTag}>
@@ -139,6 +150,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
           <Text style={styles.ctaText}>{game ? 'Rejoindre la partie' : 'Regarder le live'}</Text>
         </LinearGradient>
       </View>
+      )}
     </Pressable>
   );
 });
