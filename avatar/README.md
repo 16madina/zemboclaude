@@ -25,8 +25,22 @@ L'app affiche alors le plateau en plein écran à la place de l'avatar de démon
 - se taire au buzz ;
 - regarder un candidat, réagir, célébrer.
 
+## Deena et Yves (MakeHuman)
+
+Les personnages sont créés par `characters/build_character.py`, avec Blender 4.5 et le module MakeHuman (MPFB 2), plus les packs gratuits (CC0) de la communauté MakeHuman. Ils comprennent :
+- la peau, la tenue, les cheveux ;
+- un squelette Mixamo ;
+- les 22 visèmes Microsoft (les mêmes qu'Azure) et les 52 expressions ARKit.
+
+```bash
+~/Applications/Blender.app/Contents/MacOS/Blender -b -noaudio --python characters/build_character.py -- deena public/models --glb
+~/Applications/Blender.app/Contents/MacOS/Blender -b -noaudio --python characters/build_character.py -- yves public/models --glb
+```
+
+Le plateau les charge par défaut ; `?model=robot` remet l'ancien personnage d'essai. Leurs mouvements sont calculés par `src/human.ts` : marche, respiration, salut, pointer, applaudir, oui / non, clignements, sourire et lèvres. Ils seront remplacés par des animations Mixamo, plus naturelles, sur le même squelette.
+
 ## Ce qui est provisoire
 
-- **Personnage.** « RobotExpressive », de Tomás Laulhé (Quaternius), sous licence CC0, avec les modifications de Don McCurdy. Il vient des exemples de three.js. Deena et Yves en 3D (GLB avec les expressions ARKit et les visèmes) le remplaceront sans changer le code.
+- **Mouvements.** Ils sont calculés en attendant les animations Mixamo (il faut un compte Adobe gratuit).
 - **Voix.** La synthèse vocale de macOS (`say`), sur ce Mac seulement. Sur le serveur, ce sera Azure Speech (voix fr-FR avec les visèmes) ou ElevenLabs / Cartesia.
 - **Bouche.** Elle s'ouvre selon le volume de la voix. Avec Azure, ce seront de vrais visèmes.

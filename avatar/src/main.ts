@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildSet } from './set';
 import { HostAvatar, wait } from './host';
+import { HumanHost } from './human';
 import { Voice } from './voice';
 import { joinLive } from './live';
 import type { HostCommand, HostId } from './protocol';
@@ -31,8 +32,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 60);
-camera.position.set(0.25, 2.3, 10.5);
-camera.lookAt(0.25, 2.25, 0);
+camera.position.set(0.25, 2.0, 8.8);
+camera.lookAt(0.25, 1.85, 0);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.55, 0.6, 0.82));
@@ -41,7 +42,7 @@ const set = buildSet(scene);
 
 // ── animateur, voix, file des répliques ──
 const voice = new Voice(hostId);
-let host: HostAvatar | null = null;
+let host: HostAvatar | HumanHost | null = null;
 let flash = 0;
 const queue: { c: HostCommand; started?: () => void }[] = [];
 let running = false;
@@ -123,11 +124,12 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ── chargement du personnage (PROTOTYPE : robot CC0 ; ensuite les modèles 3D de Deena et Yves) ──
-new GLTFLoader().load('/models/RobotExpressive.glb', (gltf) => {
-  host = new HostAvatar(gltf, hostId);
+// ── chargement du personnage : Deena ou Yves (MakeHuman) ; ?model=robot pour l'ancien personnage d'essai ──
+const useRobot = params.get('model') === 'robot';
+new GLTFLoader().load(useRobot ? '/models/RobotExpressive.glb' : `/models/${hostId}.glb`, (gltf) => {
+  host = useRobot ? new HostAvatar(gltf, hostId) : new HumanHost(gltf);
   scene.add(host.root);
-  log(`Personnage chargé (${host.clips.length} animations)`);
+  log(`Personnage chargé : ${host.clips.join(' · ')}`);
 });
 frame();
 

@@ -29,7 +29,7 @@ CHARACTERS = {
                       "cupsize": 0.75, "firmness": 0.6, "race": {"african": 1.0, "asian": 0.0, "caucasian": 0.0}},
         "skin": "young_african_female",
         "eyebrows": "eyebrow010", "eyelashes": "eyelashes04",
-        "hair": "afro01",
+        "hair": "o4saken_long01",  # coiffure n°2 (dégradé), choisie le 9 novembre
         "clothes": ["toigo_shift_dress", "toigo_stiletto_booties"],
         # robe rose (comme dans sa vidéo)
         "tint": {"toigo_shift_dress": (0.86, 0.42, 0.56)},
@@ -82,6 +82,9 @@ settings = HumanService.get_default_deserialization_settings()
 settings["subdiv_levels"] = 0  # léger : il doit tourner en direct
 basemesh = HumanService.deserialize_from_dict(human_info, settings)
 
+# ── la morphologie est figée (sinon ses ~100 réglages partent dans le fichier 3D) ──
+TargetService.bake_targets(basemesh)
+
 # ── formes de bouche (visèmes) et expressions : des « shape keys » à 0, que le plateau animera ──
 data_dir = LocationService.get_user_data("targets")
 loaded = 0
@@ -91,6 +94,9 @@ for folder in ("visemes", "faceunits"):
         TargetService.load_target(basemesh, path, weight=0.0, name=name)
         loaded += 1
 print(f"[zembo] {C['name']} : {loaded} formes du visage ajoutées")
+if basemesh.data.shape_keys:
+    keys = [k.name for k in basemesh.data.shape_keys.key_blocks]
+    print("[zembo] formes :", len(keys), keys[:4], "…", keys[-3:])
 
 if "--inspect" in args:
     for o in bpy.data.objects:
@@ -158,6 +164,31 @@ if "skin_tone" in C:
                 n.image = dark
                 print("[zembo] peau assombrie :", src.name)
 
+# ── yeux : le blanc de l'œil était trop lumineux ──
+for o in bpy.data.objects:
+    if o.type == "MESH" and o.name.endswith(".high-poly"):
+        for sl in o.material_slots:
+            if sl.material and sl.material.use_nodes:
+                for n in sl.material.node_tree.nodes:
+                    if n.type == "TEX_IMAGE" and n.image and not n.image.name.endswith("_doux"):
+                        soft = n.image.copy()
+                        soft.name = n.image.name + "_doux"
+                        px = list(soft.pixels)
+                        for i in range(0, len(px), 4):
+                            px[i] *= 0.72
+                            px[i + 1] *= 0.68
+                            px[i + 2] *= 0.66
+                        soft.pixels[:] = px
+                        soft.pack()
+                        n.image = soft
+                    if n.type == "BSDF_PRINCIPLED" and "Specular IOR Level" in n.inputs:
+                        n.inputs["Specular IOR Level"].default_value = 0.3
+
+# ── textures plus légères pour le direct (2048 px au plus) ──
+for img in bpy.data.images:
+    if img.size[0] > 2048:
+        img.scale(2048, int(img.size[1] * 2048 / img.size[0]))
+
 # ── image d'aperçu ──
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_EEVEE_NEXT"
@@ -195,6 +226,29 @@ print("[zembo] aperçu :", scene.render.filepath)
 if WANT_GLB:
     for o in [cam] + [o for o in bpy.data.objects if o.type == "LIGHT"]:
         bpy.data.objects.remove(o, do_unlink=True)
+    # la peau cachée sous les vêtements : MakeHuman la masque dans Blender (modificateur « Mask »),
+    # mais le format GLB ne garde pas ce masque → on supprime vraiment ces parties du corps
+    import bmesh
+    for o in bpy.data.objects:
+        if o.type != "MESH":
+            continue
+        for mod in list(o.modifiers):
+            if mod.type == "MASK" and mod.vertex_group and mod.vertex_group in o.vertex_groups:
+                gi = o.vertex_groups[mod.vertex_group].index
+                bm = bmesh.new()
+                bm.from_mesh(o.data)
+                deform = bm.verts.layers.deform.active
+                kill = []
+                for v in bm.verts:
+                    inside = deform is not None and gi in v[deform] and v[deform][gi] > 0.5
+                    # le masque garde le groupe (ou l'inverse s'il est inversé)
+                    if inside == mod.invert_vertex_group:
+                        kill.append(v)
+                bmesh.ops.delete(bm, geom=kill, context="VERTS")
+                bm.to_mesh(o.data)
+                bm.free()
+                o.modifiers.remove(mod)
+                print("[zembo] peau cachée retirée :", o.name, len(kill), "points")
     glb = os.path.join(OUT, f"{WHO}.glb")
     bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", export_skins=True, export_morph=True,
                               export_morph_normal=False, export_animations=False, export_apply=False,

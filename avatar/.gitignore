@@ -1,2 +1,7 @@
 node_modules/
 dist/
+
+# personnages 3D générés par characters/build_character.py (Blender + MakeHuman) — trop lourds pour Git
+public/models/deena.glb
+public/models/yves.glb
+characters/*.png
