@@ -1658,9 +1658,9 @@ function Game({
             <Ionicons name="person-add-outline" size={16} color="#fff" />
           </Pressable>
         )}
-        {(follower || preview) && (
+        {preview && !follower && (
           <Pressable
-            onPress={() => safety.report({ type: 'live', ref: follow?.room ?? 'demo-lettres', uid: follow?.uid, pseudo: follow?.pseudo })}
+            onPress={() => safety.report({ type: 'live', ref: 'demo-lettres' })}
             hitSlop={8}
             style={[styles.roundBtn, { marginLeft: 8 }]}
             accessibilityLabel="Signaler le live"

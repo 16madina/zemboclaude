@@ -21,7 +21,6 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
 import { auth, db } from '../lib/firebase';
-import { isAdmin, stopLive } from '../lib/admin';
 import { TableRoom } from '../table/TableScreen';
 import { MicroReal } from '../talk/MicroOuvertReal';
 import { SlamReal } from '../talk/SlamReal';
@@ -82,27 +81,15 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // modération Zembo : arrêter ce live pour tout le monde
+  // « Signaler » en haut de chaque live (pas pour l'hôte) : signaler le live (il arrive dans le panneau admin)
+  // ou bloquer l'hôte (son live disparaît tout de suite). L'arrêt d'un live se fait depuis le panneau admin.
   const insets = useSafeAreaInsets();
-  const moderate = () => {
+  const reportLive = () => {
     if (!cur) return;
-    showMenu('Modération Zembo', [
-      {
-        label: 'Arrêter ce live',
-        destructive: true,
-        onPress: () =>
-          Alert.alert(`Arrêter le live de @${cur.pseudo || 'ce membre'} ?`, 'Tout le monde est déconnecté et l’hôte reçoit un message de la modération.', [
-            { text: 'Annuler', style: 'cancel' },
-            {
-              text: 'Arrêter',
-              style: 'destructive',
-              onPress: () =>
-                stopLive(cur.room, 'Arrêté par la modération Zembo')
-                  .then(() => Alert.alert('Live arrêté', 'Le live a été arrêté pour tout le monde.'))
-                  .catch((e: unknown) => Alert.alert('Impossible', e instanceof Error ? e.message : 'Réessaie.')),
-            },
-          ]),
-      },
+    const who = cur.pseudo || cur.name || 'ce membre';
+    showMenu(`Live de @${who}`, [
+      { label: 'Signaler ce live', onPress: () => safety.report({ type: 'live', ref: cur.room, uid: cur.uid, pseudo: cur.pseudo }) },
+      { label: `Bloquer @${who}`, destructive: true, onPress: () => safety.block(cur.uid, who) },
     ]);
   };
 
@@ -159,10 +146,10 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
           )}
         />
       </Animated.View>
-      {isAdmin() && cur && !cur.demo && (
-        <Pressable onPress={moderate} hitSlop={8} style={[styles.modBtn, { top: insets.top + 6 }]} accessibilityLabel="Modération Zembo">
-          <Ionicons name="shield-checkmark" size={15} color="#1D1405" />
-          <Text style={styles.modText}>Modération</Text>
+      {cur && !cur.demo && auth.currentUser && cur.uid !== auth.currentUser.uid && (
+        <Pressable onPress={reportLive} hitSlop={8} style={[styles.modBtn, { top: insets.top + 6 }]} accessibilityLabel="Signaler ce live">
+          <Ionicons name="flag-outline" size={13} color="#fff" />
+          <Text style={styles.modText}>Signaler</Text>
         </Pressable>
       )}
     </View>
@@ -214,9 +201,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#E8C766',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
   },
-  modText: { color: '#1D1405', fontSize: 11.5, fontWeight: '900' },
+  modText: { color: '#fff', fontSize: 11.5, fontWeight: '800' },
   sheet: { ...StyleSheet.absoluteFill, backgroundColor: '#000', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: { width: -4, height: 0 } },
   center: { alignItems: 'center', justifyContent: 'center' },
   face: { width: 104, height: 104, borderRadius: 52, borderWidth: 3, borderColor: colors.gold },
