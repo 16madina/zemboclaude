@@ -949,7 +949,7 @@ function Game({
     setQueue((q) => q.filter((x) => x.p.id !== id));
     if (id === 'me') setHostPlays(false);
     if (!who) return;
-    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} abandonne la partie`);
+    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
     const reals = stage.filter((p) => p.real && p.id !== id);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     if (phaseRef.current === 'room' || phaseRef.current === 'lobby') {
@@ -970,10 +970,10 @@ function Game({
   /** Moi : j'abandonne (ou je quitte ma place dans la salle d'attente) */
   const quitGame = () => {
     const room = phase === 'room';
-    Alert.alert(room ? 'Quitter ta place ?' : 'Abandonner la partie ?', room ? 'Ta place redevient libre.' : 'Tu es éliminé et la partie continue sans toi.', [
+    Alert.alert(room ? 'Quitter ta place ?' : 'Déclarer forfait ?', room ? 'Ta place redevient libre.' : 'Tu es éliminé et la partie continue sans toi.', [
       { text: 'Rester', style: 'cancel' },
       {
-        text: room ? 'Quitter la place' : 'Abandonner',
+        text: room ? 'Quitter la place' : 'Forfait',
         style: 'destructive',
         onPress: () => {
           tap();
@@ -981,7 +981,7 @@ function Game({
             sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
             st.cancelRequest().catch(() => {});
             st.leave().catch(() => {});
-            toast.show(room ? 'Tu as quitté ta place' : 'Tu as abandonné 🏳️ Tu peux continuer à regarder');
+            toast.show(room ? 'Tu as quitté ta place' : 'Tu as déclaré forfait 🏳️ Tu peux continuer à regarder');
           } else forfeit('me');
         },
       },
@@ -1540,7 +1540,7 @@ function Game({
               {isActive && <ActiveGlow />}
               {p.me && !training && !preview && !quiet && !isOut && ['room', 'intro', 'turn', 'turnEnd', 'levelEnd'].includes(phase) && (
                 <Pressable onPress={quitGame} hitSlop={6} style={styles.quitPill}>
-                  <Text style={styles.quitPillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{phase === 'room' ? 'Quitter la place' : 'Abandonner'}</Text>
+                  <Text style={styles.quitPillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{phase === 'room' ? 'Quitter la place' : '🏳️ Forfait'}</Text>
                 </Pressable>
               )}
             </Pressable>
