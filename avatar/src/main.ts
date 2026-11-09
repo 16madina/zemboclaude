@@ -1,0 +1,192 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { buildSet } from './set';
+import { HostAvatar, wait } from './host';
+import { Voice } from './voice';
+import { joinLive } from './live';
+import type { HostCommand, HostId } from './protocol';
+
+// Le plateau du Défi des Champions en 3D, format 9:16.
+// Paramètres d'adresse :
+//   ?host=deena|yves      l'animateur
+//   ?panel=1              boutons de test (sur ce Mac)
+//   ?lk=wss://…&token=…   rejoindre la salle LiveKit d'un live et y diffuser le plateau
+
+const params = new URLSearchParams(location.search);
+const hostId: HostId = params.get('host') === 'yves' ? 'yves' : 'deena';
+const canvas = document.getElementById('stage') as HTMLCanvasElement;
+
+// ── rendu ──
+const W = 720;
+const H = 1280;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 60);
+camera.position.set(0.25, 2.3, 10.5);
+camera.lookAt(0.25, 2.25, 0);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.55, 0.6, 0.82));
+composer.addPass(new OutputPass());
+const set = buildSet(scene);
+
+// ── animateur, voix, file des répliques ──
+const voice = new Voice(hostId);
+let host: HostAvatar | null = null;
+let flash = 0;
+const queue: { c: HostCommand; started?: () => void }[] = [];
+let running = false;
+const log = (t: string) => {
+  const el = document.querySelector('#panel .log');
+  if (el) el.textContent = t;
+  console.log('[plateau]', t);
+};
+
+async function runQueue() {
+  if (running) return;
+  running = true;
+  while (queue.length && host) {
+    const { c, started } = queue.shift()!;
+    started?.();
+    if (c.type === 'enter') await host.enter();
+    else if (c.type === 'walk_to') await host.walkTo(c.x * 2.2 - 0.55);
+    else if (c.type === 'say' || c.type === 'read') {
+      if (c.type === 'say' && c.gesture) host.gesture(c.gesture);
+      if (c.type === 'say' && c.mood) host.react(c.mood);
+      if (c.type === 'read') host.lookAt(null);
+      const r = await voice.say(c.text);
+      // coupé par un buzz : la file a été vidée, on continue avec ce qui arrive ensuite
+      if (r === 'stopped') continue;
+      await wait(180);
+    }
+  }
+  running = false;
+}
+
+/** un ordre du jeu ; la promesse se résout quand il commence (répliques) */
+function command(c: HostCommand): Promise<void> {
+  if (!host) return Promise.resolve();
+  switch (c.type) {
+    case 'stop': {
+      // buzz : silence immédiat, on oublie les répliques prévues, on se tourne vers le candidat
+      queue.length = 0;
+      const ms = voice.stop();
+      host.lookAt(c.seat ?? null);
+      flash = 1;
+      log(ms < 0 ? 'Buzz : il ne parlait pas' : `Buzz : voix coupée en ${ms.toFixed(2)} ms (+ ~10 ms de sortie audio)`);
+      break;
+    }
+    case 'look_at':
+      host.lookAt(c.seat);
+      break;
+    case 'gesture':
+      host.gesture(c.name);
+      break;
+    case 'react':
+      host.react(c.mood);
+      break;
+    case 'celebrate':
+      flash = 1;
+      host.celebrate();
+      break;
+    default:
+      return new Promise<void>((started) => {
+        queue.push({ c, started });
+        void runQueue();
+      });
+  }
+  return Promise.resolve();
+}
+(window as unknown as { zemboHost: { send: (c: HostCommand) => Promise<void> } }).zemboHost = { send: command };
+
+// ── boucle d'affichage ──
+const clock = new THREE.Clock();
+function frame() {
+  const dt = Math.min(0.05, clock.getDelta());
+  flash = Math.max(0, flash - dt * 1.6);
+  host?.update(dt, voice.level());
+  if (host) {
+    set.spot.target.position.set(host.position.x, 1, 0);
+    set.spot.position.x = host.position.x * 0.6;
+  }
+  set.update(dt, flash);
+  composer.render();
+  requestAnimationFrame(frame);
+}
+
+// ── chargement du personnage (PROTOTYPE : robot CC0 ; ensuite les modèles 3D de Deena et Yves) ──
+new GLTFLoader().load('/models/RobotExpressive.glb', (gltf) => {
+  host = new HostAvatar(gltf, hostId);
+  scene.add(host.root);
+  log(`Personnage chargé (${host.clips.length} animations)`);
+});
+frame();
+
+// ── live ──
+const lk = params.get('lk');
+const token = params.get('token');
+if (lk && token) {
+  // sur le serveur, pas de bouton à toucher : le son démarre tout de suite (Chrome lancé avec --autoplay-policy)
+  void voice.resume();
+  joinLive({ url: lk, token, canvas, voice: voice.out.stream, onCommand: command })
+    .then((room) => log(`Dans le live « ${room.name} » : image et voix diffusées`))
+    .catch((e) => log(`Connexion au live impossible : ${String(e)}`));
+}
+
+// ── test sur ce Mac : une émission d'essai, puis des boutons ──
+const start = document.getElementById('start') as HTMLDivElement;
+const name = hostId === 'deena' ? 'Deena' : 'Yves';
+async function demoShow() {
+  void command({ type: 'enter' });
+  void command({ type: 'say', text: `Bonsoir Zembo ! Je suis ${name}, et bienvenue dans Le Défi des Champions !` });
+  void command({ type: 'say', text: 'Ce soir, quatre candidats sur le plateau : Moussa, Awa, Sophie et Karim. On les applaudit !', gesture: 'clap', mood: 'happy' });
+  void command({ type: 'say', text: 'Première manche. Doigts sur les buzzers !', gesture: 'point' });
+  // Moussa buzze pendant la lecture de la question
+  await command({ type: 'read', text: 'Je suis un pays d’Afrique de l’Ouest dont la capitale est Ouagadougou. Qui suis-je ?' });
+  while (!voice.speaking) await wait(50);
+  await wait(2300);
+  command({ type: 'stop', seat: 0 });
+  await wait(250);
+  command({ type: 'say', text: 'Moussa a buzzé ! Je t’écoute !' });
+  await wait(4200);
+  command({ type: 'react', mood: 'happy' });
+  command({ type: 'say', text: 'Le Burkina Faso ! Bonne réponse, bravo Moussa !', gesture: 'thumbs_up' });
+  await wait(4000);
+  command({ type: 'celebrate' });
+}
+if (params.get('panel') === '1') {
+  const panel = document.getElementById('panel')!;
+  const add = (label: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => void voice.resume().then(fn);
+    panel.appendChild(b);
+  };
+  add('▶︎ Émission d’essai', () => void demoShow());
+  add('Entrer sur scène', () => command({ type: 'enter' }));
+  add('Saluer', () => command({ type: 'gesture', name: 'wave' }));
+  add('Lire une question', () => command({ type: 'read', text: 'Quel est le plus long fleuve d’Afrique ? Le Nil, le Congo, le Niger ou le Zambèze ?' }));
+  add('BUZZ (candidat 2)', () => command({ type: 'stop', seat: 1 }));
+  add('Regarder la caméra', () => command({ type: 'look_at', seat: null }));
+  add('Bonne réponse', () => command({ type: 'react', mood: 'happy' }));
+  add('Mauvaise réponse', () => command({ type: 'react', mood: 'sad' }));
+  add('Célébrer le champion', () => command({ type: 'celebrate' }));
+  const l = document.createElement('div');
+  l.className = 'log';
+  l.textContent = 'Chargement…';
+  panel.appendChild(l);
+  start.style.display = 'flex';
+  start.onclick = () => {
+    start.style.display = 'none';
+    void voice.resume();
+  };
+}

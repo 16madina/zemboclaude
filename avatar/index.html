@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plateau du Défi</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05061a; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
+      #wrap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(100vw, 56.25vh); aspect-ratio: 9 / 16; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #panel { position: fixed; left: 6px; right: 6px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 4px; z-index: 5; }
+      #panel button { background: rgba(26,31,74,.75); color: #f3d27a; border: 1px solid #b8862b; border-radius: 9px; padding: 4px 7px; font-weight: 800; font-size: 11px; cursor: pointer; }
+      #panel .log { flex-basis: 100%; color: #fff; font-size: 11px; background: rgba(0,0,0,.55); border-radius: 8px; padding: 4px 8px; }
+      #start { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(5,6,26,.85); z-index: 10; }
+      #start button { background: #f3d27a; color: #1d1405; font-weight: 900; font-size: 18px; border: 0; border-radius: 30px; padding: 16px 28px; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap"><canvas id="stage"></canvas></div>
+    <div id="panel"></div>
+    <div id="start"><button>▶︎ Ouvrir le plateau (son)</button></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

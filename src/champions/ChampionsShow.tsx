@@ -14,6 +14,7 @@ import { useSfx } from '../games/sfx';
 import { publishGame, sendMove, useGameState, useMoves } from '../games/gameSync';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
+import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
 import {
   DEFAULT_RULES as LIVE_RULES,
   HOST_GONE_MS,
@@ -164,8 +165,14 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const used = useRef(new Set<string>());
   const [line, setLine] = useState<Line | null>(null);
   const [hostMuted, setHostMuted] = useState(false);
+  // ordres envoyés à l'animateur 3D du plateau (s'il est dans le live) ; branché plus bas, une fois la salle vidéo prête
+  const hostCmd = useRef<(c: HostCmd) => void>(() => {});
   const say = useCallback(
-    (ev: HostEvent, vars: Parameters<typeof lineFor>[2] = {}) => setLine({ text: lineFor(cfg.host, ev, vars), mood: MOOD_OF[ev], at: Date.now() }),
+    (ev: HostEvent, vars: Parameters<typeof lineFor>[2] = {}) => {
+      const text = lineFor(cfg.host, ev, vars);
+      setLine({ text, mood: MOOD_OF[ev], at: Date.now() });
+      hostCmd.current(sayCmd(text, MOOD_OF[ev]));
+    },
     [cfg.host],
   );
 
@@ -247,6 +254,8 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       used.current.add(qq.id);
       qRef.current = qq;
       setShow(askQuestion(base, qq, cfg, Date.now()));
+      // l'animateur lit la question (il sera coupé net si quelqu'un buzze)
+      hostCmd.current({ type: 'read', text: qq.text });
       say('question');
     },
     [cfg, say],
@@ -257,6 +266,8 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     if (ids.length < 2) return Alert.alert('Pas assez de candidats', 'Il faut au moins 2 candidats sur scène pour lancer la partie.');
     const s = newShow(ids, Date.now().toString(36));
     setShow(s);
+    // l'animateur entre sur scène, marche jusqu'au centre et salue
+    hostCmd.current({ type: 'enter' });
     say('intro');
     later(() => {
       say('welcome', { names: ids.map(nameOf) });
@@ -285,8 +296,11 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     prev.current = show;
     if (!isHost || !show || !p || show.paused) return;
     const q = qRef.current;
-    if (show.phase === 'answer' && p.phase !== 'answer') say('buzz', { name: nameOf(show.floor) });
-    else if (show.phase === 'reading' && p.phase === 'answer' && show.result && !show.result.ok) {
+    if (show.phase === 'answer' && p.phase !== 'answer') {
+      // buzz : l'animateur se tait tout de suite et se tourne vers le candidat
+      hostCmd.current({ type: 'stop', seat: Math.max(0, show.players.indexOf(show.floor ?? '')) });
+      say('buzz', { name: nameOf(show.floor) });
+    } else if (show.phase === 'reading' && p.phase === 'answer' && show.result && !show.result.ok) {
       const timedOut = p.floorEndsAt <= Date.now() + 50;
       say(timedOut ? 'timeout' : 'wrong', { name: nameOf(show.result.uid) });
     } else if (show.phase === 'reveal' && p.phase !== 'reveal') {
@@ -319,7 +333,10 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           later(() => ask(showRef.current ?? n), 2600);
         }, 3200);
       }, 3000);
-    } else if (show.phase === 'champion' && p.phase !== 'champion') say('champion', { name: nameOf(show.champion) });
+    } else if (show.phase === 'champion' && p.phase !== 'champion') {
+      hostCmd.current({ type: 'celebrate' });
+      say('champion', { name: nameOf(show.champion) });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show]);
 
@@ -475,6 +492,15 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     mic: isHost ? hostMic : onStageMe && !st.muted.includes(me) && (!running || (phase !== 'reading' && phase !== 'answer') || view?.floor === me),
     name: pseudo,
   });
+  // l'animateur 3D (participant « animateur » de la salle) : on lui envoie les ordres, et on affiche son plateau
+  const hostMutedRef = useRef(hostMuted);
+  hostMutedRef.current = hostMuted;
+  useEffect(() => {
+    hostCmd.current = (c) => {
+      if (isHost && liveRoom && !hostMutedRef.current) media.sendData(HOST_TOPIC, c, true);
+    };
+  });
+  const aiStage = demo ? null : media.cameraOf(AVATAR_ID);
 
   // ── chat, cadeaux, partage ──
   const feed = useLiveChatFeed(room, 20);
@@ -554,8 +580,13 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
   return (
     <View style={styles.root}>
-      <StudioBackdrop flash={flash} />
-      <HostAvatar host={host} mood={shownLine?.mood ?? 'neutral'} talking={talking && !muteAi} top={stageTop - 20} width={width - tileW - 4} />
+      {aiStage ? (
+        // le plateau 3D en direct (rendu sur le serveur) : l'animateur entre, marche, parle, réagit
+        <CameraFeed trackRef={aiStage} style={StyleSheet.absoluteFill} />
+      ) : (
+        <StudioBackdrop flash={flash} />
+      )}
+      {!aiStage && <HostAvatar host={host} mood={shownLine?.mood ?? 'neutral'} talking={talking && !muteAi} top={stageTop - 20} width={width - tileW - 4} />}
 
       {/* ── en haut : logo, animateur, LIVE, régie ── */}
       <View style={[styles.top, { paddingTop: insets.top + 4 }]}>
@@ -835,7 +866,11 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           onCancelQ={cancelQ}
           onEndGame={endGame}
           onNewGame={newGame}
-          onMuteHost={() => setHostMuted((m) => !m)}
+          onMuteHost={() => {
+            // couper l'animateur : il se tait tout de suite
+            if (!hostMuted && liveRoom) media.sendData(HOST_TOPIC, { type: 'stop' }, true);
+            setHostMuted((m) => !m);
+          }}
           onHostMic={() => setHostMic((m) => !m)}
           onEndLive={leave}
         />

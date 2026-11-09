@@ -299,10 +299,10 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return r.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track?.mediaStreamTrack?.id ?? null;
   })();
   /** Envoie un petit message à tout le live (rapide, sans garantie : pour des infos qui se renouvellent) */
-  const sendData = (topic: string, data: unknown) => {
+  const sendData = (topic: string, data: unknown, reliable = false) => {
     const r = roomRef.current;
     if (!r || status !== 'on') return;
-    r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(data)), { reliable: false, topic }).catch(() => {});
+    r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(data)), { reliable, topic }).catch(() => {});
   };
   /** Écoute les messages d'un sujet ; renvoie de quoi arrêter */
   const subscribeData = (topic: string, cb: (data: unknown, from: string) => void) => {

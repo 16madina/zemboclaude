@@ -102,6 +102,40 @@ Objectif : Deena ou Yves en pied, en 3D, sur le plateau :
 - On mesure le délai réel et la vitesse à laquelle l'animateur se tait au buzz.
 - En parallèle, deux jours d'essai de react-native-filament sur un Android moyen de gamme.
 
+### Prototype 3D (phase 0), fait le 9 novembre
+
+Construit dans `avatar/` (three.js), testé sur ce Mac :
+
+- **Plateau télé en 3D, format 9:16 :**
+  - écran géant avec le titre de l'émission ;
+  - arche dorée, anneaux au sol, colonnes de lumières, projecteurs qui balaient, halo lumineux.
+- **Animateur en pied, piloté par des ordres :**
+  - **entrer** : il arrive du côté, marche jusqu'au centre, s'arrête, se tourne vers la caméra et salue ;
+  - **dire** une réplique, avec un geste et une émotion ;
+  - **lire** une question ;
+  - **se taire au buzz** : la voix est coupée en moins de 1 ms sur le plateau (plus ~10 ms de sortie audio), puis il se tourne vers le candidat ;
+  - **réagir** (oui, non, pouce levé, expressions) et **célébrer** le champion ;
+  - la bouche bouge au rythme de la voix.
+- **Voix.** Chaque réplique est vraiment prononcée. Pour l'instant, c'est la voix française de macOS ; Azure la remplacera.
+- **Diffusion dans le live.** Le plateau rejoint la salle LiveKit comme participant « animateur » et publie son image et sa voix ensemble. Il n'obéit qu'à l'hôte du live, et son jeton ne donne aucun droit d'administration.
+- **Côté app.** Le téléphone de l'hôte envoie les ordres au fil du jeu : entrée, répliques, lecture des questions, arrêt au buzz, célébration. Quand l'animateur 3D est dans le live, l'app affiche son plateau en plein écran à la place de l'avatar de démonstration. Les candidats, la question et les commentaires restent par-dessus.
+- **Rendu sans écran,** comme sur un serveur : **60 images par seconde** en 720×1280 avec la carte graphique.
+
+**Encore provisoire :**
+- Le personnage est un robot libre de droits (CC0). Deena et Yves en 3D le remplaceront sans changer le code.
+- La voix vient du Mac.
+
+**Pas encore testé :**
+- L'aller-retour dans un vrai live : il faut tes clés LiveKit et que l'app soit publiée.
+- Le serveur avec carte graphique : il faut le compte.
+
+**Ce que toi seule peux faire** (je ne peux pas créer de comptes ni saisir de paiement) :
+1. **Azure Speech.** Créer une ressource « Speech » dans la région West Europe sur portal.azure.com. La clé sera à taper dans le terminal, jamais dans la discussion.
+2. **Serveur avec carte graphique.** Un compte RunPod (L4) ou un quota GPU Google Cloud.
+3. **Personnages 3D de Deena et Yves.** Choisir entre :
+   - acheter Character Creator 5 + Headshot 3 (environ 500 $) pour les créer d'après leurs photos ;
+   - confier le travail à un artiste 3D (2 000 à 8 000 € par personnage, estimation).
+
 ## 4. Coûts d'exploitation estimés par live
 
 Ces chiffres viennent des pages de prix publiques (9 novembre 2026) mais restent **des estimations**.

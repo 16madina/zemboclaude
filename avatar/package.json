@@ -1,0 +1,23 @@
+{
+  "name": "zembo-avatar-stage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Le Défi des Champions : l'animateur 3D (Deena, Yves) sur son plateau. Rendu dans un navigateur (sur un serveur avec carte graphique), diffusé dans le live comme un participant LiveKit.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "livekit-client": "2.23.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "livekit-server-sdk": "2.15.0",
+    "puppeteer-core": "24.10.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.7"
+  }
+}
