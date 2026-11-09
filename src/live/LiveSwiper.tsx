@@ -38,6 +38,8 @@ import { Avatar } from '../lib/profiles';
 // - on glisse de gauche à droite pour ressortir dans le fil.
 // Seul le live à l'écran est vraiment ouvert ; ses voisins sont déjà préparés en aperçu.
 
+const GAME_FORMATS: string[] = ['lettres', 'motdor'];
+
 export function LiveSwiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number | null; onClose: () => void }) {
   return (
     <Modal visible={start !== null} transparent animationType="none" onRequestClose={onClose}>
@@ -82,7 +84,8 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // Barre en bas à droite de chaque live, comme sur les vidéos de l'accueil (pas pour l'hôte) : partager le live, et « ••• » pour signaler le live
+  // Barre en bas à droite de chaque live, comme sur les vidéos de l'accueil (pas pour l'hôte).
+  // Les jeux (Lettres d'Or, Mot d'Or) ont leur propre flèche « Partager » dans la barre du bas : pas de barre ici. : partager le live, et « ••• » pour signaler le live
   // (il arrive dans le panneau admin) ou bloquer l'hôte (son live disparaît tout de suite).
   // L'arrêt d'un live se fait depuis le panneau admin.
   const insets = useSafeAreaInsets();
@@ -148,7 +151,7 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
           )}
         />
       </Animated.View>
-      {cur && !cur.demo && auth.currentUser && cur.uid !== auth.currentUser.uid && (
+      {cur && !cur.demo && !GAME_FORMATS.includes(cur.format) && auth.currentUser && cur.uid !== auth.currentUser.uid && (
         <View style={[styles.rail, { bottom: insets.bottom + 74 }]} pointerEvents="box-none">
           <Pressable
             onPress={() =>

@@ -30,6 +30,8 @@ import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
@@ -457,6 +459,9 @@ function Game({
   const toUid = (id: string) => (id === 'me' ? myUid : id);
   // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
   const [throwOpen, setThrowOpen] = useState(false);
+  // partager le live (amis, applis, signaler) et choisir des émojis pour le chat
+  const [shareOpen, setShareOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   // la case (caméra) de chaque joueur, par uid : l'objet lancé vole jusqu'à elle
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
   const tileRef = (id: string) => (r: React.ComponentRef<typeof View> | null) => {
@@ -2380,13 +2385,19 @@ function Game({
                 returnKeyType="send"
                 selectionColor={GOLD}
               />
-              {draft.trim() ? (
+              <Pressable
+                onPress={() => {
+                  inputRef.current?.blur();
+                  setEmojiOpen(true);
+                }}
+                hitSlop={6}
+                accessibilityLabel="Émojis"
+              >
+                <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
+              </Pressable>
+              {!!draft.trim() && (
                 <Pressable onPress={sendComment} hitSlop={6} style={styles.sendBtn}>
                   <Ionicons name="send" size={15} color={INK} />
-                </Pressable>
-              ) : (
-                <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
-                  <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
                 </Pressable>
               )}
             </View>
@@ -2428,12 +2439,44 @@ function Game({
               )}
             </View>
             )}
+            {/* partager le live : mes amis, WhatsApp, SMS… et signaler */}
+            {!kbOpen && (
+              <RoundGold
+                onPress={() => {
+                  tap();
+                  setShareOpen(true);
+                }}
+              >
+                <Ionicons name="arrow-redo" size={20} color="#fff" />
+              </RoundGold>
+            )}
           </View>
         </KeyboardAvoidingView>
       )}
 
       {floaters.layer}
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={sharedRoom}
+        hostUid={follower ? follow!.uid : myUid}
+        hostPseudo={follower ? follow!.pseudo : (profile?.pseudo ?? '')}
+        title="Lettres d’Or"
+        gold={GOLD}
+      />
+      <EmojiSheet
+        open={emojiOpen}
+        draft={draft}
+        gold={GOLD}
+        onClose={() => setEmojiOpen(false)}
+        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
+        onBack={() => setDraft((d) => dropLast(d))}
+        onSend={() => {
+          sendComment();
+          setEmojiOpen(false);
+        }}
+      />
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}

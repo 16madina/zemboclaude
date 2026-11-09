@@ -1075,6 +1075,7 @@ const INVITE_TEXT = {
   slam: 'à son Mic d’Or Thérapie',
   openmic: 'à son Micro Ouvert',
 };
+const SHARE_TEXT = { table: 'Zembo Table', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert' };
 exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
   const v = e.data?.data() || {};
   const ref = e.data?.ref;
@@ -1088,9 +1089,15 @@ exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
     if (live.exists && !blockA.exists && !blockB.exists) {
       const name = await pseudoOf(v.from);
       const format = String(live.data().format || '');
+      const host = String(live.data().uid || '');
+      // un spectateur partage le live de quelqu'un d'autre (bouton « Partager » du live)
+      const shared = host && host !== v.from;
+      const hostName = shared ? String(live.data().pseudo || '') || (await pseudoOf(host)) : '';
       await notify([v.to], {
-        title: `📩 @${name} t’invite`,
-        body: `@${name} t’invite ${INVITE_TEXT[format] || 'à son live'}. Touche pour rejoindre !`,
+        title: shared ? `📩 @${name} te partage un live` : `📩 @${name} t’invite`,
+        body: shared
+          ? `Regarde le live de @${hostName} : ${SHARE_TEXT[format] || 'un live Zembo'}. Touche pour le rejoindre !`
+          : `@${name} t’invite ${INVITE_TEXT[format] || 'à son live'}. Touche pour rejoindre !`,
         data: { kind: 'live', room: v.room, from: v.from },
       });
     }

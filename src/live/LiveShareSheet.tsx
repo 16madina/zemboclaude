@@ -1,0 +1,187 @@
+import { useEffect, useState, type ComponentProps } from 'react';
+import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
+import { Avatar, usePublicProfile } from '../lib/profiles';
+import { useSafety } from '../lib/safety';
+import { useFriendList } from '../games/GameSetup';
+import { colors } from '../theme';
+
+// Le bouton « Partager » d'un live (flèche dans la barre du bas), comme sur TikTok :
+// 1. « Envoyer à » : la photo de mes amis ; un toucher leur envoie le live (notification + bandeau dans l'app)
+// 2. les applis : WhatsApp, SMS, et « Plus » (toutes les applis du téléphone, copier le lien…)
+// 3. en bas : signaler le live, bloquer l'hôte (pas dans mon propre live)
+
+const LINK = 'https://zembo-claude.web.app';
+
+export function LiveShareSheet({
+  open,
+  onClose,
+  room,
+  hostUid,
+  hostPseudo,
+  title,
+  gold,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** salle du live en cours (null : pas encore en direct, on ne peut pas encore l'envoyer à un ami) */
+  room: string | null;
+  hostUid: string;
+  hostPseudo: string;
+  /** nom du jeu ou du live (« Lettres d'Or ») */
+  title: string;
+  gold: string;
+}) {
+  const insets = useSafeAreaInsets();
+  const me = auth.currentUser?.uid ?? null;
+  const mine = hostUid === me;
+  const { list, loading } = useFriendList(open);
+  const safety = useSafety();
+  const [sent, setSent] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (open) setSent(new Set());
+  }, [open, room]);
+
+  const message = mine
+    ? `Je suis en live sur Zembo : ${title} 🎥 Viens me voir ! ${LINK}`
+    : `Viens voir le live de @${hostPseudo || 'Zembo'} sur Zembo : ${title} 🎥 ${LINK}`;
+
+  const sendTo = (uid: string) => {
+    if (!room || !me || sent.has(uid)) return;
+    setSent((s) => new Set(s).add(uid));
+    addDoc(collection(db, 'invites'), { from: me, to: uid, room, createdAt: serverTimestamp() }).catch(() =>
+      setSent((s) => {
+        const n = new Set(s);
+        n.delete(uid);
+        return n;
+      }),
+    );
+  };
+  const more = () => void Share.share({ message }).catch(() => {});
+  const openApp = (url: string) => void Linking.openURL(url).catch(more);
+
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} onPress={onClose} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+          <View style={styles.grabber} />
+          <View style={styles.head}>
+            <Text style={styles.title}>Partager le live</Text>
+            <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityLabel="Fermer">
+              <Ionicons name="close" size={20} color={colors.text} />
+            </Pressable>
+          </View>
+
+          {/* 1. mes amis */}
+          <Text style={styles.label}>Envoyer à</Text>
+          {loading ? (
+            <Text style={styles.empty}>…</Text>
+          ) : list.length === 0 ? (
+            <Text style={styles.empty}>Abonne-toi à des membres pour leur envoyer tes lives.</Text>
+          ) : !room ? (
+            <Text style={styles.empty}>Tu pourras l’envoyer à tes amis dès que le live sera en direct.</Text>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14, paddingVertical: 4, paddingRight: 8 }}>
+              {list.slice(0, 40).map((uid) => (
+                <Friend key={uid} uid={uid} sent={sent.has(uid)} gold={gold} onPress={() => sendTo(uid)} />
+              ))}
+            </ScrollView>
+          )}
+
+          {/* 2. les applis */}
+          <View style={styles.sep} />
+          <View style={styles.row}>
+            <Option icon="logo-whatsapp" tint="#25D366" label="WhatsApp" onPress={() => openApp(`whatsapp://send?text=${encodeURIComponent(message)}`)} />
+            <Option icon="chatbubble-ellipses" tint="#34C759" label="SMS" onPress={() => openApp(`sms:&body=${encodeURIComponent(message)}`)} />
+            <Option icon="link" tint="#5AC8FA" label="Copier le lien" onPress={more} />
+            <Option icon="share-outline" tint="#8E8E93" label="Plus" onPress={more} />
+          </View>
+
+          {/* 3. signaler, bloquer */}
+          {!mine && (
+            <>
+              <View style={styles.sep} />
+              <View style={styles.row}>
+                <Option
+                  icon="flag-outline"
+                  tint="#FF5A5A"
+                  label="Signaler"
+                  onPress={() => {
+                    onClose();
+                    setTimeout(() => safety.report({ type: 'live', ref: room ?? `live-${hostUid}`, uid: hostUid, pseudo: hostPseudo }), 350);
+                  }}
+                />
+                <Option
+                  icon="ban-outline"
+                  tint="#FF5A5A"
+                  label={`Bloquer`}
+                  onPress={() => {
+                    onClose();
+                    setTimeout(() => safety.block(hostUid, hostPseudo || 'ce membre'), 350);
+                  }}
+                />
+                <View style={styles.option} />
+                <View style={styles.option} />
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function Friend({ uid, sent, gold, onPress }: { uid: string; sent: boolean; gold: string; onPress: () => void }) {
+  const p = usePublicProfile(uid);
+  const name = p?.pseudo || p?.name || 'Membre';
+  return (
+    <Pressable onPress={onPress} style={{ width: 66, alignItems: 'center' }} accessibilityLabel={`Envoyer à ${name}`}>
+      <View style={[styles.face, sent && { borderColor: gold }]}>
+        <Avatar uid={uid} name={name} size={56} />
+        {sent && (
+          <View style={[styles.check, { backgroundColor: gold }]}>
+            <Ionicons name="checkmark" size={13} color="#1a1300" />
+          </View>
+        )}
+      </View>
+      <Text style={styles.friendName} numberOfLines={1}>
+        {sent ? 'Envoyé' : name}
+      </Text>
+    </Pressable>
+  );
+}
+
+function Option({ icon, tint, label, onPress }: { icon: ComponentProps<typeof Ionicons>['name']; tint: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.option, pressed && { opacity: 0.6 }]}>
+      <View style={[styles.optionIcon, { backgroundColor: tint }]}>
+        <Ionicons name={icon} size={24} color="#fff" />
+      </View>
+      <Text style={styles.optionText} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 1, borderColor: colors.border, paddingHorizontal: 16 },
+  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.textFaint, marginTop: 8 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10, marginBottom: 4 },
+  title: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  close: { position: 'absolute', right: 0, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  label: { color: colors.textDim, fontSize: 12.5, fontWeight: '800', marginTop: 10, marginBottom: 8 },
+  empty: { color: colors.textDim, fontSize: 13, marginVertical: 10 },
+  face: { width: 60, height: 60, borderRadius: 30, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  check: { position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  friendName: { color: colors.text, fontSize: 11.5, fontWeight: '700', marginTop: 5 },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: 12 },
+  row: { flexDirection: 'row', justifyContent: 'space-between' },
+  option: { width: '23%', alignItems: 'center' },
+  optionIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+  optionText: { color: colors.text, fontSize: 11.5, fontWeight: '700', marginTop: 6 },
+});
