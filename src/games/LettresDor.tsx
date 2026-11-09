@@ -1352,7 +1352,8 @@ function Game({
         setBenched((b) => [...b.filter((p) => p.id !== out.id), out]);
         if (out.me) toast.show('Tu es éliminé de cette manche ❌ Tu rejoues à la suivante !');
       } else if (out.me) toast.show('Tu descends de la scène… Touche 🙋 pour redemander à monter.');
-      setStage((ps) => ps.filter((p) => p.id !== out.id).map(fresh));
+      // les points continuent jusqu'à la finale (ils repartent de zéro seulement à la manche suivante)
+      setStage((ps) => ps.filter((p) => p.id !== out.id));
       setStageIdx((s) => s + 1);
       setEpreuve(0);
       setOverlay(null);
@@ -3256,7 +3257,7 @@ function ElimCard({ o, top, amis }: { o: Overlay; top: number; amis?: boolean })
       <Text style={styles.finalTitle}>
         {amis ? `❌ ${o.who.me ? 'Tu es éliminé' : `${o.who.name} est éliminé`}` : `⬇ ${o.who.me ? 'Tu descends de la scène' : `${o.who.name} descend`}`}
       </Text>
-      <Text style={styles.finalSub}>{amis ? 'Le moins de points du tour. Il reste à l’écran et rejoue à la manche suivante !' : 'Le moins de points du tour. Les autres continuent !'}</Text>
+      <Text style={styles.finalSub}>{amis ? 'Le moins de points au total. Il reste à l’écran et rejoue à la manche suivante !' : 'Le moins de points au total. Les autres continuent et gardent leurs points !'}</Text>
       <RankList ranking={o.ranking} out={o.who.id} />
     </Cover>
   );
