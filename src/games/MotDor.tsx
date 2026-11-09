@@ -43,6 +43,8 @@ import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop, RoundGold } from './LettresDor';
 import { PlayerSheet } from './PlayerSheet';
+import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
 import { Avatar, usePublicProfile } from '../lib/profiles';
@@ -360,6 +362,11 @@ function Game({
   const myTurn = phase === 'turn' && activeId === 'me';
   // ── les places : réservées à un ami ou ouvertes ──
   const toUid = (id: string) => (id === 'me' ? myUid : id);
+  // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
+  const [throwOpen, setThrowOpen] = useState(false);
+  const playersRow = useRef<React.ComponentRef<typeof View>>(null);
+  const [rowPos, setRowPos] = useState<{ x: number; y: number; h: number } | null>(null);
+  const measureRow = () => playersRow.current?.measureInWindow((x, y, _w, h) => setRowPos({ x, y, h }));
   const hostUidG = follower ? follow!.uid : myUid;
   const planned = seatPlan.length > 0;
   const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => x.uid);
@@ -393,6 +400,7 @@ function Game({
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
+  const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
@@ -1466,7 +1474,7 @@ function Game({
       </View>
 
       {/* ── les 4 joueurs ── */}
-      <View style={styles.players}>
+      <View style={styles.players} ref={playersRow} onLayout={measureRow}>
         {(stage.length ? stage : training ? [ME, ...trio] : lobbyPlayers(hostPlays)).map((p) => {
           const st = statusOf(p);
           const isActive = p.id === activeId && (phase === 'turn' || phase === 'intro');
@@ -1532,7 +1540,7 @@ function Game({
               {isActive && <ActiveGlow />}
               {p.me && !training && !preview && !quiet && !isOut && ['room', 'intro', 'turn', 'turnEnd', 'levelEnd'].includes(phase) && (
                 <Pressable onPress={quitGame} hitSlop={6} style={styles.quitPill}>
-                  <Text style={styles.quitPillText}>{phase === 'room' ? 'Quitter la place' : '🏳️ Abandonner'}</Text>
+                  <Text style={styles.quitPillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{phase === 'room' ? 'Quitter la place' : 'Abandonner'}</Text>
                 </Pressable>
               )}
             </Pressable>
@@ -1631,6 +1639,17 @@ function Game({
                 </Pressable>
               )}
             </View>
+            {!kbOpen && (
+              <RoundGold
+                onPress={() => {
+                  tap();
+                  measureRow();
+                  setThrowOpen(true);
+                }}
+              >
+                <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
+              </RoundGold>
+            )}
             {GIFTS_ON && !kbOpen && (
               <RoundGold onPress={() => setGiftOpen(true)}>
                 <Text style={{ fontSize: 20 }}>🎁</Text>
@@ -1652,6 +1671,24 @@ function Game({
       )}
 
       {floaters.layer}
+      <GameThrowLayer
+        events={throws.events}
+        from={{ x: width - 46, y: height - 90 }}
+        posOf={(uid) => {
+          const list = stage;
+          const i = list.findIndex((p) => toUid(p.id) === uid);
+          if (i < 0 || !rowPos) return null;
+          // la rangée a 12 de marge à gauche, puis une caméra tous les camW + 8 ; on vise le visage
+          return { x: rowPos.x + 12 + i * (camW + 8) + camW / 2, y: rowPos.y + Math.min(rowPos.h, 130) * 0.42 };
+        }}
+      />
+      <ThrowPicker
+        open={throwOpen}
+        onClose={() => setThrowOpen(false)}
+        gold={GOLD}
+        targets={stage.filter((p) => !p.me).map((p) => ({ id: p.id, uid: toUid(p.id), name: nameOf(p), photo: p.photo, real: !!p.real }))}
+        onThrow={(uid, kind) => throws.throwAt(uid, kind)}
+      />
 
       {/* ── écrans par-dessus ── */}
       {phase === 'lobby' && follower && (
@@ -3018,7 +3055,7 @@ const styles = StyleSheet.create({
   iaTitle: { color: GOLD, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.8, marginTop: 14, marginBottom: 6, marginLeft: 4 },
   iaBtn: { height: 30, paddingHorizontal: 11, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   iaBtnText: { color: INK, fontSize: 12, fontWeight: '900' },
-  quitPill: { alignSelf: 'center', marginTop: 5, paddingHorizontal: 10, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
+  quitPill: { alignSelf: 'stretch', marginTop: 5, paddingHorizontal: 6, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
   quitPillText: { color: '#FF8A8A', fontSize: 11, fontWeight: '900' },
   resRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 9, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', marginBottom: 6 },
   resOk: { backgroundColor: 'rgba(233,185,73,0.16)', borderWidth: 1, borderColor: GOLD2 },

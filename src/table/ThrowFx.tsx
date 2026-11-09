@@ -283,7 +283,8 @@ export function useThrowHaptics(throws: ThrowEvent[], seats: Seat[]) {
   }, [throws, seats]);
 }
 
-function buzz(kind: string) {
+/** La vibration de la personne touchée (un coup, un « splotch », une caresse…) */
+export function buzz(kind: string) {
   const at = (ms: number, f: () => void) => setTimeout(f, ms);
   const { Heavy, Medium, Light } = Haptics.ImpactFeedbackStyle;
   if (kind === 'hammer' || kind === 'donkey') {

@@ -29,6 +29,8 @@ import { Initial } from '../live/LiveViewer';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
+import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
 import { LEVEL_LABEL, type Level } from './motdorEngine';
@@ -325,7 +327,7 @@ function Game({
   const kbOpen = useKeyboardOpen();
   const sfx = useSfx(!muted);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const T = insets.top;
   const { profile } = useSession();
   const toast = useToast();
@@ -452,6 +454,11 @@ function Game({
   const chooser = stage[(epreuve + stageIdx + letters.length) % stage.length];
   // ── les places : réservées à un ami ou ouvertes ──
   const toUid = (id: string) => (id === 'me' ? myUid : id);
+  // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
+  const [throwOpen, setThrowOpen] = useState(false);
+  const playersRow = useRef<React.ComponentRef<typeof View>>(null);
+  const [rowPos, setRowPos] = useState<{ x: number; y: number; h: number } | null>(null);
+  const measureRow = () => playersRow.current?.measureInWindow((x, y, _w, h) => setRowPos({ x, y, h }));
   const hostUidG = follower ? follow!.uid : myUid;
   const planned = seatPlan.length > 0;
   const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => toUid(x.uid));
@@ -486,6 +493,7 @@ function Game({
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(onClose) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
   const msgMenu = useMessageMenu(sharedRoom, realHost);
+  const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
@@ -2061,7 +2069,7 @@ function Game({
       </View>
 
       {/* ── les joueurs sur scène (caméras) ── */}
-      <View style={styles.players}>
+      <View style={styles.players} ref={playersRow} onLayout={measureRow}>
         {stage.map((p) => {
           const r = resultOf(p.id);
           const flash = phase === 'reveal' && revealedIds.includes(p.id) && !!r?.points;
@@ -2151,7 +2159,7 @@ function Game({
               )}
               {p.me && !training && !preview && !quiet && !['mode', 'level', 'end'].includes(phase) && (
                 <Pressable onPress={quitGame} hitSlop={6} style={styles.quitPill}>
-                  <Text style={styles.quitPillText}>{phase === 'lobby' ? 'Quitter la place' : '🏳️ Abandonner'}</Text>
+                  <Text style={styles.quitPillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{phase === 'lobby' ? 'Quitter la place' : 'Abandonner'}</Text>
                 </Pressable>
               )}
             </Pressable>
@@ -2330,6 +2338,17 @@ function Game({
                 </Pressable>
               )}
             </View>
+            {!kbOpen && (
+              <RoundGold
+                onPress={() => {
+                  tap();
+                  measureRow();
+                  setThrowOpen(true);
+                }}
+              >
+                <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
+              </RoundGold>
+            )}
             {GIFTS_ON && !kbOpen && (
               <RoundGold onPress={() => setGiftOpen(true)}>
                 <Text style={{ fontSize: 20 }}>🎁</Text>
@@ -2363,6 +2382,24 @@ function Game({
       )}
 
       {floaters.layer}
+      <GameThrowLayer
+        events={throws.events}
+        from={{ x: width - 46, y: height - 90 }}
+        posOf={(uid) => {
+          const list = [...stage, ...benched];
+          const i = list.findIndex((p) => toUid(p.id) === uid);
+          if (i < 0 || !rowPos) return null;
+          // la rangée a 12 de marge à gauche, puis une caméra tous les camW + 8 ; on vise le visage
+          return { x: rowPos.x + 12 + i * (camW + 8) + camW / 2, y: rowPos.y + Math.min(rowPos.h, 130) * 0.42 };
+        }}
+      />
+      <ThrowPicker
+        open={throwOpen}
+        onClose={() => setThrowOpen(false)}
+        gold={GOLD}
+        targets={[...stage, ...benched].filter((p) => !p.me).map((p) => ({ id: p.id, uid: toUid(p.id), name: nameOf(p), photo: p.photo, real: !!p.real }))}
+        onThrow={(uid, kind) => throws.throwAt(uid, kind)}
+      />
 
       {/* ── écrans par-dessus : mode, élimination, fin de manche, fin du tournoi ── */}
       {(phase === 'mode' || phase === 'level') && follower && (
@@ -4236,7 +4273,7 @@ const styles = StyleSheet.create({
   lobbyBanner: { position: 'absolute', left: 16, right: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(14,16,52,0.88)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.45)', alignItems: 'center' },
   lobbyBannerTitle: { color: GOLD, fontSize: 15, fontWeight: '900' },
   lobbyBannerSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 4 },
-  quitPill: { alignSelf: 'center', marginTop: 5, paddingHorizontal: 10, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
+  quitPill: { alignSelf: 'stretch', marginTop: 5, paddingHorizontal: 6, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(229,72,77,0.18)', borderWidth: 1, borderColor: 'rgba(229,72,77,0.6)' },
   quitPillText: { color: '#FF8A8A', fontSize: 11, fontWeight: '900' },
   outShade: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   outTag: { color: '#FF7A7A', fontSize: 10.5, fontWeight: '900' },
