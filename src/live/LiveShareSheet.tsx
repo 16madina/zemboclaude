@@ -11,8 +11,8 @@ import { colors } from '../theme';
 
 // Le bouton « Partager » d'un live (flèche dans la barre du bas), comme sur TikTok :
 // 1. « Envoyer à » : la photo de mes amis ; un toucher leur envoie le live (notification + bandeau dans l'app)
-// 2. les applis : WhatsApp, SMS, et « Plus » (toutes les applis du téléphone, copier le lien…)
-// 3. en bas : signaler le live, bloquer l'hôte (pas dans mon propre live)
+// 2. les réseaux : Facebook, WhatsApp, Messenger, SMS, copier le lien, « Plus » (toutes les applis du téléphone)
+// 3. en bas, une ligne de petits boutons : signaler le live, bloquer l'hôte (pas dans mon propre live)
 
 const LINK = 'https://zembo-claude.web.app';
 
@@ -92,40 +92,38 @@ export function LiveShareSheet({
             </ScrollView>
           )}
 
-          {/* 2. les applis */}
+          {/* 2. les réseaux sociaux */}
           <View style={styles.sep} />
-          <View style={styles.row}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
+            <Option icon="logo-facebook" tint="#1877F2" label="Facebook" onPress={() => openApp(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(LINK)}&quote=${encodeURIComponent(message)}`)} />
             <Option icon="logo-whatsapp" tint="#25D366" label="WhatsApp" onPress={() => openApp(`whatsapp://send?text=${encodeURIComponent(message)}`)} />
+            <Option icon="chatbubbles" tint="#A033FF" label="Messenger" onPress={() => openApp(`fb-messenger://share?link=${encodeURIComponent(LINK)}`)} />
             <Option icon="chatbubble-ellipses" tint="#34C759" label="SMS" onPress={() => openApp(`sms:&body=${encodeURIComponent(message)}`)} />
             <Option icon="link" tint="#5AC8FA" label="Copier le lien" onPress={more} />
             <Option icon="share-outline" tint="#8E8E93" label="Plus" onPress={more} />
-          </View>
+          </ScrollView>
 
-          {/* 3. signaler, bloquer */}
+          {/* 3. petits boutons : signaler, bloquer */}
           {!mine && (
             <>
               <View style={styles.sep} />
-              <View style={styles.row}>
-                <Option
+              <View style={styles.smallRow}>
+                <Small
                   icon="flag-outline"
-                  tint="#FF5A5A"
                   label="Signaler"
                   onPress={() => {
                     onClose();
                     setTimeout(() => safety.report({ type: 'live', ref: room ?? `live-${hostUid}`, uid: hostUid, pseudo: hostPseudo }), 350);
                   }}
                 />
-                <Option
+                <Small
                   icon="ban-outline"
-                  tint="#FF5A5A"
-                  label={`Bloquer`}
+                  label="Bloquer"
                   onPress={() => {
                     onClose();
                     setTimeout(() => safety.block(hostUid, hostPseudo || 'ce membre'), 350);
                   }}
                 />
-                <View style={styles.option} />
-                <View style={styles.option} />
               </View>
             </>
           )}
@@ -151,6 +149,17 @@ function Friend({ uid, sent, gold, onPress }: { uid: string; sent: boolean; gold
       <Text style={styles.friendName} numberOfLines={1}>
         {sent ? 'Envoyé' : name}
       </Text>
+    </Pressable>
+  );
+}
+
+function Small({ icon, label, onPress }: { icon: ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [{ width: 64, alignItems: 'center' }, pressed && { opacity: 0.6 }]}>
+      <View style={styles.smallIcon}>
+        <Ionicons name={icon} size={20} color={colors.text} />
+      </View>
+      <Text style={styles.smallText}>{label}</Text>
     </Pressable>
   );
 }
@@ -181,7 +190,10 @@ const styles = StyleSheet.create({
   friendName: { color: colors.text, fontSize: 11.5, fontWeight: '700', marginTop: 5 },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: 12 },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
-  option: { width: '23%', alignItems: 'center' },
+  option: { width: 74, alignItems: 'center' },
+  smallRow: { flexDirection: 'row', gap: 12 },
+  smallIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  smallText: { color: colors.textDim, fontSize: 11, fontWeight: '700', marginTop: 5 },
   optionIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   optionText: { color: colors.text, fontSize: 11.5, fontWeight: '700', marginTop: 6 },
 });
