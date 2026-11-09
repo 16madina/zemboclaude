@@ -49,5 +49,4 @@ Le plateau les charge par défaut ; `?model=robot` remet l'ancien personnage d'e
 
 ## Ce qui est provisoire
 
-- **Voix.** La synthèse vocale de macOS (`say`), sur ce Mac seulement. Sur le serveur, ce sera Azure Speech (voix fr-FR avec les visèmes) ou ElevenLabs / Cartesia.
-- **Bouche.** Elle s'ouvre selon le volume de la voix. Avec Azure, ce seront de vrais visèmes.
+- **Voix.** Azure Speech, avec Denise pour Deena et Henri pour Yves, plus les visèmes pour les lèvres. La clé est enregistrée par `scripts/set-azure-key.sh` dans `.env.local`, hors Git. Sans clé, c'est la voix de macOS qui sert de secours.
