@@ -174,6 +174,13 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return !!p && p.isMicrophoneEnabled;
   };
 
+  /** Cette personne est-elle dans la salle vidéo en ce moment (null : vidéo pas encore branchée) */
+  const present = (id: string): boolean | null => {
+    const r = roomRef.current;
+    if (!r || status !== 'on') return null;
+    return r.remoteParticipants.has(id);
+  };
+
   /** Identifiants des personnes qui parlent en ce moment ('me' pour toi) */
   const speakers = (): Set<string> => {
     const r = roomRef.current;
@@ -258,7 +265,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     };
   };
 
-  return { status, error, cameraOf, cameras, speakers, micOn, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
+  return { status, error, cameraOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */

@@ -44,6 +44,7 @@ import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMov
 import { Backdrop, RoundGold } from './LettresDor';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
@@ -164,6 +165,8 @@ type MotSnap = {
   turnStartAt: number;
   /** heure de l'hôte au moment de l'envoi (pour le chrono des joueurs, sans dépendre de leur horloge) */
   sentAt?: number;
+  /** joueurs absents : depuis combien de ms au moment de l'envoi */
+  away?: Record<string, number>;
   turnTotal: number;
   known: (string | null)[];
   turnEnd: { found: boolean; word: string; pts: number } | null;
@@ -947,12 +950,12 @@ function Game({
    * Hôte : un joueur abandonne. Il est éliminé de la partie (vignette grisée), ses tours sont passés,
    * sa caméra s'arrête ; s'il ne reste qu'un joueur, il est champion.
    */
-  const forfeit = (id: string) => {
+  const forfeit = (id: string, why?: string) => {
     const who = stage.find((p) => p.id === id);
     setQueue((q) => q.filter((x) => x.p.id !== id));
     if (id === 'me') setHostPlays(false);
     if (!who) return;
-    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
+    chat.push('Zembo', why ?? `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
     const reals = stage.filter((p) => p.real && p.id !== id);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     if (phaseRef.current === 'room' || phaseRef.current === 'lobby') {
@@ -996,7 +999,42 @@ function Game({
   const given = givenCount(len);
   // les indices n'apparaissent qu'une fois les cases retournées
   const knownHere = useMemo(() => (secretNow ? knownLetters(secretNow, revealRow == null ? rows : rows.slice(0, revealRow)) : []), [secretNow, rows, revealRow]);
+  // ── un joueur s'absente (appel, mise à jour, réseau) : case grisée, son tour passe, sa place l'attend 2 min ──
+  const absences = useAbsences({
+    active: !!liveRoom,
+    players: stage,
+    present: media.status === 'on' ? (id) => media.present(id) ?? true : null,
+    onAway: (p) => chat.push('Zembo', `📵 ${p.name} s’est absenté. Sa place l’attend 2 minutes.`),
+    onBack: (p) => chat.push('Zembo', `✅ ${p.name} est de retour`),
+    onGone: (p) => forfeit(p.id, `⏱️ ${p.name} n’est pas revenu à temps : il quitte la partie`),
+  });
+  const awayKey = Object.keys(absences.away).sort().join(',');
+  useEffect(() => {
+    if (!liveRoom || phase !== 'turn') return;
+    const id = order[turnPos];
+    if (!id || !absences.away[id]) return;
+    chat.push('Zembo', `📵 ${stage.find((p) => p.id === id)?.name ?? 'Le joueur'} est absent : son tour passe`);
+    endTurn(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveRoom, phase, turnPos, awayKey]);
+  // moi, joueur sur scène chez quelqu'un : je préviens l'hôte quand je quitte l'app
+  useAwaySignal(follower && !quiet && !ended ? follow!.room : null, stage.some((p) => p.me));
+  useEffect(
+    () => () => {
+      if (follower && !quiet) forgetSeat();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const snap = useGameState<MotSnap>(follower ? follow!.room : null);
+  // les absents, avec l'heure (sur mon téléphone) où leur place sera perdue
+  const [awayShared, setAwayShared] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (follower && snap) setAwayShared(awayEndsFromShare(mapKeys(snap.away, lo), Date.now()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap]);
+  const awayEnds = follower ? awayShared : awayEndsLocal(absences.away);
   // chez un joueur ou un spectateur, l'hôte envoie seulement les lettres connues, jamais le mot
   const known = follower ? (snap?.known ?? []) : knownHere;
   const hasWord = follower ? known.length > 0 : !!secretNow;
@@ -1033,6 +1071,7 @@ function Game({
       revealRow,
       turnStartAt: turnStartRef.current,
       sentAt: Date.now(),
+      away: awayForShare(absences.away),
       turnTotal: turnTotalRef.current,
       known: knownHere,
       turnEnd,
@@ -1046,11 +1085,12 @@ function Game({
     };
     publishGame(liveRoom, state).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan, mode, level]);
+  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan, mode, level, awayKey]);
 
   // ── hôte : la saisie et les propositions du vrai joueur dont c'est le tour ──
   useMoves(liveRoom, (m) => {
     if (m.quit) return forfeit(m.uid);
+    if (typeof m.away === 'boolean') return absences.flag(m.uid, m.away);
     if (phaseRef.current !== 'turn' || m.uid !== order[turnPos]) return;
     if (typeof m.guess === 'string') {
       const secret = secretsRef.current[m.uid];
@@ -1501,6 +1541,7 @@ function Game({
                 {p.me && <CameraFeed trackRef={media.cameraOf('me')} mirror={media.facing === 'user'} style={StyleSheet.absoluteFill} />}
                 {!p.me && p.real && <CameraFeed trackRef={media.cameraOf(p.id)} style={StyleSheet.absoluteFill} />}
                 <LinearGradient colors={['transparent', 'rgba(8,6,30,0.9)', 'rgba(8,6,30,0.98)']} locations={[0.3, 0.6, 1]} style={StyleSheet.absoluteFill} />
+                {!!awayEnds[p.id] && !p.me && <AwayBadge endsAt={awayEnds[p.id]} />}
                 {crown > 0 && (
                   <View style={styles.crown} pointerEvents="none">
                     <Text style={{ fontSize: 17 }}>👑</Text>

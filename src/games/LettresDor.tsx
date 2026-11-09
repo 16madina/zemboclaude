@@ -30,6 +30,7 @@ import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
@@ -509,6 +510,28 @@ function Game({
     audio: !(quiet && muted),
   });
 
+  // ── un joueur s'absente (appel, mise à jour, réseau) : case grisée, il ne fait pas attendre, sa place l'attend 2 min ──
+  const absences = useAbsences({
+    active: !!liveRoom,
+    players: [...stage, ...benched],
+    present: media.status === 'on' ? (id) => media.present(id) ?? true : null,
+    onAway: (p) => chat.push('Zembo', `📵 ${p.name} s’est absenté. Sa place l’attend 2 minutes.`),
+    onBack: (p) => chat.push('Zembo', `✅ ${p.name} est de retour`),
+    onGone: (p) => forfeit(p.id, `⏱️ ${p.name} n’est pas revenu à temps : il quitte la partie`),
+  });
+  const awayKey = Object.keys(absences.away).sort().join(',');
+  // celui qui choisit voyelle / consonne est absent : le jeu choisit pour lui tout de suite
+  const chooserAway = !!chooser && !!absences.away[chooser.id];
+  // moi, joueur sur scène chez quelqu'un : je préviens l'hôte quand je quitte l'app
+  useAwaySignal(follower && !quiet && !ended ? follow!.room : null, stage.some((p) => p.me));
+  useEffect(
+    () => () => {
+      if (follower && !quiet) forgetSeat();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   // le live apparaît sur l'accueil ; les messages des spectateurs arrivent dans le chat
   const onAir = useHostOnAir('lettres', {
     active: !!liveRoom,
@@ -875,8 +898,8 @@ function Game({
       return () => clearTimeout(t);
     }
     if (chooser.real) {
-      // un vrai joueur choisit chez lui ; trop tard, le jeu choisit pour lui
-      const t = setTimeout(() => choose(Math.random() < 0.45 ? 'V' : 'C'), (CHOOSE_TIME + 1) * 1000);
+      // un vrai joueur choisit chez lui ; trop tard (ou absent), le jeu choisit pour lui
+      const t = setTimeout(() => choose(Math.random() < 0.45 ? 'V' : 'C'), chooserAway ? 900 : (CHOOSE_TIME + 1) * 1000);
       return () => clearTimeout(t);
     }
     if (!chooser.me) {
@@ -892,7 +915,7 @@ function Game({
     const t = setInterval(() => setChooseLeft((x) => x - 1), 1000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, letters.length]);
+  }, [phase, letters.length, chooserAway]);
 
   // trop tard : le jeu choisit pour toi
   useEffect(() => {
@@ -943,6 +966,7 @@ function Game({
   const allAnswered = stage.every((p) => answered(p.id));
 
   // ══ partie à plusieurs ══
+
   const answeredKey = stage
     .filter((p) => answered(p.id))
     .map((p) => p.id)
@@ -964,6 +988,7 @@ function Game({
       playStartAt: playStartRef.current,
       // l'heure de l'hôte au moment de l'envoi : chaque joueur en déduit le temps écoulé sans dépendre de son horloge
       sentAt: Date.now(),
+      away: awayForShare(absences.away),
       lobbyUntil,
       plan: seatPlan,
       accepted,
@@ -971,11 +996,12 @@ function Game({
     };
     publishGame(liveRoom, { json: JSON.stringify(shareDeep(state, myUid, profile?.pseudo ?? 'Hôte')) }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil, seatPlan, accepted, benched]);
+  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil, seatPlan, accepted, benched, awayKey]);
 
   // ── hôte : le choix voyelle/consonne et les réponses des vrais joueurs ──
   useMoves(liveRoom, (m) => {
     if (m.quit) return forfeit(m.uid);
+    if (typeof m.away === 'boolean') return absences.flag(m.uid, m.away);
     if (typeof m.pick === 'string' && phase === 'choose' && chooser?.id === m.uid) choose(m.pick === 'V' ? 'V' : 'C');
     const ans = m.answer as Answer | undefined;
     if (ans && phase === 'play' && stage.some((p) => p.id === m.uid) && !botAnswers.current[m.uid]) {
@@ -1071,6 +1097,9 @@ function Game({
 
   // ── joueur / spectateur : la partie telle que l'hôte la publie ──
   const snap = useGameState<{ json?: string }>(follower ? follow!.room : null);
+  // les absents, avec l'heure (sur mon téléphone) où leur place sera perdue
+  const [awayShared, setAwayShared] = useState<Record<string, number>>({});
+  const awayEnds = follower ? awayShared : awayEndsLocal(absences.away);
   const lastPhase = useRef<Phase | null>(null);
   useEffect(() => {
     if (!follower || !snap?.json) return;
@@ -1081,6 +1110,7 @@ function Game({
       return;
     }
     setStage((g.stage ?? []).map((p: Player) => ({ ...p, bot: !p.real && !p.me })));
+    setAwayShared(awayEndsFromShare(g.away, Date.now()));
     setQueue(g.queue ?? []);
     setCrowns(g.crowns ?? {});
     setManche(g.manche ?? 1);
@@ -1304,7 +1334,7 @@ function Game({
    * Hôte : un joueur abandonne. Il quitte la scène (sa caméra s'arrête), la partie continue sans lui ;
    * s'il ne reste qu'un joueur, il gagne la manche. Il ne remonte pas aux manches suivantes.
    */
-  const forfeit = (id: string) => {
+  const forfeit = (id: string, why?: string) => {
     const who = stage.find((x) => x.id === id) ?? benched.find((x) => x.id === id);
     mancheStart.current = mancheStart.current.filter((x) => x.id !== id);
     setAccepted((a) => a.filter((x) => x !== id));
@@ -1312,7 +1342,7 @@ function Game({
     setBenched((b) => b.filter((x) => x.id !== id));
     if (id === 'me') setHostPlays(false);
     if (!who) return;
-    chat.push('Zembo', `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
+    chat.push('Zembo', why ?? `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
     const rest = stage.filter((x) => x.id !== id);
     setStage(rest);
     if (liveRoom) st.setStageList([...rest, ...benched].filter((x) => x.real && x.id !== id).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
@@ -2126,6 +2156,7 @@ function Game({
                   locations={[0.45, 0.75, 1]}
                   style={StyleSheet.absoluteFill}
                 />
+                {!!awayEnds[p.id] && !p.me && <AwayBadge endsAt={awayEnds[p.id]} />}
                 <View style={styles.camDot} />
                 {(micsOff || (p.me ? !myMic : p.real && media.status === 'on' && !media.micOn(p.id))) && (
                   <View style={styles.micOff} pointerEvents="none">

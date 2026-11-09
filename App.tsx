@@ -28,6 +28,7 @@ import { TalkSetup } from './src/talk/TalkSetup';
 import type { TalkConfig } from './src/live/onair';
 import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
+import { forgetSeat, lastSeat } from './src/games/presence';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
 import { usePush, type PushData } from './src/lib/push';
@@ -111,6 +112,28 @@ function Main() {
         ]);
         return;
       }
+      // joueur sur scène chez quelqu'un, sorti de l'app (appel, mise à jour) : sa place l'attend encore
+      const seat = await lastSeat();
+      if (!seat || off) return;
+      const [air, live] = await Promise.all([
+        getDoc(doc(db, 'onAir', seat.room)).catch(() => null),
+        getDoc(doc(db, 'lives', seat.room)).catch(() => null),
+      ]);
+      const at = (air?.data()?.aliveAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      const onStage = ((live?.data()?.stage as string[] | undefined) ?? []).includes(uid);
+      if (!air?.exists() || Date.now() - at > HOST_GONE_MS || !onStage) return forgetSeat();
+      if (off) return;
+      const host = (air.data()?.pseudo as string | undefined) || 'ton hôte';
+      Alert.alert('Ta partie est encore en cours', `Tu étais sur scène dans le live de ${host}. Ta place t’attend encore : tu veux revenir ?`, [
+        { text: 'Non merci', style: 'cancel', onPress: forgetSeat },
+        {
+          text: 'Revenir',
+          onPress: () => {
+            setTab('home');
+            setLiveToOpen({ room: seat.room, n: Date.now() });
+          },
+        },
+      ]);
     })();
     return () => {
       off = true;
