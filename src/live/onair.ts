@@ -26,7 +26,7 @@ import { filterText, prepare } from '../lib/moderation';
 // L'hôte « signe » toutes les 30 s : un live qui ne signe plus depuis 90 s n'est plus montré
 // (téléphone éteint, app fermée de force…).
 
-export type LiveFormat = 'table' | 'slam' | 'openmic' | 'lettres' | 'motdor';
+export type LiveFormat = 'table' | 'slam' | 'openmic' | 'lettres' | 'motdor' | 'champions';
 
 export const FORMAT_LABEL: Record<LiveFormat, string> = {
   table: 'Zembo Table',
@@ -34,6 +34,7 @@ export const FORMAT_LABEL: Record<LiveFormat, string> = {
   openmic: 'Micro Ouvert',
   lettres: 'Lettres d’Or',
   motdor: 'Mot d’Or',
+  champions: 'Le Défi des Champions',
 };
 
 /** Qui peut écrire dans le chat d'un live */

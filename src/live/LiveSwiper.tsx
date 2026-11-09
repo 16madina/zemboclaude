@@ -23,6 +23,7 @@ import { TableRoom } from '../table/TableScreen';
 import { MicroReal } from '../talk/MicroOuvertReal';
 import { SlamReal } from '../talk/SlamReal';
 import { MotDor } from '../games/MotDor';
+import { ChampionsShow } from '../champions/ChampionsShow';
 import { LettresDor } from '../games/LettresDor';
 import { DemoPreview, DemoScene } from './DemoLive';
 import { Viewer } from './LiveViewer';
@@ -154,6 +155,8 @@ function LiveScene({ live, onClose }: { live: OnAirLive; onClose: () => void }) 
       return <MotDor open instant follow={live} onClose={onClose} />;
     case 'lettres':
       return <LettresDor open instant follow={live} onClose={onClose} />;
+    case 'champions':
+      return <ChampionsShow start={null} follow={live} onClose={onClose} />;
     default:
       return <Viewer start={live} onClose={onClose} />;
   }

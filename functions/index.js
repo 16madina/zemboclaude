@@ -407,7 +407,7 @@ async function bumpViewers(room, n) {
 exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, 1));
 exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, -1));
 
-const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or' };
+const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions' };
 
 /** Un live commence : ses abonnés sont prévenus */
 exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
@@ -633,7 +633,7 @@ exports.accountDeleted = functionsV1
 // ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
 // On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,
 // et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
-const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor'];
+const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions'];
 
 /** Sort `who` d'un live : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
 async function kickFromRoom(room, who, svc) {
@@ -1086,10 +1086,11 @@ const INVITE_TEXT = {
   table: 'à s’asseoir à sa Zembo Table',
   lettres: 'à jouer à Lettres d’Or',
   motdor: 'à jouer à Mot d’Or',
+  champions: 'au Défi des Champions',
   slam: 'à son Mic d’Or Thérapie',
   openmic: 'à son Micro Ouvert',
 };
-const SHARE_TEXT = { table: 'Zembo Table', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert' };
+const SHARE_TEXT = { table: 'Zembo Table', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert' };
 exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
   const v = e.data?.data() || {};
   const ref = e.data?.ref;

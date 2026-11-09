@@ -24,6 +24,8 @@ export function DemoScene({ live, onClose, quiet, muted }: { live: OnAirLive; on
       return <LettresDor open preview instant quiet={quiet} muted={muted} onClose={onClose} />;
     case 'motdor':
       return <MotDor open preview instant quiet={quiet} muted={muted} onClose={onClose} />;
+    default:
+      return null;
   }
 }
 

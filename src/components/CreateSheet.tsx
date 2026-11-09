@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 
-export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor';
+export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions';
 
 type Option = { id: LoungeKind; title: string; desc: string; image: number };
 
@@ -19,6 +19,13 @@ const BOTTOM: Option[] = [
   { id: 'motdor', title: 'Mot d’Or', desc: 'Trouve le mot caché en 6 essais, de 4 à 9 lettres. Le champion reste sur scène.', image: require('../../assets/create/motdor.jpg') },
   { id: 'world', title: 'Zembo Meet', desc: 'Rencontre des gens du monde entier. Le monde est à un Hello.', image: require('../../assets/create/world.jpg') },
 ];
+
+const CHAMPIONS: Option = {
+  id: 'champions',
+  title: 'Le Défi des Champions',
+  desc: 'Quiz télé en live : 4 candidats, un buzzer, et Yves ou Deena, ton animateur IA.',
+  image: require('../../assets/create/champions.jpg'),
+};
 
 // Menu du bouton « + » : choisir le type de live à lancer
 export function CreateSheet({
@@ -60,6 +67,13 @@ export function CreateSheet({
           {BOTTOM.map((o) => (
             <Card key={o.id} o={o} w={bigW} imageH={bigW * 0.62} onPress={() => onPick(o.id)} />
           ))}
+        </View>
+        {/* nouveau : l'émission de quiz présentée par un animateur IA */}
+        <View style={{ marginTop: 10 }}>
+          <Card o={CHAMPIONS} w={inner} imageH={inner * 0.36} onPress={() => onPick('champions')} />
+          <View style={styles.newBadge}>
+            <Text style={styles.newText}>NOUVEAU</Text>
+          </View>
         </View>
       </View>
     </Modal>
@@ -135,5 +149,7 @@ const styles = StyleSheet.create({
   },
   text: { alignItems: 'center', paddingHorizontal: 10, paddingBottom: 12, marginTop: -6 },
   cardTitle: { color: '#fff', fontSize: 19, fontWeight: '900', textAlign: 'center' },
+  newBadge: { position: 'absolute', top: 10, left: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: '#FF2D55' },
+  newText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
   cardDesc: { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, textAlign: 'center', marginTop: 4, lineHeight: 16 },
 });

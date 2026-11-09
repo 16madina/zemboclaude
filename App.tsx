@@ -28,6 +28,8 @@ import { TalkSetup } from './src/talk/TalkSetup';
 import type { TalkConfig } from './src/live/onair';
 import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
+import { ChampionsSetup, type ChampStart } from './src/champions/ChampionsSetup';
+import { ChampionsShow } from './src/champions/ChampionsShow';
 import { forgetSeat, lastSeat } from './src/games/presence';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
@@ -86,6 +88,9 @@ function Main() {
   const [talkConfig, setTalkConfig] = useState<TalkConfig | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
   const [motOpen, setMotOpen] = useState(false);
+  // Le Défi des Champions : choix de l'animateur et réglages, puis l'émission
+  const [champSetup, setChampSetup] = useState(false);
+  const [champ, setChamp] = useState<ChampStart | null>(null);
   // l'hôte rouvre l'app après une coupure (batterie, app fermée) : sa partie en live l'attend encore
   const [resumeGame, setResumeGame] = useState<'lettres' | 'motdor' | null>(null);
   const resumeAsked = useRef('');
@@ -196,7 +201,7 @@ function Main() {
         <View style={styles.content}>
           {/* L'accueil reste monté pour garder la position dans le fil */}
           <HomeScreen
-            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !publish}
+            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !champSetup && !champ && !publish}
             jumpTop={homeTop}
             openRoom={liveToOpen}
             onSearch={() => {
@@ -249,6 +254,7 @@ function Main() {
           else if (kind === 'talk') setTimeout(() => setTalkOpen(true), 350);
           else if (kind === 'game') setTimeout(() => setGameOpen(true), 350);
           else if (kind === 'motdor') setTimeout(() => setMotOpen(true), 350);
+          else if (kind === 'champions') setTimeout(() => setChampSetup(true), 350);
           else setTimeout(() => setSetupOpen(true), 350);
         }}
       />
@@ -292,6 +298,15 @@ function Main() {
           setResumeGame(null);
         }}
       />
+      <ChampionsSetup
+        open={champSetup}
+        onClose={() => setChampSetup(false)}
+        onStart={(c) => {
+          setChampSetup(false);
+          setTimeout(() => setChamp(c), 400);
+        }}
+      />
+      <ChampionsShow start={champ} onClose={() => setChamp(null)} />
       <MotDor
         open={motOpen}
         resume={resumeGame === 'motdor'}

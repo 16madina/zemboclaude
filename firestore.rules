@@ -430,6 +430,21 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time;
         allow update, delete: if false;
       }
+      // Défi des Champions : le buzzer, arbitré par le serveur. Le premier document créé pour une clé gagne,
+      // les suivants sont refusés (création seulement). Il faut être candidat sur scène, que la clé soit
+      // celle ouverte en ce moment par l'hôte, et ne pas être bloqué sur cette question.
+      match /buzz/{key} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.at == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/lives/$(room)).data.stage
+          && get(/databases/$(database)/documents/lives/$(room)/game/state).data.get('buzzKey', '') == key
+          && !(request.auth.uid in get(/databases/$(database)/documents/lives/$(room)/game/state).data.get('locked', []));
+        allow delete: if signedIn() && hostOf(room) == request.auth.uid;
+        allow update: if false;
+      }
       // mains levées (« demander à parler ») : chacun la sienne ; l'hôte peut les baisser
       match /hands/{uid} {
         allow read: if signedIn();
@@ -449,7 +464,7 @@ service cloud.firestore {
     }
     function liveFields() {
       return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered'])
-        && request.resource.data.format in ['table', 'slam', 'openmic', 'lettres', 'motdor']
+        && request.resource.data.format in ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions']
         && request.resource.data.get('description', '') is string && request.resource.data.get('description', '').size() <= 300
         && request.resource.data.get('rules', '') is string && request.resource.data.get('rules', '').size() <= 200
         && request.resource.data.get('comments', 'all') in ['all', 'followers', 'none']

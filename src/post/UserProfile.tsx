@@ -163,7 +163,7 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
                 )}
               </View>
               <LinearGradient colors={goldGradient} style={styles.liveBtn}>
-                <Text style={styles.liveBtnText}>{live.format === 'lettres' || live.format === 'motdor' ? 'Rejoindre la partie' : 'Rejoindre'}</Text>
+                <Text style={styles.liveBtnText}>{live.format === 'lettres' || live.format === 'motdor' || live.format === 'champions' ? 'Rejoindre la partie' : 'Rejoindre'}</Text>
               </LinearGradient>
             </Pressable>
           )}

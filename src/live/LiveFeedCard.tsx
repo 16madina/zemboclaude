@@ -25,6 +25,7 @@ const ICON: Record<OnAirLive['format'], keyof typeof Ionicons.glyphMap> = {
   openmic: 'musical-notes',
   lettres: 'text',
   motdor: 'chatbubble-ellipses',
+  champions: 'trophy',
 };
 
 export const LiveFeedCard = memo(function LiveFeedCard({
@@ -50,7 +51,7 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   // aperçu de la caméra seulement quand la carte est à l'écran (et pour les membres connectés)
   const preview = !over && isActive && mediaAvailable && !!auth.currentUser && !live.demo;
   // une partie (Lettres d'Or, Mot d'Or) : on montre le jeu lui-même, pas seulement la caméra de l'hôte
-  const game = live.format === 'lettres' || live.format === 'motdor';
+  const game = live.format === 'lettres' || live.format === 'motdor' || live.format === 'champions';
   const gamePreview = !over && isActive && !!auth.currentUser && !live.demo && game;
   // le son du live aussi, comme sur TikTok
   const media = useLiveMedia(preview && !game ? live.room : null, { publish: false, mic: false, audio: !muted });
