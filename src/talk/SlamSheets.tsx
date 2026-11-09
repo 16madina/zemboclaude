@@ -135,8 +135,9 @@ export function PassageFields({
     player.play();
     setPreviewId(s.id);
   };
+  // iPhone seulement : sur Android, expo-audio repasse le téléphone en mode « normal », ce qui coupe le micro du live
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    if (Platform.OS === 'ios') setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
   useEffect(() => {
     if (!active) stopPreview();

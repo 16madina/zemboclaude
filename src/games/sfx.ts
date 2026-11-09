@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { mediaAvailable } from '../live/media';
 
@@ -22,9 +21,10 @@ export function useSfx(on: boolean) {
   const onRef = useRef(on);
   onRef.current = on;
   useEffect(() => {
+    // sans vidéo de live (Expo Go) : les sons jouent même en mode silencieux.
+    // Avec la vidéo, on ne touche plus au mode audio : sur Android, expo-audio repasse alors le téléphone
+    // en mode « normal », ce qui coupe le micro du live (on entend les autres, mais eux ne nous entendent plus).
     if (!mediaAvailable) setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    // Android : les effets se mêlent au son du live au lieu de se couper l'un l'autre
-    else if (Platform.OS === 'android') setAudioModeAsync({ interruptionMode: 'mixWithOthers' }).catch(() => {});
     // iPhone : à la fin d'un son, expo-audio éteint la session audio du téléphone… ce qui coupe aussi
     // le micro et le son du live (jusqu'à ce que le micro soit rallumé). On la garde donc active.
     for (const k of Object.keys(SFX) as Sfx[]) players.current[k] = createAudioPlayer(SFX[k], { keepAudioSessionActive: true });

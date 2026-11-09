@@ -181,8 +181,9 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const [flow, setFlow] = useState<'request' | 'confirm' | 'notice' | null>(null);
   // micro ouvert (hôte, personne au mic) : lecture + enregistrement ; spectateurs : lecture seule (pas de demande d'accès au micro)
   const audioMode = publishing ? LIVE_AUDIO : VIEW_AUDIO;
+  // iPhone seulement : sur Android, expo-audio repasse le téléphone en mode « normal », ce qui coupe le micro du live
   useEffect(() => {
-    setAudioModeAsync(audioMode).catch(() => {});
+    if (Platform.OS === 'ios') setAudioModeAsync(audioMode).catch(() => {});
   }, [audioMode]);
   useEffect(() => {
     const shouldPlay = !!stageFile && musicOn && running && !thanks && flow !== 'request';
@@ -197,7 +198,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       }
       if (shouldPlay) {
         // le micro du live a pu changer la session audio : on la remet en lecture + enregistrement avant de jouer
-        void setAudioModeAsync(audioMode)
+        void (Platform.OS === 'ios' ? setAudioModeAsync(audioMode) : Promise.resolve())
           .catch(() => {})
           .finally(() => {
             try {
