@@ -128,8 +128,11 @@ type Phase =
   | 'trainEnd'
   /** live réel : on attend de vrais joueurs avant de compléter avec des joueurs IA */
   | 'lobby';
-/** tournoi = Groupe (jusqu'à 4, le dernier descend) ; duo = face-à-face ; training = Solo ; groupe = ancien championnat (masqué) */
-type Format = 'tournoi' | 'groupe' | 'training' | 'duo';
+/**
+ * training = Solo (entraînement) ; duo = face-à-face ; amis = Entre amis (jusqu'à 4, en boucle, les éliminés restent à l'écran) ;
+ * tournoi = ouvert à tous (on s'inscrit, le dernier descend, le gagnant reste) ; groupe = ancien championnat (masqué)
+ */
+type Format = 'tournoi' | 'groupe' | 'training' | 'duo' | 'amis';
 type Standing = { p: Player; pts: number; game: number; wins: number };
 type TableEnd = {
   ranking: Player[];
@@ -374,10 +377,15 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const group = format === 'groupe';
   const training = format === 'training';
   const duo = format === 'duo';
+  const amis = format === 'amis';
+  // Entre amis : le perdant du tour est éliminé (croix) mais reste à l'écran jusqu'à la manche suivante
+  const [benched, setBenched] = useState<Player[]>([]);
   /** nombre de joueurs sur scène */
   const size = duo ? 2 : 4;
   /** le duo joue directement la finale (à 2) */
   const firstStage = duo ? STAGES.length - 1 : 0;
+  /** le tour de départ selon le nombre de joueurs (4 : tour à 4, 3 : tour à 3, 2 : finale) */
+  const stageFor = (n: number) => Math.max(0, STAGES.findIndex((x) => x.n === Math.min(4, Math.max(2, n))));
   // les places à côté de l'hôte : un ami invité, ou ouverte à tous (null)
   const [seatPlan, setSeatPlan] = useState<SeatPick[]>([]);
   // demandes acceptées par l'hôte (uid), dans l'ordre : elles montent aux prochaines places
@@ -391,9 +399,10 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const planSlots = training || preview ? 0 : size - (hostPlays ? 1 : 0);
   useEffect(() => {
     if (follower || (phase !== 'mode' && phase !== 'level')) return;
+    if (format === 'tournoi') return setSeatPlan(Array(planSlots).fill(null));
     setSeatPlan((pl) => (pl.length === planSlots ? pl : Array.from({ length: planSlots }, (_, i) => pl[i] ?? null)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planSlots, phase]);
+  }, [planSlots, phase, format]);
   const [focus, setFocus] = useState<Player | null>(null);
   // vrai profil d'un vrai joueur (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
@@ -407,6 +416,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const duration = DURS[level][kind];
   const left = duration - elapsed;
   const meOnStage = stage.some((p) => p.me);
+  const meBenched = benched.some((p) => p.me);
   const meQueued = queue.some((p) => p.me);
   const chooser = stage[(epreuve + stageIdx + letters.length) % stage.length];
   // ── les places : réservées à un ami ou ouvertes ──
@@ -415,7 +425,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const planned = seatPlan.length > 0;
   const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => toUid(x.uid));
   const seatedUids = stage.map((p) => toUid(p.id));
-  const openTotal = planned ? seatPlan.filter((x) => !x).length : size - (hostPlays ? 1 : 0);
+  // Entre amis : aucune place ouverte, seulement les invités
+  const openTotal = amis ? 0 : planned ? seatPlan.filter((x) => !x).length : size - (hostPlays ? 1 : 0);
   const openUsed = stage.filter((p) => toUid(p.id) !== hostUidG && !reservedUids.includes(toUid(p.id))).length;
   const openFree = Math.max(0, openTotal - openUsed);
   const reservedFree = seatPlan.map((x, i) => ({ x, i })).filter((r) => !!r.x && !seatedUids.includes(toUid(r.x.uid)));
@@ -444,7 +455,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: planned && openTotal === 0, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
-    publish: follower ? !quiet && meOnStage && phase !== 'mode' : camReady && meOnStage && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
+    // éliminé entre amis : on reste à l'écran, caméra allumée
+    publish: follower ? !quiet && (meOnStage || meBenched) && phase !== 'mode' : camReady && (meOnStage || meBenched) && !['mode', 'size', 'signup', 'camcheck'].includes(phase),
     mic: myMic && phase !== 'play',
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images
@@ -872,10 +884,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       lobbyUntil,
       plan: seatPlan,
       accepted,
+      benched,
     };
     publishGame(liveRoom, { json: JSON.stringify(shareDeep(state, myUid, profile?.pseudo ?? 'Hôte')) }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil, seatPlan, accepted]);
+  }, [liveRoom, phase, stage, queue, crowns, manche, stageIdx, epreuve, overlay, data, shown, stoppedEarly, results, revealed, nextIn, letters, lastPick, format, lgSize, signups, standings, ronde, tables, tableIdx, isFinal, tableEnd, champ, hostPlays, level, answeredKey, lobbyUntil, seatPlan, accepted, benched]);
 
   // ── hôte : le choix voyelle/consonne et les réponses des vrais joueurs ──
   useMoves(liveRoom, (m) => {
@@ -965,6 +978,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     setLobbyUntil(g.lobbyUntil ?? 0);
     setSeatPlan(g.plan ?? []);
     setAccepted(g.accepted ?? []);
+    setBenched((g.benched ?? []).map((p: Player) => ({ ...p, bot: !p.real && !p.me })));
     playStartRef.current = g.playStartAt ?? 0;
     if (g.phase !== lastPhase.current) {
       // nouvelle épreuve : je repars d'une saisie vide
@@ -1146,7 +1160,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
    * puis les joueurs de la manche d'avant, puis l'ordinateur. Jamais un spectateur sans l'accord de l'hôte.
    */
   const nextUp = (winner: Player): Player[] => {
-    const n = size - 1;
+    // entre amis : le même groupe rejoue (personne d'autre ne monte)
+    const n = amis ? Math.max(1, mancheStart.current.length - 1) : size - 1;
     if (!realHost) {
       const q = [...queue];
       while (q.length < n) q.push(newViewer());
@@ -1167,7 +1182,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     if (phase !== 'elim' || !overlay || follower) return;
     const t = setTimeout(() => {
       const out = overlay.who;
-      if (out.me) toast.show('Tu descends de la scène… Touche 🙋 pour redemander à monter.');
+      if (amis) {
+        // entre amis : il reste à l'écran avec une croix, et rejoue à la manche suivante
+        setBenched((b) => [...b.filter((p) => p.id !== out.id), out]);
+        if (out.me) toast.show('Tu es éliminé de cette manche ❌ Tu rejoues à la suivante !');
+      } else if (out.me) toast.show('Tu descends de la scène… Touche 🙋 pour redemander à monter.');
       setStage((ps) => ps.filter((p) => p.id !== out.id).map(fresh));
       setStageIdx((s) => s + 1);
       setEpreuve(0);
@@ -1185,6 +1204,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       const up = overlay.up!;
       const ids = up.map((p) => p.id);
       setStage([fresh(overlay.who), ...up.map(fresh)]);
+      setBenched([]);
       mancheStart.current = [overlay.who, ...up];
       setQueue((q) => q.filter((p) => !ids.includes(p.id)));
       setAccepted((a) => a.filter((id) => !ids.includes(id)));
@@ -1192,7 +1212,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
       if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
       if (up.some((p) => p.me)) toast.show('À toi ! Tu montes sur scène 🎤');
       setManche((m) => m + 1);
-      setStageIdx(firstStage);
+      setStageIdx(stageFor(1 + up.length));
       setEpreuve(0);
       setOverlay(null);
       setPhase('intro');
@@ -1206,15 +1226,16 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const startFromLobby = () => {
     const seats = stage.map(fresh);
     const bots = botSeats().filter((b) => !seats.some((x) => x.id === b.id));
-    while (seats.length < size && bots.length) seats.push(fresh(bots.shift()!));
+    while (seats.length < (amis ? 2 : size) && bots.length) seats.push(fresh(bots.shift()!));
     mancheStart.current = seats;
+    setBenched([]);
     const reals = seats.filter((p) => p.real);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
-    const ia = size - reals.length - (hostPlays ? 1 : 0);
+    const ia = seats.length - reals.length - (hostPlays ? 1 : 0);
     chat.push('Zembo', ia > 0 ? `🎮 La partie commence ! ${ia} place${ia > 1 ? 's' : ''} prise${ia > 1 ? 's' : ''} par des joueurs IA.` : '🎮 La partie commence !');
     setStage(seats);
     setLobbyUntil(0);
-    setStageIdx(firstStage);
+    setStageIdx(stageFor(seats.length));
     setEpreuve(0);
     setPhase('intro');
   };
@@ -1261,6 +1282,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     const up = nextUp(champ);
     const ids = up.map((p) => p.id);
     setStage([fresh(champ), ...up.map(fresh)]);
+    setBenched([]);
     mancheStart.current = [champ, ...up];
     setQueue((cur) => cur.filter((p) => !ids.includes(p.id)));
     setAccepted((a) => a.filter((id) => !ids.includes(id)));
@@ -1268,7 +1290,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     setCrowns({});
     setManche(1);
-    setStageIdx(firstStage);
+    setStageIdx(stageFor(1 + up.length));
     setEpreuve(0);
     setOverlay(null);
     setPhase('intro');
@@ -1364,7 +1386,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   };
 
   // ── mise en page ──
-  const n = phase === 'lobby' ? size : stage.length;
+  const n = phase === 'lobby' ? size : stage.length + benched.length;
   const card4 = (width - 24 - 3 * 8) / 4;
   const camW = (width - 24 - (n - 1) * 8) / n;
   const boardInner = width - 24 - 4 - 24;
@@ -1643,7 +1665,15 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
               {phase === 'draw' && <Text style={styles.hint}>Tirage des plaques…</Text>}
 
-              {phase === 'play' && !meOnStage && !group && !quiet && <Text style={styles.hint}>Tu regardes. Touche 🙋 en bas pour demander à monter sur scène.</Text>}
+              {phase === 'play' && !meOnStage && !group && !quiet && (
+                <Text style={styles.hint}>
+                  {meBenched
+                    ? 'Tu es éliminé de cette manche ❌ Tu rejoues à la suivante.'
+                    : canAsk
+                      ? 'Tu regardes. Touche 🙋 en bas pour demander à monter sur scène.'
+                      : 'Partie entre amis : regarde et commente !'}
+                </Text>
+              )}
               {phase === 'play' && !meOnStage && group && <LeagueInfo status={myStatus} next={nextTable} note={nextNote} onPress={() => setQueueOpen(true)} />}
 
               {phase === 'play' && meOnStage && data?.kind === 'L' && (
@@ -1811,6 +1841,25 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             </Pressable>
           );
         })}
+        {/* entre amis : les éliminés de la manche restent à l'écran, avec une croix */}
+        {benched.map((p) => (
+          <View key={`out-${p.id}`} style={{ width: camW }}>
+            <View style={[styles.cam, { height: card4 * 1.6 }, p.me && styles.camMe]}>
+              <Face p={p} style={StyleSheet.absoluteFill} />
+              {p.me && <CameraFeed trackRef={media.cameraOf('me')} mirror={media.facing === 'user'} style={StyleSheet.absoluteFill} />}
+              {!p.me && p.real && <CameraFeed trackRef={media.cameraOf(p.id)} style={StyleSheet.absoluteFill} />}
+              <View style={styles.outShade} pointerEvents="none">
+                <Ionicons name="close" size={Math.min(64, camW * 0.7)} color="#FF5A5A" />
+              </View>
+              <View style={styles.camBottom}>
+                <Text style={styles.camName} numberOfLines={1}>
+                  {nameOf(p)}
+                </Text>
+                <Text style={styles.outTag}>Éliminé</Text>
+              </View>
+            </View>
+          </View>
+        ))}
         {/* salle d'attente : les places réservées à un ami, puis les places ouvertes ; on touche pour monter jouer */}
         {phase === 'lobby' &&
           reservedFree.map(({ x, i }) => {
@@ -2014,8 +2063,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           setFormat={(f) => {
             tap();
             setFormat(f);
-            // en duo, l'hôte joue toujours
-            if (f === 'duo') setHostPlays(true);
+            // en duo et entre amis, l'hôte joue toujours
+            if (f === 'duo' || f === 'amis') setHostPlays(true);
           }}
           realHost={realHost}
           seatPlan={seatPlan}
@@ -2047,6 +2096,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
             setStageIdx(firstStage);
             setEpreuve(0);
             setAccepted([]);
+            setBenched([]);
             if (format === 'training') {
               setStage([fresh(ME), ...trainBots.map(fresh)]);
               setPhase('intro');
@@ -2159,7 +2209,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           </View>
         </FadeIn>
       )}
-      {phase === 'elim' && overlay && <ElimCard o={overlay} top={T + 150} />}
+      {phase === 'elim' && overlay && <ElimCard o={overlay} top={T + 150} amis={amis} />}
       {phase === 'champion' && overlay && <ChampionCard o={overlay} manche={manche} crowns={crowns} top={T + 130} />}
       {phase === 'end' && overlay && <EndCard o={overlay} crowns={crowns} top={T + 110} host={!follower} onRelaunch={relaunch} onClose={follower ? onClose : leaveLive} />}
 
@@ -2552,8 +2602,8 @@ function StartForm({
       <Text style={styles.finalSub}>Le mot le plus long et le compte est bon, en direct.</Text>
 
       <ModeTabs
-        value={(format === 'training' ? 'solo' : format === 'duo' ? 'duo' : 'groupe') as PlayMode}
-        onChange={(m) => setFormat(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : 'tournoi')}
+        value={(format === 'training' ? 'solo' : format === 'duo' ? 'duo' : format === 'amis' ? 'amis' : 'tournoi') as PlayMode}
+        onChange={(m) => setFormat(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'tournoi')}
         gold={GOLD}
         ink={INK}
       />
@@ -2561,8 +2611,10 @@ function StartForm({
         {training
           ? 'Tu t’entraînes contre l’ordinateur. Pas de live, pas de caméra.'
           : format === 'duo'
-            ? 'Toi contre un adversaire, en live, en 5 manches.'
-            : '4 joueurs sur scène, le dernier de chaque tour descend. 5 manches.'}
+            ? 'Toi contre un adversaire, en live : un ami que tu invites, ou un spectateur qui vient jouer.'
+            : format === 'amis'
+              ? 'Toi et tes amis, jusqu’à 4. Le perdant du tour est éliminé mais reste à l’écran, et vous rejouez en boucle.'
+              : 'Tout le monde peut s’inscrire. Le dernier de chaque tour descend, le gagnant reste et affronte les suivants.'}
       </Text>
 
       <Text style={styles.formLabel}>Niveau</Text>
@@ -2604,16 +2656,22 @@ function StartForm({
         </View>
       )}
 
-      {!training && realHost ? (
+      {(format === 'duo' || format === 'amis') && realHost ? (
         <>
-          <Text style={styles.formLabel}>{format === 'duo' ? 'Ton adversaire' : 'Les autres places'}</Text>
-          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} />
+          <Text style={styles.formLabel}>{format === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
+          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={format === 'amis'} />
           <Text style={[styles.formHint, { marginTop: 2 }]}>
-            {seatPlan.length && seatPlan.every(Boolean)
-              ? 'Entre amis : seuls tes invités peuvent jouer. Les autres regardent et commentent.'
-              : 'Les places vides au départ sont prises par l’ordinateur.'}
+            {format === 'amis'
+              ? 'Seuls tes invités jouent. Les spectateurs regardent et commentent.'
+              : seatPlan[0]
+                ? 'Seul ton ami peut prendre la place.'
+                : 'Un spectateur prend la place. Si personne ne vient, tu joues contre l’ordinateur.'}
           </Text>
         </>
+      ) : format === 'tournoi' && realHost ? (
+        <Text style={[styles.formHint, { marginTop: 2 }]}>
+          Les spectateurs s’inscrivent avec 🙋 et tu acceptes qui monte. Les places vides au départ sont prises par l’ordinateur.
+        </Text>
       ) : (
         <>
           <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>
@@ -2915,14 +2973,16 @@ function RankList({ ranking, crowns, highlight, out }: { ranking: Player[]; crow
   );
 }
 
-function ElimCard({ o, top }: { o: Overlay; top: number }) {
+function ElimCard({ o, top, amis }: { o: Overlay; top: number; amis?: boolean }) {
   useEffect(() => {
     void hx.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
   }, []);
   return (
     <Cover top={top}>
-      <Text style={styles.finalTitle}>⬇ {o.who.me ? 'Tu descends de la scène' : `${o.who.name} descend`}</Text>
-      <Text style={styles.finalSub}>Le moins de points du tour. Les autres continuent !</Text>
+      <Text style={styles.finalTitle}>
+        {amis ? `❌ ${o.who.me ? 'Tu es éliminé' : `${o.who.name} est éliminé`}` : `⬇ ${o.who.me ? 'Tu descends de la scène' : `${o.who.name} descend`}`}
+      </Text>
+      <Text style={styles.finalSub}>{amis ? 'Le moins de points du tour. Il reste à l’écran et rejoue à la manche suivante !' : 'Le moins de points du tour. Les autres continuent !'}</Text>
       <RankList ranking={o.ranking} out={o.who.id} />
     </Cover>
   );
@@ -3745,6 +3805,8 @@ const styles = StyleSheet.create({
   lobbyBanner: { position: 'absolute', left: 16, right: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(14,16,52,0.88)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.45)', alignItems: 'center' },
   lobbyBannerTitle: { color: GOLD, fontSize: 15, fontWeight: '900' },
   lobbyBannerSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 4 },
+  outShade: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
+  outTag: { color: '#FF7A7A', fontSize: 10.5, fontWeight: '900' },
   lobbyGo: { height: 42, borderRadius: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   lobbyGoText: { color: INK, fontSize: 14.5, fontWeight: '900' },
   camFriend: { borderStyle: 'solid', borderColor: GOLD, gap: 4 },

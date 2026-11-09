@@ -88,8 +88,8 @@ const FLIP = 350; // délai entre deux cases qui se retournent (ms), comme une n
 
 /** real : vraie personne (uid Zembo) ; bot : joueur simulé qui complète la scène d'un vrai live */
 type P = { id: string; name: string; photo: number | string; me?: boolean; skill: number; about?: string; real?: boolean; bot?: boolean };
-/** live = Groupe (jusqu'à 4) ; duo = face-à-face ; training = Solo */
-type Mode = 'live' | 'training' | 'duo';
+/** training = Solo ; duo = face-à-face ; amis = Entre amis (jusqu'à 4, en boucle) ; live = Tournoi ouvert à tous */
+type Mode = 'live' | 'training' | 'duo' | 'amis';
 type Res = { found: boolean; tries: number; time: number; greens: number; points: number };
 /** lobby = formulaire de départ ; room = salle d'attente du vrai live (les joueurs s'assoient) */
 type Phase = 'lobby' | 'room' | 'intro' | 'turn' | 'turnEnd' | 'levelEnd' | 'champion';
@@ -246,6 +246,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const [inviteOpen, setInviteOpen] = useState(false);
   const training = mode === 'training';
   const duo = mode === 'duo';
+  const amis = mode === 'amis';
   /** nombre de joueurs sur scène */
   const size = duo ? 2 : 4;
   // les places à côté de l'hôte : un ami invité, ou ouverte à tous (null)
@@ -263,9 +264,11 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const planSlots = training || preview ? 0 : size - (hostPlays ? 1 : 0);
   useEffect(() => {
     if (follower || phase !== 'lobby') return;
+    // tournoi : toutes les places ouvertes
+    if (mode === 'live') return setSeatPlan(Array(planSlots).fill(null));
     setSeatPlan((pl) => (pl.length === planSlots ? pl : Array.from({ length: planSlots }, (_, i) => pl[i] ?? null)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planSlots, phase]);
+  }, [planSlots, phase, mode]);
   const [levelIdx, setLevelIdx] = useState(0);
   const [retry, setRetry] = useState(0);
   const [tiebreak, setTiebreak] = useState(false);
@@ -326,7 +329,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const planned = seatPlan.length > 0;
   const reservedUids = seatPlan.filter((x): x is NonNullable<SeatPick> => !!x).map((x) => x.uid);
   const seatedUids = stage.map((p) => toUid(p.id));
-  const openTotal = planned ? seatPlan.filter((x) => !x).length : size - (hostPlays ? 1 : 0);
+  // Entre amis : aucune place ouverte, seulement les invités
+  const openTotal = amis ? 0 : planned ? seatPlan.filter((x) => !x).length : size - (hostPlays ? 1 : 0);
   const openUsed = stage.filter((p) => toUid(p.id) !== hostUidG && !reservedUids.includes(toUid(p.id))).length;
   const openFree = Math.max(0, openTotal - openUsed);
   const reservedFree = seatPlan.map((x, i) => ({ x, i })).filter((r) => !!r.x && !seatedUids.includes(r.x.uid));
@@ -352,7 +356,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: planned && openTotal === 0, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
-    publish: (follower || camReady) && meOnStage,
+    // entre amis : éliminé, on reste à l'écran caméra allumée
+    publish: (follower || camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
     mic: myMic && phase === 'turn' && activeId === 'me', // fermé pour tous les autres, impossible à rallumer
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images
@@ -631,7 +636,9 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           eliminated: lost,
           note: last
             ? 'Ceux qui ont trouvé les 9 lettres se départagent au score.'
-            : `${names(lost)} ${lost.length > 1 ? 'descendent' : 'descend'} parmi les spectateurs.`,
+            : amis
+              ? `${names(lost)} ${lost.length > 1 ? 'sont éliminés' : 'est éliminé'} ❌ et ${lost.length > 1 ? 'rejouent' : 'rejoue'} à la prochaine partie.`
+              : `${names(lost)} ${lost.length > 1 ? 'descendent' : 'descend'} parmi les spectateurs.`,
         },
         () => (last ? finalCompare(F) : startLevel(levelIdx + 1, F)),
       );
@@ -759,7 +766,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
 
   /** Vrai live : qui monte à côté du champion (jamais un spectateur sans l'accord de l'hôte) */
   const nextUp = (champ: P): P[] => {
-    const n = size - 1;
+    // entre amis : le même groupe rejoue (personne d'autre ne monte)
+    const n = amis ? Math.max(1, stage.length - 1) : size - 1;
     const up: P[] = [];
     const add = (p: P | undefined) => p && p.id !== champ.id && !up.some((x) => x.id === p.id) && up.length < n && up.push(p);
     if (hostPlays) add(ME);
@@ -812,7 +820,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   /** L'hôte commence : les places vides sont prises par l'ordinateur */
   const startFromRoom = () => {
     const seats = [...stage];
-    for (const b of lobbyPlayers(false)) if (seats.length < size && !seats.some((x) => x.id === b.id)) seats.push(b);
+    // entre amis : pas d'ordinateur, sauf si l'hôte est seul
+    for (const b of lobbyPlayers(false)) if (seats.length < (amis ? 2 : size) && !seats.some((x) => x.id === b.id)) seats.push(b);
     const reals = seats.filter((p) => p.real);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     const ia = seats.filter((p) => !p.real && !p.me).length;
@@ -1443,8 +1452,8 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           setMode={(m) => {
             tap();
             setMode(m);
-            // en duo, l'hôte joue toujours
-            if (m === 'duo') setHostPlays(true);
+            // en duo et entre amis, l'hôte joue toujours
+            if (m === 'duo' || m === 'amis') setHostPlays(true);
           }}
           level={level}
           setLevel={(l) => {
@@ -1476,7 +1485,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
         <Cover top={T + 56}>
           <Text style={styles.cardTitle}>Salle d’attente</Text>
           <Text style={styles.cardSub}>
-            {duo ? '⚔️ Duo' : '👥 Groupe'} · {Math.min(stage.length, size)}/{size} joueurs
+            {duo ? '⚔️ Duo' : amis ? '💛 Entre amis' : '🏆 Tournoi'} · {Math.min(stage.length, size)}/{size} joueurs
           </Text>
           {stage.map((p) => (
             <View key={p.id} style={styles.resRow}>
@@ -1567,6 +1576,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
           onChoose={() => setDrawer(true)}
           onStart={newGame}
           slots={size - 1}
+          amis={amis}
           auto={realHost && champion ? nextUp(stage.find((p) => p.id === champion) ?? ME) : undefined}
           training={training}
           viewer={follower}
@@ -1957,8 +1967,8 @@ function Lobby({
       <Text style={styles.cardSub}>Trouve le mot caché en 6 essais, du mot de 4 lettres au mot de 9 lettres.</Text>
 
       <ModeTabs
-        value={(mode === 'training' ? 'solo' : mode === 'duo' ? 'duo' : 'groupe') as PlayMode}
-        onChange={(m) => setMode(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : 'live')}
+        value={(mode === 'training' ? 'solo' : mode === 'duo' ? 'duo' : mode === 'amis' ? 'amis' : 'tournoi') as PlayMode}
+        onChange={(m) => setMode(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'live')}
         gold={GOLD}
         ink={INK}
       />
@@ -2000,16 +2010,20 @@ function Lobby({
         </View>
       )}
 
-      {!training && realHost ? (
+      {(mode === 'duo' || mode === 'amis') && realHost ? (
         <>
-          <Text style={styles.formLabel}>{mode === 'duo' ? 'Ton adversaire' : 'Les autres places'}</Text>
-          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} />
+          <Text style={styles.formLabel}>{mode === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
+          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={mode === 'amis'} />
           <Text style={styles.formHint}>
-            {seatPlan.length && seatPlan.every(Boolean)
-              ? 'Entre amis : seuls tes invités peuvent jouer. Les autres regardent et commentent.'
-              : 'Les places vides au départ sont prises par l’ordinateur.'}
+            {mode === 'amis'
+              ? 'Seuls tes invités jouent, en boucle. Les éliminés restent à l’écran. Les spectateurs regardent et commentent.'
+              : seatPlan[0]
+                ? 'Seul ton ami peut prendre la place.'
+                : 'Un spectateur prend la place. Si personne ne vient, tu joues contre l’ordinateur.'}
           </Text>
         </>
+      ) : mode === 'live' && realHost ? (
+        <Text style={styles.formHint}>Tournoi ouvert à tous : les spectateurs s’inscrivent avec 🙋 et tu acceptes qui monte. Le champion reste sur scène.</Text>
       ) : (
         <>
           <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>
@@ -2101,7 +2115,9 @@ function ChampionCard({
   viewer,
   auto,
   slots = 3,
+  amis,
 }: {
+  amis?: boolean;
   slots?: number;
   /** vrai live : les prochains joueurs déjà choisis (l'hôte peut lancer tout de suite) */
   auto?: P[];
@@ -2152,17 +2168,21 @@ function ChampionCard({
               );
             })}
           </View>
-          <Text style={[styles.upState, { textAlign: 'center', marginBottom: 6 }]}>Accepte des demandes pour faire monter d’autres personnes.</Text>
+          <Text style={[styles.upState, { textAlign: 'center', marginBottom: 6 }]}>
+            {amis ? 'Entre amis : tout le monde rejoue, les éliminés aussi.' : 'Accepte des demandes pour faire monter d’autres personnes.'}
+          </Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <Pressable onPress={onStart} style={{ flex: 1 }}>
               <LinearGradient colors={goldGradient} style={styles.cta}>
                 <Ionicons name="play" size={18} color={INK} />
-                <Text style={[styles.ctaText, { fontSize: 13.5 }]}>Nouvelle partie</Text>
+                <Text style={[styles.ctaText, { fontSize: 13.5 }]}>{amis ? 'On rejoue !' : 'Nouvelle partie'}</Text>
               </LinearGradient>
             </Pressable>
-            <Pressable onPress={onChoose} style={[styles.cta, styles.ctaGhost]}>
-              <Text style={[styles.ctaText, { color: GOLD, fontSize: 13.5 }]}>Demandes</Text>
-            </Pressable>
+            {!amis && (
+              <Pressable onPress={onChoose} style={[styles.cta, styles.ctaGhost]}>
+                <Text style={[styles.ctaText, { color: GOLD, fontSize: 13.5 }]}>Demandes</Text>
+              </Pressable>
+            )}
           </View>
         </View>
       </Cover>
