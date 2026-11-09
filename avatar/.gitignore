@@ -6,3 +6,4 @@ public/models/deena.glb
 public/models/yves.glb
 characters/*.png
 characters/mixamo/
+.env.local

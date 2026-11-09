@@ -16,6 +16,7 @@
   "devDependencies": {
     "@types/three": "0.187.0",
     "livekit-server-sdk": "2.15.0",
+    "microsoft-cognitiveservices-speech-sdk": "1.53.0",
     "puppeteer-core": "24.10.0",
     "typescript": "5.9.3",
     "vite": "8.3.7"

@@ -116,7 +116,9 @@ const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   flash = Math.max(0, flash - dt * 1.6);
-  host?.update(dt, voice.level());
+  const lvl = voice.level();
+  if (host instanceof HumanHost) host.update(dt, lvl, voice.viseme());
+  else host?.update(dt, lvl);
   if (host) {
     set.spot.target.position.set(host.position.x, 1, 0);
     set.spot.position.x = host.position.x * 0.6;

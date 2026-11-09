@@ -88,6 +88,8 @@ export class HumanHost {
   private playingOnce = false;
   private speakFor = 0;
   private silentFor = 0;
+  /** forme de bouche Azure n° 0 à 21 → nom de la forme sur le visage (vis_sil_00 … vis_p_b_m_21) */
+  private visemeName = new Map<number, string>();
 
   constructor(gltf: GLTF) {
     this.model = gltf.scene;
@@ -115,6 +117,10 @@ export class HumanHost {
       }
     });
     for (const [k, b] of this.bones) this.rest.set(k, b.quaternion.clone());
+    for (const name of Object.keys(this.faces[0]?.morphTargetDictionary ?? {})) {
+      const m = /^vis_.*_(\d\d)$/.exec(name);
+      if (m) this.visemeName.set(Number(m[1]), name);
+    }
     this.root.add(this.model);
     this.root.position.set(this.x, 0, 0);
     this.root.rotation.y = this.yaw;
@@ -313,7 +319,8 @@ export class HumanHost {
     bone.quaternion.premultiply(pw.clone().invert().multiply(world).multiply(pw));
   }
 
-  update(dt: number, level: number) {
+  /** `viseme` : la forme de bouche donnée par Azure à cet instant (sinon, la bouche suit le volume) */
+  update(dt: number, level: number, viseme: number | null = null) {
     this.time += dt;
     // déplacement sur le plateau
     if (this.walkTarget !== null) {
@@ -383,8 +390,17 @@ export class HumanHost {
       const set = (name: string, v: number) => {
         if (name in d) inf[d[name]] += (v - inf[d[name]]) * Math.min(1, dt * 18);
       };
-      for (const v of TALK_VISEMES) set(v, v === TALK_VISEMES[this.viseme] ? this.mouth * 0.9 : 0);
-      set('jawOpen', this.mouth * 0.35);
+      if (viseme !== null && this.visemeName.size) {
+        // lèvres exactes : la forme envoyée par Azure, en fondu rapide
+        const want = this.visemeName.get(viseme);
+        for (const name of this.visemeName.values()) {
+          if (name in d) inf[d[name]] += ((name === want && viseme !== 0 ? 1 : 0) - inf[d[name]]) * Math.min(1, dt * 28);
+        }
+        set('jawOpen', 0);
+      } else {
+        for (const v of TALK_VISEMES) set(v, v === TALK_VISEMES[this.viseme] ? this.mouth * 0.9 : 0);
+        set('jawOpen', this.mouth * 0.35);
+      }
       set('eyeBlinkLeft', this.blink);
       set('eyeBlinkRight', this.blink);
       set('mouthSmileLeft', happy);
