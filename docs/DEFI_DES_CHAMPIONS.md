@@ -40,27 +40,67 @@ Les sept briques séparées, comme demandé :
 - **Ce que l'IA a le droit de faire** : réagir (« Aïcha, respire ! »), répéter la question, refuser poliment le hors-sujet, se taire quand l'hôte parle. Elle **ne touche jamais aux scores ni aux réponses** : elle reçoit les événements du moteur.
 - **Pas de modèle « parole vers parole »** (OpenAI Realtime, Gemini Live). Ces modèles reformulent le texte, n'écoutent qu'un seul flux à la fois et sont plus difficiles à tenir au script.
 
-## 3. Avatars réalistes : comparaison
+## 3. Un vrai animateur 3D animé (mise à jour du 9 novembre)
 
-Seize fournisseurs se branchent officiellement sur LiveKit, dont Tavus, Simli, Beyond Presence, Anam, LemonSlice, bitHuman, Runway et LiveAvatar (HeyGen).
+Objectif : Deena ou Yves en pied, en 3D, sur le plateau :
+- il entre sur scène, marche jusqu'au centre, s'arrête, regarde la caméra et salue ;
+- il parle avec les lèvres synchronisées, bouge les mains, tourne la tête, sourit, applaudit ;
+- il se tait dès qu'un candidat buzze.
 
-**Vérifié dans leur documentation : aucun ne permet de déclencher « marcher », « pointer » ou « applaudir ».** Ce sont des avatars visage ou buste qui parlent. LemonSlice annonce des « déclencheurs d'action » réservés à son offre la plus chère, mais c'est une annonce commerciale qui n'a pas été vérifiée.
+**Ce qui a été vérifié dans la documentation des fournisseurs** (sources détaillées dans le rapport de recherche) :
 
-| | A. Avatar vidéo en direct (Tavus, Simli…) | B. Personnage 3D sur le téléphone | C. Clips vidéo préparés + voix IA en direct |
-|---|---|---|---|
-| Personnage en pied, gestes, déplacements | Non (buste) | Oui (animations Mixamo) | **Oui** (comme ta vidéo de Yves) |
-| Lèvres synchronisées | Oui | Oui (visèmes Azure) | Seulement sur une boucle « parle » |
-| Réalisme | Très bon | Moyen (style 3D) | **Très bon** |
-| Coût par live | Le plus cher (0,01 à 0,35 $/min en plus) | Bas | **Bas** |
-| Risques | Coût, limites de sessions simultanées | `@react-three/native` en pré-alpha ; Ready Player Me fermé depuis janvier 2026 ; perf. Android à tester | Garder le même visage d'un clip à l'autre |
-| Délai | Ajoute de la latence vidéo | Aucun | Aucun |
+- **Avatars vidéo du marché branchés sur LiveKit** (Tavus, Simli, Beyond Presence, Anam…) : visage ou buste qui parle. Aucun ne fait marcher le personnage.
+  - LemonSlice propose des « poses » à déclencher (saluer, se tourner), en offre entreprise, à raison d'environ 6 secondes par pose. Il ne fait pas entrer le personnage sur scène.
+  - Ces services ne répondent pas à la demande.
+- **Plateformes de personnages 3D :**
+  - Convai a des gestes du corps, mais pas de SDK React Native et sa propre chaîne vocale.
+  - UneeQ : prix sur devis.
+  - Inworld a arrêté ses avatars ; Soul Machines est en redressement judiciaire depuis février 2026.
+- **Ready Player Me** n'existe plus (janvier 2026).
+- **Lèvres synchronisées en français :** Azure Speech fournit, pour les voix fr-FR, les visèmes et 55 valeurs de visage à 60 images/s. ElevenLabs et Cartesia donnent le minutage des lettres et des sons.
+- **Personnages :**
+  - Reallusion Character Creator 5 + Headshot 3 (environ 500 $ en tout) crée un personnage réaliste d'après une photo, avec les 52 expressions ARKit. L'export GLB passe par Blender. Une licence de distribution est nécessaire pour l'utiliser dans une app.
+  - Avaturn (photo vers avatar) est toujours actif.
+  - Un artiste 3D coûte environ 2 000 à 8 000 € par personnage (estimation).
+- **Animations :**
+  - Mixamo : gratuit, usage commercial permis.
+  - Capture à partir d'une simple vidéo : Move One (18 à 490 $/mois), DeepMotion, Rokoko Vision.
 
-**Recommandation : C d'abord, puis éventuellement A pour les gros plans.**
+**Les 4 architectures possibles :**
 
-- On génère une bibliothèque de clips pour Yves et Deena : entrée sur scène, salut, attente, pointe la question, applaudit, déçu, célébration.
-- Les outils possibles sont ceux qui ont servi à ta vidéo, ou Runway Act-Two ou Veo, qui gardent le même personnage d'un clip à l'autre.
-- Le moteur de jeu déclenche chaque clip au bon moment, et la voix IA passe par-dessus.
-- C'est déjà la logique de la phase 1, où l'entrée filmée de Yves se lance au démarrage.
+| | 1. 3D sur chaque téléphone (react-native-filament) | 2. 3D dans une page web intégrée (WebView + three.js) | 3. **3D calculée sur un serveur, diffusée dans le live comme un participant LiveKit** | 4. Plateforme commerciale (LemonSlice, UneeQ) |
+|---|---|---|---|---|
+| En pied, marche, gestes | Oui | Oui | **Oui** | Poses seulement, pas d'entrée sur scène |
+| Lèvres synchronisées | Oui (léger décalage possible) | Oui | **Oui, son et image ensemble** | Oui |
+| Risque sur les téléphones | Élevé : 3D + 4 caméras, Android moyen de gamme ; bibliothèque encore fragile sur Expo | Le plus élevé | **Aucun : c'est une vidéo de plus** | Aucun |
+| Nouvelle version de l'app (pas de mise à jour simple) | Oui | Oui | **Non** | Non |
+| Tout le monde voit exactement la même chose | Oui si bien synchronisé | Idem | **Oui** | Oui |
+| Délai pour se taire au buzz (estimation) | 150–300 ms | Idem | 250–500 ms | ? |
+| Coût par live (estimation) | ≈ 0 | ≈ 0 | Serveur graphique 0,4 à 1 $/heure, plus la diffusion d'une vidéo de plus | Sur devis |
+| Développement (estimation) | 6–10 semaines | 5–8 semaines | 5–8 semaines (Unreal/MetaHuman plus tard : 10–16) | 2–4 semaines |
+
+**Recommandation : l'architecture 3, la 3D calculée sur un serveur.** Un « agent avatar » LiveKit fait tourner la scène 3D sur un serveur avec carte graphique. Il anime Deena ou Yves à partir des événements du jeu et de la voix. Il diffuse l'image et le son ensemble dans la salle, comme un participant de plus.
+- **Rien à installer dans l'app :** la mise à jour passe par EAS Update, sans nouvelle version.
+- **Aucune charge en plus pour les téléphones.**
+- **Le moteur de jeu existant envoie les ordres :** `entrer`, `marcher_vers`, `attendre`, `parler`, `saluer`, `pointer(candidat)`, `regarder(candidat)`, `applaudir`, `réagir(émotion)`, `stop`.
+- **Plus tard :** passage à Unreal/MetaHuman pour un rendu encore plus réaliste.
+- **Plan de secours :** l'architecture 1, si les essais montrent que les téléphones tiennent.
+
+**Ce qu'il faut pour commencer** (rien n'est créé ni payé sans ton accord) :
+
+| Besoin | Pour quoi | Coût indicatif |
+|---|---|---|
+| Serveur avec carte graphique (RunPod L4 ou Google Cloud L4) | Calculer l'image de l'animateur | 0,39 à 0,98 $/heure de live |
+| Azure Speech (ou Cartesia) | Voix française et données des lèvres | ≈ 15 $ par million de caractères |
+| LiveKit Cloud, offre Ship | Agent + plus de 100 spectateurs | 50 $/mois |
+| 2 personnages 3D (Deena, Yves) au format GLB, avec expressions du visage | L'animateur lui-même | 500 $ de logiciels, ou 2 000 à 8 000 € chez un artiste |
+| ~15 animations : entrée, arrêt, salut, pointer à gauche/droite, applaudir, hocher la tête, 3 boucles « parle », 2 réactions, attente | Les gestes | Mixamo gratuit, ou capture Move One |
+| Plateau 3D (GLB) | Le décor de l'émission | Modèle acheté ou créé |
+
+**Phase 0 (environ 2 semaines) : prototype de vérification.**
+- Un personnage 3D provisoire (Avaturn ou Character Creator) avec des animations Mixamo, calculé sur un serveur L4 et diffusé dans une salle LiveKit.
+- On mesure le délai réel et la vitesse à laquelle l'animateur se tait au buzz.
+- En parallèle, deux jours d'essai de react-native-filament sur un Android moyen de gamme.
 
 ## 4. Coûts d'exploitation estimés par live
 
@@ -139,9 +179,28 @@ Les règles du serveur vérifient trois choses :
 | **1. Structure et interface** | Menu « + » ; choix Yves / Deena ; configuration ; plateau plein écran ; 4 candidats à droite ; file d'attente ; régie de l'hôte ; 150 questions vérifiées ; buzzer ; avatar de démonstration ; mode démo avec 3 candidats virtuels | **Fait** (testé sur simulateur) |
 | **2. Multijoueur réel** | Tests à plusieurs téléphones (toi, Yves et d'autres) : caméras, buzz serveur, micro prioritaire, réponses QCM et orales, éliminations qui renvoient en spectateur | Code écrit, **à tester en vrai** après publication |
 | **3. Animateur IA** | Agent LiveKit (Python) avec voix et écoute ; coupure au buzz ; échanges libres mais limités au jeu ; Yves, puis Deena | À lancer après ton accord (comptes et clés) |
-| **4. Plateau animé** | Bibliothèque de clips (option C) déclenchés par le moteur ; transitions ; option A pour les gros plans | Après la phase 3 |
+| **3 bis. Animateur 3D (prototype)** | Phase 0 du §3 : personnage 3D provisoire calculé sur serveur et diffusé dans LiveKit ; mesure du délai et de la coupure au buzz | À lancer après ton accord (serveur graphique, Azure) |
+| **4. Plateau animé** | Deena et Yves définitifs en 3D ; 15 animations ; plateau 3D ; ordres envoyés par le moteur de jeu ; transitions télévisées | Après le prototype |
 
-## 8. Phase 1 : ce qui a été fait
+## 8. État actuel : ce qui marche, ce qui est simulé, ce qui reste à faire
+
+| | État |
+|---|---|
+| Choix Yves / Deena, réglages, carte dans le « + » | **Fonctionne** |
+| Plateau plein écran : candidats sur toute la hauteur à droite (jamais recouverts) ; question dans une zone réservée à gauche, dont la taille suit le texte ; commentaires en bas à gauche ; BUZZ en bas à droite | **Fonctionne** (corrigé le 9 novembre) |
+| Moteur de jeu : manches, finale, éliminations, départage, pause, annulation, champion ; 150 questions | **Fonctionne** (testé) |
+| Lecture mot à mot ; buzz pendant la lecture ; lecture qui s'arrête et reprend au même mot ; case du candidat en or | **Fonctionne** |
+| Buzzer arbitré par le serveur (Firestore) | **Écrit**, à publier et à tester à plusieurs téléphones |
+| File d'attente, accepter / refuser, régie de l'hôte | **Écrit** (réutilise la scène des autres lives), à tester en vrai |
+| Caméras des candidats (LiveKit) | **Écrit** (même code que les autres jeux), à tester en vrai |
+| Entrée sur scène de Yves et de Deena | **Simulé** : vidéo enregistrée (tes vidéos) |
+| Animateur après l'entrée | **Simulé** : dernière image de la vidéo avec de petits mouvements, marquée « Avatar de démonstration ». **Ce n'est pas l'animateur final.** |
+| Voix de l'animateur et lèvres synchronisées | **Pas encore fait** : les répliques s'affichent en sous-titres |
+| IA conversationnelle (écouter les candidats, répondre) | **Pas encore fait** (un agent LiveKit existe déjà pour les sous-titres de Mic d'Or : même base) |
+| Animateur 3D en pied (marche, gestes, réactions) | **À développer** : architecture 3, après ton accord |
+| Jugement des réponses orales | En live, **l'hôte juge** (Bonne / Mauvaise) ; la reconnaissance vocale automatique viendra avec l'agent |
+
+## 9. Phase 1 : ce qui a été fait
 
 **Fichiers créés**
 
