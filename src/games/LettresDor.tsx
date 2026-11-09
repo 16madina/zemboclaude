@@ -1031,11 +1031,13 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
   }, [elapsed, allAnswered, phase]);
 
   // valeur actuelle de mon compte
-  const myValue = useMemo(() => {
-    if (sel !== null && items[sel]) return items[sel].v;
-    const last = [...items].reverse().find((x) => x.made && !x.used);
-    return last ? last.v : null;
+  /** La case qui sera envoyée comme réponse : celle choisie, sinon le dernier résultat calculé */
+  const answerIdx = useMemo(() => {
+    if (sel !== null && items[sel]) return sel;
+    for (let k = items.length - 1; k >= 0; k--) if (items[k].made && !items[k].used) return k;
+    return null;
   }, [sel, items]);
+  const myValue = answerIdx !== null ? items[answerIdx].v : null;
 
   const myWord = data?.kind === 'L' ? picked.map((i) => data.letters[i]).join('') : '';
 
@@ -1604,11 +1606,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                 <View style={styles.targetRow}>
                   <Text style={styles.targetLabel}>À TROUVER</Text>
                   <Text style={styles.target}>{shown > data.plaques.length || phase !== 'draw' ? data.target : '???'}</Text>
-                  {phase === 'play' && meOnStage && myValue !== null && !mine && (
-                    <Text style={[styles.calcGap, myValue === data.target && { color: GREEN }]}>
-                      {myValue === data.target ? '🎯 Compte bon' : `écart ${Math.abs(myValue - data.target)}`}
-                    </Text>
-                  )}
+
                 </View>
                 <View style={styles.plaques}>
                   {data.plaques.map((v, i) => {
@@ -1626,45 +1624,73 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                           ]}
                         >
                           <Text style={[styles.plaqueText, x.used && styles.plaqueTextUsed]}>{visible ? x.v : ''}</Text>
+                          {canPlay && answerIdx === i && op === null && <Text style={styles.ansTag}>RÉPONSE</Text>}
                         </View>
                       </Pressable>
                     );
                   })}
                 </View>
-                {/* la ligne de calcul (comme une calculatrice) + tes résultats en vert, sur la même ligne */}
+                {/* la calculatrice : [plaque] [opération] [plaque] = [résultat], puis tes résultats en vert sur une ligne à part */}
                 {phase === 'play' && meOnStage && (
-                  <View style={styles.calcLine}>
-                    <View style={{ flex: 1 }}>
-                      {mine ? (
-                        <Text style={styles.calcHint}>🔒 Compte envoyé, caché</Text>
-                      ) : sel !== null && op !== null ? (
-                        <Text style={styles.calcExpr}>
-                          {items[sel].v} {op} <Text style={styles.calcQ}>?</Text>
-                        </Text>
-                      ) : lastResult ? (
-                        <Text style={styles.calcExpr} numberOfLines={1} adjustsFontSizeToFit>
-                          {steps[steps.length - 1].text.split(' = ')[0]} <Text style={styles.calcEq}>= {items[sel!].v}</Text>
-                        </Text>
-                      ) : sel !== null ? (
-                        <Text style={styles.calcExpr}>
-                          {items[sel].v} <Text style={styles.calcHintInline}>→ + − × ÷</Text>
-                        </Text>
-                      ) : (
-                        <Text style={styles.calcHint}>Touche une plaque pour commencer</Text>
-                      )}
-                    </View>
-                    {items.slice(6).map((x, k) => {
-                      const i = k + 6;
-                      return (
-                        <FadeIn key={i}>
-                          <Pressable onPress={() => pressPlaque(i)} disabled={!canPlay || x.used}>
-                            <View style={[styles.resultChip, x.used && styles.plaqueUsed, sel === i && canPlay && styles.plaqueSel]}>
-                              <Text style={[styles.resultText, x.used && styles.plaqueTextUsed]}>{x.v}</Text>
+                  <View style={styles.calcBox}>
+                    {mine ? (
+                      <Text style={styles.calcHint}>🔒 Ton compte est envoyé, caché jusqu’à la révélation.</Text>
+                    ) : (
+                      (() => {
+                        const last = steps[steps.length - 1];
+                        const showLast = lastResult && last && op === null;
+                        const A = sel !== null && op !== null ? items[sel].v : showLast ? items[last.a].v : sel !== null ? items[sel].v : null;
+                        const O = op ?? (showLast ? last.text.split(' ')[1] : null);
+                        const B = showLast ? items[last.b].v : null;
+                        const Rv = showLast ? items[sel!].v : null;
+                        return (
+                          <View style={styles.calcSlots}>
+                            <View style={[styles.slot2, A !== null && styles.slot2On]}>
+                              <Text style={[styles.slot2Text, A === null && styles.slot2Ph]}>{A ?? '1'}</Text>
                             </View>
-                          </Pressable>
-                        </FadeIn>
-                      );
-                    })}
+                            <View style={[styles.slot2, styles.slot2Op, O !== null && styles.slot2OpOn]}>
+                              <Text style={[styles.slot2Text, O === null ? styles.slot2Ph : { color: INK }]}>{O ?? '+−'}</Text>
+                            </View>
+                            <View style={[styles.slot2, B !== null && styles.slot2On]}>
+                              <Text style={[styles.slot2Text, B === null && styles.slot2Ph]}>{B ?? '2'}</Text>
+                            </View>
+                            <Text style={styles.slot2Eq}>=</Text>
+                            <View style={[styles.slot2, styles.slot2Res, Rv !== null && styles.slot2ResOn]}>
+                              <Text style={[styles.slot2Text, Rv === null ? styles.slot2Ph : { color: '#06291B' }]}>{Rv ?? '?'}</Text>
+                            </View>
+                          </View>
+                        );
+                      })()
+                    )}
+                    {!mine && (
+                      <Text style={styles.calcStep}>
+                        {sel === null
+                          ? '① Touche une plaque'
+                          : op === null
+                            ? lastResult
+                              ? 'Continue : + − × ÷ avec ce résultat, ou une autre plaque'
+                              : '② Choisis + − × ÷'
+                            : '③ Touche une deuxième plaque'}
+                      </Text>
+                    )}
+                    {items.length > 6 && (
+                      <View style={styles.resRow2}>
+                        <Text style={styles.resultsLabel}>TES RÉSULTATS</Text>
+                        {items.slice(6).map((x, k) => {
+                          const i = k + 6;
+                          return (
+                            <FadeIn key={i}>
+                              <Pressable onPress={() => pressPlaque(i)} disabled={!canPlay || x.used}>
+                                <View style={[styles.resultChip, x.used && styles.plaqueUsed, sel === i && canPlay && styles.plaqueSel]}>
+                                  <Text style={[styles.resultText, x.used && styles.plaqueTextUsed]}>{x.v}</Text>
+                                </View>
+                              </Pressable>
+                              {canPlay && answerIdx === i && op === null && <Text style={styles.ansTagOut}>RÉPONSE</Text>}
+                            </FadeIn>
+                          );
+                        })}
+                      </View>
+                    )}
                   </View>
                 )}
               </View>
@@ -1754,6 +1780,7 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
               )}
 
               {phase === 'play' && meOnStage && data?.kind === 'C' && (
+                <View style={{ gap: 6 }}>
                 <View style={styles.inputRow}>
                   {OPS.map((o) => (
                     <Pressable
@@ -1768,10 +1795,30 @@ function Game({ onClose, preview, quiet, muted, follow }: { onClose: () => void;
                       <Text style={[styles.opText, op === o && { color: INK }]}>{o}</Text>
                     </Pressable>
                   ))}
-                  <Pressable onPress={undo} disabled={!!mine} style={[styles.iconBtn, !!mine && { opacity: 0.4 }]}>
+                  <Pressable onPress={undo} disabled={!!mine} style={[styles.iconBtn, !!mine && { opacity: 0.4 }]} accessibilityLabel="Annuler le dernier calcul">
                     <Ionicons name="arrow-undo" size={17} color="#fff" />
                   </Pressable>
-                  <SubmitBtn done={!!mine} onPress={submit} small />
+                </View>
+                {/* le nombre qui sera envoyé, toujours visible */}
+                <View style={styles.inputRow}>
+                  <View style={[styles.ansBox, myValue !== null && myValue === data.target && styles.ansBoxWin]}>
+                    <Text style={styles.ansLabel} numberOfLines={2}>{'TA\nRÉPONSE'}</Text>
+                    <Text style={styles.ansVal}>{mine ? (mine.value ?? '—') : (myValue ?? '—')}</Text>
+                    {!mine && myValue !== null && (
+                      <Text style={[styles.ansGap, myValue === data.target && { color: GREEN }]}>
+                        {myValue === data.target ? '🎯 Compte bon' : `à ${Math.abs(myValue - data.target)}`}
+                      </Text>
+                    )}
+                  </View>
+                  <Pressable onPress={submit} disabled={!!mine || myValue === null} style={{ flex: 1 }}>
+                    <LinearGradient colors={mine || myValue === null ? ['#3A2E18', '#2A2010'] : goldGradient} style={styles.submit}>
+                      <Ionicons name={mine ? 'lock-closed' : 'checkmark'} size={16} color={mine || myValue === null ? GOLD : INK} />
+                      <Text style={[styles.submitText, (mine || myValue === null) && { color: GOLD }]} numberOfLines={1} adjustsFontSizeToFit>
+                        {mine ? 'Envoyé' : myValue === null ? 'Calcule d’abord' : `Valider ${myValue}`}
+                      </Text>
+                    </LinearGradient>
+                  </Pressable>
+                </View>
                 </View>
               )}
 
@@ -3910,6 +3957,26 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
   },
   resultText: { color: '#06291B', fontSize: 15, fontWeight: '900' },
+  calcBox: { marginTop: 8, padding: 8, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.35)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', gap: 6 },
+  calcSlots: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  slot2: { minWidth: 52, height: 40, paddingHorizontal: 6, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.25)' },
+  slot2On: { borderStyle: 'solid', borderColor: '#fff', backgroundColor: 'rgba(255,255,255,0.12)' },
+  slot2Op: { minWidth: 40 },
+  slot2OpOn: { borderStyle: 'solid', borderColor: GOLD, backgroundColor: GOLD },
+  slot2Res: { minWidth: 60 },
+  slot2ResOn: { borderStyle: 'solid', borderColor: '#B6F5DA', backgroundColor: GREEN },
+  slot2Text: { color: '#fff', fontSize: 20, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  slot2Ph: { color: 'rgba(255,255,255,0.25)', fontSize: 15 },
+  slot2Eq: { color: '#fff', fontSize: 20, fontWeight: '900' },
+  calcStep: { color: 'rgba(255,255,255,0.75)', fontSize: 12, textAlign: 'center' },
+  resRow2: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 6, paddingTop: 2 },
+  ansTag: { position: 'absolute', bottom: 1, color: GOLD, fontSize: 7.5, fontWeight: '900', letterSpacing: 0.3 },
+  ansTagOut: { color: GOLD, fontSize: 8, fontWeight: '900', textAlign: 'center', marginTop: 2 },
+  ansBox: { minWidth: 120, height: 46, paddingHorizontal: 10, borderRadius: 12, borderWidth: 2, borderColor: GOLD, backgroundColor: 'rgba(0,0,0,0.4)', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ansBoxWin: { borderColor: GREEN },
+  ansLabel: { color: GOLD, fontSize: 9, fontWeight: '900', width: 50, lineHeight: 11 },
+  ansVal: { color: '#fff', fontSize: 22, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  ansGap: { color: GOLD, fontSize: 11.5, fontWeight: '900' },
   calcLine: {
     flexDirection: 'row',
     alignItems: 'center',
