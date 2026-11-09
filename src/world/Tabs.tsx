@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { showMenu, useSafety } from '../lib/safety';
 import { isFresh, shortTime, timeAgo, unreadOf } from './data';
 import { tap, useMeetThread, useWorld } from './store';
@@ -276,6 +277,7 @@ export function WorldThread({ id, onBack }: { id: string; onBack: () => void }) 
   const match = w.matchWith(id);
   const { msgs, ready } = useMeetThread(match?.id ?? null);
   const [draft, setDraft] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const open = match?.state === 'connected';
   const markRead = w.markRead;
@@ -366,7 +368,11 @@ export function WorldThread({ id, onBack }: { id: string; onBack: () => void }) 
       />
       {open ? (
         <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          {/* 😊 à gauche, le texte, puis l'envoi à droite */}
           <View style={styles.input}>
+            <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} style={{ marginRight: 8 }} accessibilityLabel="Émojis">
+              <Ionicons name="happy-outline" size={21} color={colors.textDim} />
+            </Pressable>
             <TextInput
               value={draft}
               onChangeText={setDraft}
@@ -378,10 +384,19 @@ export function WorldThread({ id, onBack }: { id: string; onBack: () => void }) 
               returnKeyType="send"
               maxLength={1000}
             />
-            <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
-              <Ionicons name="happy-outline" size={21} color={colors.textDim} />
-            </Pressable>
           </View>
+          <EmojiSheet
+            open={emojiOpen}
+            draft={draft}
+            gold={colors.gold}
+            onClose={() => setEmojiOpen(false)}
+            onPick={(e) => setDraft((d) => (d + e).slice(0, 1000))}
+            onBack={() => setDraft((d) => dropLast(d))}
+            onSend={() => {
+              void send();
+              setEmojiOpen(false);
+            }}
+          />
           <Pressable onPress={() => void send()}>
             <LinearGradient colors={goldGradient} style={[styles.send, sending && { opacity: 0.6 }]}>
               <Ionicons name="send" size={16} color="#1D1405" />

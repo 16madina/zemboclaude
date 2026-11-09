@@ -36,6 +36,11 @@ import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 import { Avatar } from '../lib/profiles';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
+import { AwayBadge } from '../games/presence';
+import { throwImage } from '../table/ThrowFx';
+import { ThrowSheet, useTalkAbsences } from './TalkExtras';
 
 // Micro Ouvert en vrai : l'hôte anime, jusqu'à 4 vraies personnes montent sur scène avec leur caméra.
 // Les invités arrivent micro coupé ; ils lèvent la main et l'hôte leur donne la parole.
@@ -130,6 +135,43 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   const send = (t: string) => {
     if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => {});
   };
+
+  // ── partager le live (amis, réseaux, signaler) ──
+  const [shareOpen, setShareOpen] = useState(false);
+
+  // ── lancers (œuf, âne, couronne…) sur l'hôte ou les invités, comme à la Table ──
+  const throws = useGameThrows(room, me, pseudo);
+  const [throwTo, setThrowTo] = useState<{ uid: string; name: string } | null>(null);
+  const [throwPick, setThrowPick] = useState(false);
+  const hostTile = useRef<React.ComponentRef<typeof View>>(null);
+  const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
+  const tileRef = (uid: string) => (r: React.ComponentRef<typeof View> | null) => {
+    if (r) tiles.current.set(uid, r);
+    else tiles.current.delete(uid);
+  };
+  const tileOf = (uid: string) => (uid === stage.hostUid ? hostTile.current : tiles.current.get(uid));
+  const openThrow = (uid: string | undefined, name: string | null) => {
+    if (!uid || uid === me) return;
+    tap();
+    setThrowTo({ uid, name: name ?? 'Invité' });
+  };
+  // ceux sur qui on peut lancer : l'hôte et les invités sur scène (pas moi)
+  const throwTargets = [
+    { id: stage.hostUid, uid: stage.hostUid, name: hostName, photo: '', real: true },
+    ...guests.filter((g) => g.uid && g.name).map((g) => ({ id: g.uid, uid: g.uid, name: g.name!, photo: '', real: true })),
+  ].filter((t) => t.uid && t.uid !== me);
+
+  // ── absences sur scène (appel, mise à jour) : place gardée 2 min ──
+  const awayEnds = useTalkAbsences({
+    isHost,
+    room,
+    hostUid: stage.hostUid,
+    media,
+    people: guests.filter((g) => g.uid && g.name).map((g) => ({ id: g.uid, name: g.name! })),
+    onStage: role === 'guest',
+    say: send,
+    remove: (uid) => void stage.remove(uid).catch(() => {}),
+  });
 
   // les annonces (arrivées sur scène) en message éphémère
   const prev = useRef<string[] | null>(null);
@@ -227,6 +269,8 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
           </View>
         )}
         <LinearGradient colors={['rgba(8,5,12,0.6)', 'transparent', 'transparent', 'rgba(8,5,12,0.85)']} locations={[0, 0.2, 0.7, 1]} style={StyleSheet.absoluteFill} />
+        {/* le visage de l'hôte : là où arrivent les objets lancés */}
+        <View ref={hostTile} style={{ position: 'absolute', left: '30%', right: '30%', top: '18%', height: '40%' }} pointerEvents="none" />
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={(e) => {
@@ -311,13 +355,17 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
           return (
             <Pressable
               key={g.slot}
+              ref={tileRef(g.uid)}
               onPress={() => {
                 tap();
                 if (role === 'host') {
                   if (g.hand) giveFloor(g.uid, g.name);
                   else run(stage.toggleMute(g.uid)); // couper / rendre la parole
                 } else if (g.me) toggleMyHand();
+                else openThrow(g.uid, g.name); // toucher un invité : lui lancer quelque chose
               }}
+              // l'hôte : appui long pour lancer (le toucher sert à donner ou couper la parole)
+              onLongPress={role === 'host' ? () => openThrow(g.uid, g.name) : undefined}
               style={[styles.tile, { width: tileW }, g.hand ? styles.tileHand : g.speaking && g.mic ? styles.tileSpeak : null]}
             >
               {cam ? (
@@ -332,6 +380,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
                 <Text style={styles.slotNumText}>{g.slot}</Text>
               </View>
               {g.hand && <Hand />}
+              {!!awayEnds[g.uid] && !g.me && <AwayBadge endsAt={awayEnds[g.uid]} compact />}
               <View style={styles.tileFoot}>
                 <Ionicons name={g.mic ? 'mic' : 'mic-off'} size={10} color={g.mic ? colors.gold : '#F07167'} />
                 <Text style={styles.tileName} numberOfLines={1}>
@@ -350,7 +399,8 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
 
       {/* colonne droite */}
       <View style={[styles.actions, { top: T + 96 }]}>
-        <SideAction icon="arrow-redo" label="Partager" onPress={() => setSheet('invite')} />
+        <SideAction icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
+        {throwTargets.length > 0 && <SideAction icon="ellipse" image={throwImage('tomato')} label="Lancer" onPress={() => setThrowPick(true)} />}
         {role === 'viewer' && (
           <SideAction
             icon="hand-right"
@@ -414,7 +464,19 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
       </KeyboardAvoidingView>
 
       {fly.layer}
+      <GameThrowLayer events={throws.events} tileOf={tileOf} />
       <Toast text={toast.text} top={T + 96} />
+      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
+      <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(uid, kind) => throws.throwAt(uid, kind)} gold={colors.gold} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={room}
+        hostUid={stage.hostUid || (isHost ? me : '')}
+        hostPseudo={hostName}
+        title="Micro Ouvert"
+        gold={colors.gold}
+      />
 
       {/* demandes de parole et de montée (hôte) */}
       <Sheet

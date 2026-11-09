@@ -104,7 +104,7 @@ export function LiveShareSheet({
           </ScrollView>
 
           {/* 3. petits boutons : signaler, bloquer */}
-          {!mine && (
+          {!mine && !!hostUid && (
             <>
               <View style={styles.sep} />
               <View style={styles.smallRow}>

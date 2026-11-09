@@ -29,6 +29,11 @@ import {
 } from './LiveKit';
 import { useSession } from '../lib/session';
 import { MicroReal } from './MicroOuvertReal';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
+import { throwImage } from '../table/ThrowFx';
+import { auth } from '../lib/firebase';
+import { ThrowSheet } from './TalkExtras';
 import type { TalkConfig } from '../live/onair';
 
 // Micro Ouvert : Deena anime, jusqu'à 4 invités montent sur scène (repris de zembolounge)
@@ -108,6 +113,29 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
   const [sheet, setSheet] = useState<'requests' | 'invite' | 'react' | 'gifts' | 'more' | 'places' | 'rise' | null>(null);
 
   const hands = useMemo(() => guests.filter((g) => g.name && g.hand), [guests]);
+
+  // partager le live (amis, réseaux) ; lancers sur l'hôte ou les invités (démonstration : sur mon écran)
+  const [shareOpen, setShareOpen] = useState(false);
+  const throws = useGameThrows(null, auth.currentUser?.uid ?? 'me', undefined);
+  const [throwTo, setThrowTo] = useState<{ uid: string; name: string } | null>(null);
+  const [throwPick, setThrowPick] = useState(false);
+  const hostTile = useRef<React.ComponentRef<typeof View>>(null);
+  const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
+  const tileRef = (id: string) => (r: React.ComponentRef<typeof View> | null) => {
+    if (r) tiles.current.set(id, r);
+    else tiles.current.delete(id);
+  };
+  const openThrow = (id: string, name: string) => {
+    tap();
+    setThrowTo({ uid: id, name });
+  };
+  const hostLabel = host?.name ?? 'Deena';
+  const throwTargets = [
+    ...(role === 'host' ? [] : [{ id: 'host', uid: 'host', name: hostLabel, photo: host?.photo ?? faceOf(hostLabel, 200) }]),
+    ...guests
+      .filter((g) => g.name && !(role === 'guest' && g.slot === ME_SLOT))
+      .map((g) => ({ id: `g${g.slot}`, uid: `g${g.slot}`, name: g.name!, photo: faceOf(g.name!, 200) })),
+  ];
   const freeSlots = guests.filter((g) => !g.name).length;
 
   useEffect(() => {
@@ -200,6 +228,8 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
       <View style={{ position: 'absolute', top: T + 88, left: 0, right: 0, height: stageH }}>
         <Image source={HOST} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" />
         <LinearGradient colors={['rgba(8,5,12,0.6)', 'transparent', 'transparent', 'rgba(8,5,12,0.85)']} locations={[0, 0.2, 0.7, 1]} style={StyleSheet.absoluteFill} />
+        {/* le visage de l'hôte : là où arrivent les objets lancés */}
+        <View ref={hostTile} style={{ position: 'absolute', left: '30%', right: '30%', top: '18%', height: '40%' }} pointerEvents="none" />
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={(e) => {
@@ -296,10 +326,12 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
           return (
             <Pressable
               key={g.slot}
+              ref={tileRef(`g${g.slot}`)}
               onPress={() => {
                 tap();
                 if (role === 'host' && g.hand) giveFloor(g.slot);
                 else if (isMe) toggleMyHand();
+                else openThrow(`g${g.slot}`, g.name!); // toucher un invité : lui lancer quelque chose
               }}
               style={[styles.tile, { width: tileW }, g.hand ? styles.tileHand : g.speaking && g.mic ? styles.tileSpeak : null]}
             >
@@ -329,7 +361,8 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
       {!quiet && (
       <>
       <View style={[styles.actions, { top: T + 96 }]}>
-        <SideAction icon="arrow-redo" label="Partager" onPress={() => setSheet('invite')} />
+        <SideAction icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
+        {throwTargets.length > 0 && <SideAction icon="ellipse" image={throwImage('tomato')} label="Lancer" onPress={() => setThrowPick(true)} />}
         {/* demander à monter / à parler directement, sans passer par le menu */}
         {role === 'viewer' && (
           <SideAction
@@ -393,6 +426,18 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
       )}
 
       {fly.layer}
+      <GameThrowLayer events={throws.events} tileOf={(id) => (id === 'host' ? hostTile.current : tiles.current.get(id))} />
+      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(id, kind) => throws.throwAt(id, kind)} />
+      <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(id, kind) => throws.throwAt(id, kind)} gold={colors.gold} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={null}
+        hostUid={auth.currentUser?.uid ?? ''}
+        hostPseudo={hostLabel}
+        title="Micro Ouvert"
+        gold={colors.gold}
+      />
       <Toast text={toast.text} top={T + 96} />
 
       {/* demandes de parole (hôte) */}

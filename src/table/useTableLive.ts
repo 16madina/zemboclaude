@@ -55,6 +55,8 @@ export type TableLive = {
   /** une personne assise lève (ou baisse) la main */
   raiseHand?: () => void;
   myHand?: boolean;
+  /** personnes assises absentes (appel, app fermée) : uid → heure (sur mon téléphone) où leur place sera perdue */
+  awayEnds?: Record<string, number>;
 };
 
 // Un live autour d'une table : qui parle, micros, demandes pour monter, chat

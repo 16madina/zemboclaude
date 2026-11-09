@@ -41,6 +41,12 @@ import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
+import { AwayBadge } from '../games/presence';
+import { throwImage } from '../table/ThrowFx';
+import { ThrowSheet, useTalkAbsences } from './TalkExtras';
 
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
 // L'hôte accepte les demandes et lance les passages ; le décompte, le chrono, la mélodie et les paroles
@@ -161,6 +167,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const performerCam = perf ? (imOnStage ? media.cameraOf('me') : media.cameraOf(perf.uid)) : null;
   const hostCam = isHost ? media.cameraOf('me') : media.cameraOf(stage.hostUid);
   const bigCam = perf ? performerCam : hostCam;
+  // la personne en grand (au mic, ou l'hôte entre deux passages)
+  const bigUid = perf ? perf.uid : stage.hostUid;
 
   // ── mélodie du passage, jouée chez chacun ──
   const zemboFile = perf && !perf.soundUrl ? melodyFile(perf.melody, perf.duration as 1 | 3) : undefined;
@@ -219,6 +227,33 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
     say(t);
     setDraft('');
   };
+  // partager le live (amis, réseaux, signaler) et choisir des émojis pour le chat
+  const [shareOpen, setShareOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+
+  // ── lancers (œuf, âne, couronne…) sur la personne au mic ou l'hôte, comme à la Table ──
+  const throws = useGameThrows(room, me, pseudo);
+  const [throwTo, setThrowTo] = useState<{ uid: string; name: string } | null>(null);
+  const bigTile = useRef<React.ComponentRef<typeof View>>(null);
+  const pipTile = useRef<React.ComponentRef<typeof View>>(null);
+  const tileOf = (uid: string) => (uid === bigUid ? bigTile.current : uid === stage.hostUid ? pipTile.current : null);
+  const openThrow = (uid: string | undefined, name: string) => {
+    if (!uid || uid === me) return;
+    tap();
+    setThrowTo({ uid, name });
+  };
+
+  // ── absences sur scène (appel, mise à jour) : place gardée 2 min ──
+  const awayEnds = useTalkAbsences({
+    isHost,
+    room,
+    hostUid: stage.hostUid,
+    media,
+    people: stage.stage.filter((u) => !!u && u !== stage.hostUid).map((u) => ({ id: u, name: stage.names[u] || 'Invité' })),
+    onStage: stage.role === 'stage',
+    say,
+    remove: (uid) => void stage.remove(uid).catch(() => {}),
+  });
 
   // ── file d'attente et demandes, en « places » pour les panneaux ──
   const toSlot = (q: QueueSlot | Perf | (QueueSlot & { pseudo: string }), uid: string): Slot => ({
@@ -349,6 +384,10 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           )}
         </>
       )}
+      {/* le visage de la personne en grand : là où arrivent les objets lancés */}
+      <View ref={bigTile} style={bigTileStyle} pointerEvents="none">
+        {!!awayEnds[bigUid] && bigUid !== me && <AwayBadge endsAt={awayEnds[bigUid]} />}
+      </View>
       <LinearGradient colors={['rgba(0,0,0,0.75)', 'rgba(0,0,0,0.05)']} style={[styles.shade, { top: 0, height: 260 }]} />
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.92)']} style={[styles.shade, { bottom: 0, height: 420 }]} />
       {/* micro de studio Zembo devant la personne au mic (vu par tout le monde) */}
@@ -434,7 +473,10 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
               {perf ? `🎤 SUR SCÈNE${kindOf(perf.kind) ? ` · ${kindOf(perf.kind)!.label.toUpperCase()}` : ''}` : '✨ SCÈNE OUVERTE'}
             </Text>
           </View>
-          <Text style={styles.perfName}>{perfName}</Text>
+          {/* toucher la personne au mic : lui lancer quelque chose */}
+          <Text style={styles.perfName} onPress={() => openThrow(bigUid, perfName)}>
+            {perfName}
+          </Text>
           <Text style={styles.perfTitle} numberOfLines={2}>
             {perf ? perf.title : isHost ? 'Reprends le mic, ou accepte une demande pour faire monter quelqu’un' : 'Demande le mic pour passer sur scène'}
           </Text>
@@ -526,7 +568,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
       {/* vignette de l'hôte pendant un passage */}
       {perf && perf.uid !== stage.hostUid && (
-        <View style={[styles.pip, { top: T + 196, overflow: 'hidden' }]} pointerEvents="none">
+        <Pressable ref={pipTile} style={[styles.pip, { top: T + 196, overflow: 'hidden' }]} onPress={() => openThrow(stage.hostUid, hostName)}>
           {hostCam ? (
             <View style={[styles.pipImg, { overflow: 'hidden' }]}>
               <CameraFeed trackRef={hostCam} mirror={isHost} style={StyleSheet.absoluteFill} />
@@ -542,7 +584,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
             👑 {hostName}
           </Text>
           <Text style={styles.pipRole}>Hôte</Text>
-        </View>
+        </Pressable>
       )}
 
       {/* paroles préparées, façon karaoké, pour tout le monde */}
@@ -554,7 +596,20 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
       {/* colonne d'actions */}
       <View style={[styles.actions, { bottom: insets.bottom + 76 }]}>
-        <Action icon="arrow-redo" label="Partager" onPress={() => setSheet('share')} />
+        <Action icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
+        {/* lancer quelque chose sur la personne au mic (ou sur l'hôte quand c'est moi au mic) */}
+        {(bigUid !== me || (perf && perf.uid === me && stage.hostUid !== me)) && (
+          <Pressable
+            onPress={() => (bigUid !== me ? openThrow(bigUid, perfName) : openThrow(stage.hostUid, hostName))}
+            style={styles.actionItem}
+            accessibilityLabel="Lancer"
+          >
+            <View style={throwBtnStyle}>
+              <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
+            </View>
+            <Text style={styles.actionLabel}>Lancer</Text>
+          </Pressable>
+        )}
         {isHost ? (
           <Action
             icon={myMic ? 'mic' : 'mic-off'}
@@ -638,6 +693,16 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         {chatAccess.canChat ? (
           <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
             <View style={styles.input}>
+              <Pressable
+                onPress={() => {
+                  input.current?.blur();
+                  setEmojiOpen(true);
+                }}
+                hitSlop={6}
+                accessibilityLabel="Émojis"
+              >
+                <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
+              </Pressable>
               <TextInput
                 ref={input}
                 value={draft}
@@ -650,15 +715,15 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
                 selectionColor={colors.gold}
                 maxLength={200}
               />
-              <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
-                <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
-              </Pressable>
+              {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
+              {!!draft.trim() && (
+                <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                  <LinearGradient colors={goldGradient} style={styles.sendIn}>
+                    <Ionicons name="send" size={14} color="#1D1405" />
+                  </LinearGradient>
+                </Pressable>
+              )}
             </View>
-            <Pressable onPress={send}>
-              <LinearGradient colors={goldGradient} style={styles.send}>
-                <Ionicons name="send" size={15} color="#1D1405" />
-              </LinearGradient>
-            </Pressable>
           </View>
         ) : (
           <Text style={[chatClosedStyle, { paddingBottom: Math.max(insets.bottom, 10) }]}>{chatAccess.note}</Text>
@@ -666,6 +731,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       </KeyboardAvoidingView>
 
       {giftFly && <GiftFly key={giftFly} emoji={giftFly} />}
+      <GameThrowLayer events={throws.events} tileOf={tileOf} />
 
       {/* fin de passage */}
       {thanks && (
@@ -741,6 +807,28 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         </FadeIn>
       )}
 
+      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={room}
+        hostUid={stage.hostUid || (isHost ? me : '')}
+        hostPseudo={hostName}
+        title="Mic d’Or Thérapie"
+        gold={colors.gold}
+      />
+      <EmojiSheet
+        open={emojiOpen}
+        draft={draft}
+        gold={colors.gold}
+        onClose={() => setEmojiOpen(false)}
+        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
+        onBack={() => setDraft((d) => dropLast(d))}
+        onSend={() => {
+          send();
+          setEmojiOpen(false);
+        }}
+      />
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
       <InviteSheet room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à ton Mic d’Or Thérapie" />
       <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />
@@ -857,6 +945,19 @@ const endStyles = StyleSheet.create({
   btn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: colors.bg, fontWeight: '800', fontSize: 15 },
 });
+
+/** zone du visage de la personne en grand (cible des lancers, badge « Absent ») */
+const bigTileStyle = { position: 'absolute' as const, left: '25%' as const, right: '25%' as const, top: '22%' as const, height: 200, borderRadius: 20, overflow: 'hidden' as const };
+const throwBtnStyle = {
+  width: 44,
+  height: 44,
+  borderRadius: 22,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+  backgroundColor: 'rgba(0,0,0,0.45)',
+  borderWidth: 1,
+  borderColor: 'rgba(243,194,74,0.6)',
+};
 
 const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingTop: 8 };
 

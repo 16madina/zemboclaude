@@ -6,8 +6,6 @@ import {
   FlatList,
   Modal,
   PanResponder,
-  Pressable,
-  Share,
   StyleSheet,
   Text,
   View,
@@ -17,9 +15,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
 import { auth, db } from '../lib/firebase';
 import { TableRoom } from '../table/TableScreen';
@@ -28,17 +25,15 @@ import { SlamReal } from '../talk/SlamReal';
 import { MotDor } from '../games/MotDor';
 import { LettresDor } from '../games/LettresDor';
 import { DemoPreview, DemoScene } from './DemoLive';
-import { Initial, Viewer } from './LiveViewer';
+import { Viewer } from './LiveViewer';
 import type { OnAirLive } from './onair';
-import { showMenu, useHidden, useSafety } from '../lib/safety';
+import { useHidden, useSafety } from '../lib/safety';
 import { Avatar } from '../lib/profiles';
 
 // L'univers des lives, comme sur TikTok : une fois dans un live,
 // - on glisse vers le haut pour passer au live suivant (vers le bas pour revenir au précédent) ;
 // - on glisse de gauche à droite pour ressortir dans le fil.
 // Seul le live à l'écran est vraiment ouvert ; ses voisins sont déjà préparés en aperçu.
-
-const GAME_FORMATS: string[] = ['lettres', 'motdor'];
 
 export function LiveSwiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number | null; onClose: () => void }) {
   return (
@@ -84,19 +79,7 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // Barre en bas à droite de chaque live, comme sur les vidéos de l'accueil (pas pour l'hôte).
-  // Les jeux (Lettres d'Or, Mot d'Or) ont leur propre flèche « Partager » dans la barre du bas : pas de barre ici. : partager le live, et « ••• » pour signaler le live
-  // (il arrive dans le panneau admin) ou bloquer l'hôte (son live disparaît tout de suite).
-  // L'arrêt d'un live se fait depuis le panneau admin.
-  const insets = useSafeAreaInsets();
-  const reportLive = () => {
-    if (!cur) return;
-    const who = cur.pseudo || cur.name || 'ce membre';
-    showMenu(`Live de @${who}`, [
-      { label: 'Signaler ce live', onPress: () => safety.report({ type: 'live', ref: cur.room, uid: cur.uid, pseudo: cur.pseudo }) },
-      { label: `Bloquer @${who}`, destructive: true, onPress: () => safety.block(cur.uid, who) },
-    ]);
-  };
+  // Partager, signaler, bloquer : la flèche « Partager » de la barre du bas de chaque live (LiveShareSheet).
 
   // ── glisser de gauche à droite : le live suit le doigt, puis on ressort dans le fil ──
   const x = useRef(new Animated.Value(0)).current;
@@ -151,24 +134,6 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
           )}
         />
       </Animated.View>
-      {cur && !cur.demo && !GAME_FORMATS.includes(cur.format) && auth.currentUser && cur.uid !== auth.currentUser.uid && (
-        <View style={[styles.rail, { bottom: insets.bottom + 74 }]} pointerEvents="box-none">
-          <Pressable
-            onPress={() =>
-              void Share.share({ message: `Viens voir le live de @${cur.pseudo || cur.name || 'Zembo'} sur Zembo 🎥 https://zembo-claude.web.app` }).catch(() => {})
-            }
-            hitSlop={6}
-            style={styles.railBtn}
-            accessibilityLabel="Partager le live"
-          >
-            <Ionicons name="arrow-redo" size={20} color="#fff" />
-          </Pressable>
-          <Text style={styles.railText}>Partager</Text>
-          <Pressable onPress={reportLive} hitSlop={6} style={[styles.railBtn, { marginTop: 10 }]} accessibilityLabel="Signaler ou bloquer">
-            <Ionicons name="ellipsis-horizontal" size={20} color="#fff" />
-          </Pressable>
-        </View>
-      )}
     </View>
   );
 }

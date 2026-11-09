@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { EMOJIS, REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
+import { REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
 import { ThrowFx, useThrowHaptics } from './ThrowFx';
 import { showMenu, useSafety } from '../lib/safety';
 import { seatPoints, tableGeom } from './layout';
@@ -34,6 +34,8 @@ import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 
 // Affiché par-dessus l'app, avec une glissade depuis le bas
 export function TableScreen({ config, onClose }: { config: TableConfig | null; onClose: () => void }) {
@@ -169,6 +171,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
             muted={live.isMuted(s)}
             camera={live.camera?.(s) ?? null}
             hit={[...live.throws].reverse().find((e) => e.n === s.n)?.id}
+            away={s.uid ? live.awayEnds?.[s.uid] : undefined}
             onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat())}
             onMic={() => (host || s.you ? live.toggleMute(s.n) : setMenuSeat(s.n))}
           />
@@ -269,6 +272,9 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  // partager le live : mes amis, les réseaux, signaler / bloquer
+  const [shareOpen, setShareOpen] = useState(false);
+  const hostSeat = live.seats.find((x) => x.host);
   // pendant la saisie : seul le champ remonte avec le clavier
   const kbOpen = useKeyboardOpen();
   const [floats, setFloats] = useState<{ id: number; e: string; x: number }[]>([]);
@@ -304,19 +310,28 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
         ))}
       </View>
 
-      {emojiOpen && (
-        <View style={styles.emojiBox}>
-          {EMOJIS.map((e) => (
-            <Pressable key={e} onPress={() => setDraft((d) => d + e)} style={{ padding: 5 }}>
-              <Text style={{ fontSize: 22 }}>{e}</Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
+      <EmojiSheet
+        open={emojiOpen}
+        draft={draft}
+        gold={colors.gold}
+        onClose={() => setEmojiOpen(false)}
+        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
+        onBack={() => setDraft((d) => dropLast(d))}
+        onSend={send}
+      />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={live.real ? (live.room ?? null) : null}
+        hostUid={hostSeat?.uid ?? ''}
+        hostPseudo={hostSeat?.name ?? ''}
+        title="Zembo Table"
+        gold={colors.gold}
+      />
 
       <View style={[styles.inputRow, { paddingBottom: insets.bottom + 6 }]}>
         <View style={styles.inputBox}>
-          <Pressable onPress={() => setEmojiOpen((v) => !v)} hitSlop={6} style={styles.inputIcon}>
+          <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} style={styles.inputIcon} accessibilityLabel="Émojis">
             <Ionicons name="happy-outline" size={20} color="rgba(255,255,255,0.75)" />
           </Pressable>
           <TextInput
@@ -347,6 +362,14 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
           <Pressable onPress={react} style={styles.roundBtn}>
             <View style={[styles.roundFill, styles.roundDark]}>
               <Ionicons name="heart" size={20} color={colors.gold} />
+            </View>
+          </Pressable>
+        )}
+        {/* partager le live : mes amis, Facebook, WhatsApp… et signaler */}
+        {!kbOpen && (
+          <Pressable onPress={() => setShareOpen(true)} style={styles.roundBtn} accessibilityLabel="Partager le live">
+            <View style={[styles.roundFill, styles.roundDark]}>
+              <Ionicons name="arrow-redo" size={20} color={colors.gold} />
             </View>
           </Pressable>
         )}

@@ -1684,7 +1684,17 @@ function Game({
         <KeyboardAvoidingView behavior="position">
           <View style={[styles.bottomBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
             <View style={styles.comment}>
-              <Ionicons name="chatbubble-outline" size={18} color="rgba(255,255,255,0.85)" />
+              {/* 😊 à gauche (les émojis), le texte, puis l'envoi à droite */}
+              <Pressable
+                onPress={() => {
+                  inputRef.current?.blur();
+                  setEmojiOpen(true);
+                }}
+                hitSlop={6}
+                accessibilityLabel="Émojis"
+              >
+                <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
+              </Pressable>
               <TextInput
                 ref={inputRef}
                 value={draft}
@@ -1696,16 +1706,6 @@ function Game({
                 returnKeyType="send"
                 selectionColor={GOLD}
               />
-              <Pressable
-                onPress={() => {
-                  inputRef.current?.blur();
-                  setEmojiOpen(true);
-                }}
-                hitSlop={6}
-                accessibilityLabel="Émojis"
-              >
-                <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
-              </Pressable>
               {!!draft.trim() && (
                 <Pressable onPress={sendComment} hitSlop={6} style={styles.sendBtn}>
                   <Ionicons name="send" size={15} color={INK} />

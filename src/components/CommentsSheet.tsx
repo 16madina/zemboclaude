@@ -17,6 +17,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { formatCount } from '../utils/format';
 import { avatar, commentsFor, type Comment, type Post } from '../data/feed';
 import { useSession } from '../lib/session';
@@ -34,6 +35,7 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
   const [items, setItems] = useState<Comment[]>([]);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [text, setText] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const { user, profile, guest, requireAuth } = useSession();
   const real = !!post?.uid;
@@ -188,7 +190,11 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
             </View>
             <View style={styles.inputRow}>
               <Image source={real ? ME_AVATAR : avatar(32)} style={styles.meAvatar} />
+              {/* 😊 à gauche, le texte, puis l'envoi à droite */}
               <View style={styles.inputBox}>
+                <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} style={{ marginRight: 8 }} accessibilityLabel="Émojis">
+                  <Ionicons name="happy-outline" size={22} color={colors.textDim} />
+                </Pressable>
                 <TextInput
                   value={text}
                   onChangeText={(t) => setText(t.slice(0, 500))}
@@ -198,17 +204,24 @@ export function CommentsSheet({ post, onClose }: { post: Post | null; onClose: (
                   onSubmitEditing={send}
                   returnKeyType="send"
                 />
-                {text.trim() ? (
-                  <Pressable onPress={send} style={[styles.sendBtn, sending && { opacity: 0.5 }]} disabled={sending}>
+                {!!text.trim() && (
+                  <Pressable onPress={send} style={[styles.sendBtn, sending && { opacity: 0.5 }]} disabled={sending} accessibilityLabel="Envoyer">
                     {sending ? <ActivityIndicator size="small" color={colors.bg} /> : <Ionicons name="arrow-up" size={18} color={colors.bg} />}
                   </Pressable>
-                ) : (
-                  <View style={styles.inputIcons}>
-                    <Ionicons name="at" size={22} color={colors.textDim} />
-                    <Ionicons name="happy-outline" size={22} color={colors.textDim} />
-                  </View>
                 )}
               </View>
+              <EmojiSheet
+                open={emojiOpen}
+                draft={text}
+                gold={colors.gold}
+                onClose={() => setEmojiOpen(false)}
+                onPick={(e) => setText((t) => (t + e).slice(0, 500))}
+                onBack={() => setText((t) => dropLast(t))}
+                onSend={() => {
+                  void send();
+                  setEmojiOpen(false);
+                }}
+              />
             </View>
           </View>
         </View>
@@ -261,12 +274,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.surface2,
     borderRadius: 22,
-    paddingLeft: 14,
+    paddingLeft: 12,
     paddingRight: 6,
     height: 42,
   },
   input: { flex: 1, color: colors.text, fontSize: 15 },
-  inputIcons: { flexDirection: 'row', gap: 12, paddingRight: 6 },
   sendBtn: {
     width: 32,
     height: 32,

@@ -9,6 +9,8 @@ import { auth, db } from '../lib/firebase';
 import { now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { TableLive } from './useTableLive';
 import { useSendSeatInvites } from '../games/GameSetup';
+import { useMoves } from '../games/gameSync';
+import { awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from '../games/presence';
 
 const SHIRTS = ['#8C6A2E', '#5B2335', '#2F4A3A', '#B9B2A4', '#7A3B1E', '#2C3A55', '#4B3B63', '#6E5A2A'];
 
@@ -150,6 +152,51 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHost, stage.requests, invited]);
+  // ── une personne assise s'absente (appel, app fermée) : bulle « Absent », sa place l'attend 2 min ──
+  const absences = useAbsences({
+    active: isHost && !!room,
+    players: stage.stage.filter(Boolean).map((uid) => ({ id: uid, name: stage.names[uid] || 'Invité', real: true })),
+    present: media.status === 'on' ? (id) => media.present(id) ?? true : null,
+    onAway: (p) => post({ name: p.name, text: 's’est absenté. Sa place l’attend 2 minutes 📵', system: true }),
+    onBack: (p) => post({ name: p.name, text: 'est de retour ✅', system: true }),
+    onGone: (p) => {
+      stage.remove(p.id).catch(() => {});
+      post({ name: p.name, text: 'n’est pas revenu à temps : sa place est libérée ⏱️', system: true });
+    },
+  });
+  // son téléphone prévient l'hôte quand il quitte l'app et quand il revient
+  useMoves(isHost ? room : null, (m) => {
+    if (typeof m.away === 'boolean') absences.flag(m.uid, m.away);
+  });
+  useAwaySignal(isHost ? null : room, stage.role === 'stage');
+  useEffect(
+    () => () => {
+      if (!isHost) forgetSeat();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  // l'hôte dit à toute la table qui est absent (par la vidéo du live), toutes les 5 s et à chaque changement
+  const awayKey = Object.keys(absences.away).sort().join(',');
+  useEffect(() => {
+    if (!isHost || media.status !== 'on') return;
+    const tell = () => media.sendData('away', awayForShare(absences.away));
+    tell();
+    const t = setInterval(tell, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, media.status, awayKey]);
+  const [awayShared, setAwayShared] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (isHost || media.status !== 'on') return;
+    return media.subscribeData('away', (data, from) => {
+      if (from !== stage.hostUid || !data || typeof data !== 'object') return;
+      setAwayShared(awayEndsFromShare(data as Record<string, number>, Date.now()));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, media.status, stage.hostUid]);
+  const awayEnds = isHost ? awayEndsLocal(absences.away) : awayShared;
+
   const ended = !isHost && onAirNow === null;
   const status = !room
     ? 'Connecte-toi pour rejoindre la table.'
@@ -251,6 +298,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
       stage.raiseHand(!stage.hands.includes(me)).catch(() => {});
     },
     myHand: stage.hands.includes(me),
+    awayEnds,
     ended,
     status,
   };

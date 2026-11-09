@@ -9,6 +9,7 @@ import type { Projected } from './layout';
 import { CameraFeed, type TrackRef } from '../live/media';
 import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
+import { AwayBadge } from '../games/presence';
 
 type Props = {
   seat: Seat;
@@ -23,13 +24,15 @@ type Props = {
   /** toucher la main levée (l'hôte donne la parole) */
   /** change à chaque lancer reçu : la bulle tremble à l'impact */
   hit?: string;
+  /** la personne s'est absentée : heure (sur mon téléphone) où sa place sera perdue */
+  away?: number;
 };
 
 // Bulle vidéo d'une personne, posée sur sa tête en 3D : sa caméra en direct (live réel) ou sa photo
 /** Taille d'une bulle à l'écran */
 export const seatSize = (base: number) => Math.max(40, Math.min(78, base));
 
-export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera, hit }: Props) {
+export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera, hit, away }: Props) {
   const size = seatSize(base * p.scale);
   const pulse = useRef(new Animated.Value(0)).current;
   const shake = useRef(new Animated.Value(0)).current;
@@ -92,6 +95,11 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
               <Image source={seat.photo ?? photoUrl(seat.name)} style={{ width: size - 5, height: size - 5, borderRadius: (size - 5) / 2 }} />
             )}
             {speaking && <TalkBars />}
+            {!!away && !seat.you && (
+              <View style={{ position: 'absolute', left: 2.5, top: 2.5, width: size - 5, height: size - 5, borderRadius: (size - 5) / 2, overflow: 'hidden' }} pointerEvents="none">
+                <AwayBadge endsAt={away} compact />
+              </View>
+            )}
           </LinearGradient>
         ) : (
           <View style={[styles.empty, { width: size, height: size, borderRadius: size / 2 }]}>

@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { Initial } from '../components/Initial';
+import { EmojiSheet, dropLast } from './EmojiSheet';
 import { colors, goldGradient, textShadow } from '../theme';
 import { formatCount } from '../utils/format';
 import { useSession } from '../lib/session';
@@ -66,6 +67,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
   const others = cams.filter((c) => c !== main).slice(0, 4);
 
   const [text, setText] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const kbOpen = useKeyboardOpen();
   const [floaters, setFloaters] = useState<{ id: number; drift: number; color: string }[]>([]);
   const listRef = useRef<FlatList<LiveChatMsg>>(null);
@@ -214,7 +216,11 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
           )}
         />
         <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
+          {/* 😊 à gauche, le texte, puis l'envoi à droite */}
           <View style={styles.inputBox}>
+            <Pressable onPress={() => setEmojiOpen(true)} disabled={!user || ended} hitSlop={6} accessibilityLabel="Émojis">
+              <Ionicons name="happy-outline" size={20} color="rgba(255,255,255,0.8)" />
+            </Pressable>
             <TextInput
               value={text}
               onChangeText={setText}
@@ -226,7 +232,26 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
               returnKeyType="send"
               maxLength={200}
             />
+            {!!text.trim() && (
+              <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                <LinearGradient colors={goldGradient} style={styles.sendBtn}>
+                  <Ionicons name="send" size={14} color={colors.bg} />
+                </LinearGradient>
+              </Pressable>
+            )}
           </View>
+          <EmojiSheet
+            open={emojiOpen}
+            draft={text}
+            gold={colors.gold}
+            onClose={() => setEmojiOpen(false)}
+            onPick={(e) => setText((t) => (t + e).slice(0, 200))}
+            onBack={() => setText((t) => dropLast(t))}
+            onSend={() => {
+              send();
+              setEmojiOpen(false);
+            }}
+          />
           {!kbOpen && (
             <Pressable style={styles.barBtn} onPress={heart}>
               <Ionicons name="heart" size={22} color={colors.gold} />
@@ -327,8 +352,9 @@ const styles = StyleSheet.create({
   msgText: { color: colors.white, fontSize: 14, lineHeight: 19, flexShrink: 1 },
   msgUser: { color: 'rgba(255,255,255,0.7)', fontWeight: '700' },
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingTop: 8, gap: 8 },
-  inputBox: { flex: 1, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 14, justifyContent: 'center' },
-  input: { color: colors.white, fontSize: 14 },
+  inputBox: { flex: 1, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.4)', paddingLeft: 12, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  input: { flex: 1, color: colors.white, fontSize: 14 },
+  sendBtn: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   barBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' },
   endWrap: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', padding: 30 },
   endCard: {

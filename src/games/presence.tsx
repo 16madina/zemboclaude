@@ -169,9 +169,19 @@ export function AwayBadge({ endsAt, compact }: { endsAt: number; compact?: boole
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
   const mm = Math.floor(left / 60);
   const ss = String(left % 60).padStart(2, '0');
+  // compact : petite bulle ronde (Zembo Table) : « Absent » et le temps restant, centrés
+  if (compact) {
+    return (
+      <View style={[styles.shade, styles.compact]} pointerEvents="none">
+        <Ionicons name="call" size={14} color="#fff" />
+        <Text style={styles.compactTitle}>Absent</Text>
+        <Text style={styles.compactSub}>{left > 0 ? `${mm}:${ss}` : '—'}</Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.shade} pointerEvents="none">
-      <Ionicons name="call" size={compact ? 18 : 22} color="#fff" />
+      <Ionicons name="call" size={22} color="#fff" />
       <Text style={styles.title}>Absent</Text>
       <Text style={styles.sub} numberOfLines={2}>
         {left > 0 ? `De retour bientôt\n${mm}:${ss}` : 'Place perdue'}
@@ -195,5 +205,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   title: { color: '#fff', fontSize: 14, fontWeight: '900', marginTop: 4 },
+  compact: { justifyContent: 'center', paddingTop: 0 },
+  compactTitle: { color: '#fff', fontSize: 11, fontWeight: '900', marginTop: 1 },
+  compactSub: { color: 'rgba(255,255,255,0.9)', fontSize: 10.5, fontWeight: '800' },
   sub: { color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: '700', textAlign: 'center', marginTop: 2 },
 });

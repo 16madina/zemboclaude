@@ -23,6 +23,7 @@ import { colors, goldGradient } from '../theme';
 import { DEENA_PHOTO } from '../table/data';
 import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 
 // Briques communes aux lives du Talk Show (Micro Ouvert)
 
@@ -108,35 +109,36 @@ export function LiveChat({
   );
 }
 
-const EMOJI_TRAY = ['❤️', '🔥', '👏', '😂', '🙏', '✨', '💯', '🎤', '😮', '👑'];
-
 export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSend: (t: string) => void; placeholder?: string; right?: React.ReactNode }>(
   function ChatInput({ onSend, placeholder = 'Écris un message…', right }, ref) {
     const insets = useSafeAreaInsets();
     const [draft, setDraft] = useState('');
-    const [tray, setTray] = useState(false);
+    // le bouton 😊 ouvre les émojis par thème ; on les ajoute au message puis on l'envoie
+    const [emojiOpen, setEmojiOpen] = useState(false);
     const send = () => {
       const t = draft.trim();
       if (!t) return;
       tap();
       onSend(t);
       setDraft('');
-      setTray(false);
     };
     return (
       <View style={{ paddingBottom: Math.max(insets.bottom, 10) }}>
-        {tray && (
-          <View style={styles.tray}>
-            {EMOJI_TRAY.map((e) => (
-              <Pressable key={e} onPress={() => setDraft((d) => d + e)} hitSlop={4}>
-                <Text style={{ fontSize: 24 }}>{e}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
+        <EmojiSheet
+          open={emojiOpen}
+          draft={draft}
+          gold={colors.gold}
+          onClose={() => setEmojiOpen(false)}
+          onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
+          onBack={() => setDraft((d) => dropLast(d))}
+          onSend={() => {
+            send();
+            setEmojiOpen(false);
+          }}
+        />
         <View style={styles.inputRow}>
           <View style={styles.input}>
-            <Pressable onPress={() => setTray((o) => !o)} hitSlop={6}>
+            <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} accessibilityLabel="Émojis">
               <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.8)" />
             </Pressable>
             <TextInput
@@ -150,13 +152,16 @@ export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSe
               returnKeyType="send"
               selectionColor={colors.gold}
             />
+            {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
+            {!!draft.trim() && (
+              <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                <LinearGradient colors={goldGradient} style={styles.sendIn}>
+                  <Ionicons name="send" size={14} color="#1D1405" />
+                </LinearGradient>
+              </Pressable>
+            )}
           </View>
           {right}
-          <Pressable onPress={send}>
-            <LinearGradient colors={goldGradient} style={styles.send}>
-              <Ionicons name="send" size={15} color="#1D1405" />
-            </LinearGradient>
-          </Pressable>
         </View>
       </View>
     );
@@ -366,8 +371,11 @@ export function SideAction({
   color = colors.white,
   gold,
   accent,
+  image,
 }: {
   icon: keyof typeof Ionicons.glyphMap | 'Z';
+  /** une image à la place de l'icône (ex. la tomate des lancers) */
+  image?: number | string;
   label: string;
   onPress: () => void;
   color?: string;
@@ -396,7 +404,13 @@ export function SideAction({
               : { backgroundColor: 'rgba(0,0,0,0.45)' },
           ]}
         >
-          {icon === 'Z' ? <Text style={styles.zemsZ}>Z</Text> : <Ionicons name={icon} size={21} color={accent ? colors.white : color} />}
+          {image !== undefined ? (
+            <Image source={image} style={{ width: 26, height: 26 }} contentFit="contain" />
+          ) : icon === 'Z' ? (
+            <Text style={styles.zemsZ}>Z</Text>
+          ) : (
+            <Ionicons name={icon} size={21} color={accent ? colors.white : color} />
+          )}
         </View>
       )}
       <Text style={styles.sideLabel}>{label}</Text>
@@ -487,13 +501,15 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 42,
     borderRadius: 21,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 5,
     backgroundColor: 'rgba(255,255,255,0.14)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
   },
   inputText: { flex: 1, color: colors.white, fontSize: 14.5, paddingVertical: 0 },
   send: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  sendIn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   toast: {
     position: 'absolute',
     alignSelf: 'center',

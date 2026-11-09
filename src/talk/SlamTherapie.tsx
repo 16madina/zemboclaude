@@ -27,6 +27,12 @@ import type { TalkConfig } from '../live/onair';
 import { melodyFile } from './melodies';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { MAGENTA, QueueDrawer, RequestSheet, SlamActionSheet, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
+import { LiveShareSheet } from '../live/LiveShareSheet';
+import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
+import { throwImage } from '../table/ThrowFx';
+import { auth } from '../lib/firebase';
+import { ThrowSheet } from './TalkExtras';
 
 // Mic d'Or Thérapie (ex-Slam Thérapie) : la scène ouverte en direct (reprise de zembolounge)
 export function SlamTherapie({ open, onClose, config }: { open: boolean; onClose: () => void; config?: TalkConfig | null }) {
@@ -240,6 +246,18 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
     push('Deena', t, true);
     setDraft('');
   };
+  // partager le live et choisir des émojis pour le chat
+  const [shareOpen, setShareOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  // lancers sur la personne au mic ou l'hôte (démonstration : seulement sur mon écran)
+  const throws = useGameThrows(null, auth.currentUser?.uid ?? 'me', undefined);
+  const [throwTo, setThrowTo] = useState<{ uid: string; name: string } | null>(null);
+  const bigTile = useRef<React.ComponentRef<typeof View>>(null);
+  const pipTile = useRef<React.ComponentRef<typeof View>>(null);
+  const openThrow = (uid: string, name: string) => {
+    tap();
+    setThrowTo({ uid, name });
+  };
 
   // toucher la scène = j'aime (cœurs qui s'envolent)
   const likeAt = (x: number, y: number) => {
@@ -291,6 +309,8 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
     <View style={{ flex: 1 }}>
       {/* décor plein écran */}
       <Image source={SLAM_STAGE} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="center" />
+      {/* le visage de la personne au mic : là où arrivent les objets lancés */}
+      <View ref={bigTile} style={{ position: 'absolute', left: '25%', right: '25%', top: '22%', height: 200 }} pointerEvents="none" />
       <LinearGradient colors={['rgba(0,0,0,0.75)', 'rgba(0,0,0,0.05)']} style={[styles.shade, { top: 0, height: 260 }]} />
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.92)']} style={[styles.shade, { bottom: 0, height: 420 }]} />
       <Pressable style={StyleSheet.absoluteFill} onPress={onSceneTap} />
@@ -370,7 +390,10 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
           <View style={styles.onStage}>
             <Text style={styles.onStageText}>🎤 SUR SCÈNE</Text>
           </View>
-          <Text style={styles.perfName}>{perf.name}</Text>
+          {/* toucher la personne au mic : lui lancer quelque chose */}
+          <Text style={styles.perfName} onPress={() => !perf.me && openThrow('perf', perf.name)}>
+            {perf.name}
+          </Text>
           <Text style={styles.perfTitle} numberOfLines={1}>
             {perf.title}
           </Text>
@@ -402,7 +425,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
       </View>
 
       {/* vignette de l'hôte (caméra) */}
-      <View style={[styles.pip, { top: T + 196 }]} pointerEvents="none">
+      <Pressable ref={pipTile} style={[styles.pip, { top: T + 196 }]} disabled={quiet} onPress={() => openThrow('host', host?.name ?? 'Deena')}>
         <Image source={host?.photo ?? avatarOf(host?.name ?? 'Deena', 160)} style={styles.pipImg} />
         <View style={styles.cam}>
           <View style={styles.camDot} />
@@ -410,7 +433,7 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
         </View>
         <Text style={styles.pipName} numberOfLines={1}>👑 {host?.name ?? 'Deena'}</Text>
         <Text style={styles.pipRole}>Hôte</Text>
-      </View>
+      </Pressable>
 
       {/* Mode Paroles : le texte de la personne au mic, à l'écran, façon karaoké */}
       {!thanks && !nextUp && (
@@ -423,7 +446,18 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
       {!quiet && (
       <>
       <View style={[styles.actions, { bottom: insets.bottom + 76 }]}>
-        <Action icon="arrow-redo" label="Partager" onPress={() => setSheet('share')} />
+        <Action icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
+        {/* lancer quelque chose sur la personne au mic (ou sur l'hôte quand c'est moi au mic) */}
+        <Pressable
+          onPress={() => (perf.me ? openThrow('host', host?.name ?? 'Deena') : openThrow('perf', perf.name))}
+          style={styles.actionItem}
+          accessibilityLabel="Lancer"
+        >
+          <View style={throwBtn}>
+            <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
+          </View>
+          <Text style={styles.actionLabel}>Lancer</Text>
+        </Pressable>
         {/* demander le mic directement, sans passer par la file */}
         <Action
           icon="mic"
@@ -480,6 +514,16 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
         )}
         <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
           <View style={styles.input}>
+            <Pressable
+              onPress={() => {
+                input.current?.blur();
+                setEmojiOpen(true);
+              }}
+              hitSlop={6}
+              accessibilityLabel="Émojis"
+            >
+              <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
+            </Pressable>
             <TextInput
               ref={input}
               value={draft}
@@ -491,15 +535,15 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
               returnKeyType="send"
               selectionColor={colors.gold}
             />
-            <Pressable onPress={() => setDraft((d) => d + '😊')} hitSlop={6}>
-              <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
-            </Pressable>
+            {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
+            {!!draft.trim() && (
+              <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                <LinearGradient colors={goldGradient} style={styles.sendIn}>
+                  <Ionicons name="send" size={14} color="#1D1405" />
+                </LinearGradient>
+              </Pressable>
+            )}
           </View>
-          <Pressable onPress={send}>
-            <LinearGradient colors={goldGradient} style={styles.send}>
-              <Ionicons name="send" size={15} color="#1D1405" />
-            </LinearGradient>
-          </Pressable>
         </View>
       </KeyboardAvoidingView>
       </>
@@ -507,6 +551,29 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
 
       {/* cadeau qui s'envole */}
       {giftFly && <GiftFly key={giftFly + seq.current} emoji={giftFly} />}
+      <GameThrowLayer events={throws.events} tileOf={(uid) => (uid === 'perf' ? bigTile.current : uid === 'host' ? pipTile.current : null)} />
+      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={null}
+        hostUid={auth.currentUser?.uid ?? ''}
+        hostPseudo={host?.name ?? 'Deena'}
+        title="Mic d’Or Thérapie"
+        gold={colors.gold}
+      />
+      <EmojiSheet
+        open={emojiOpen}
+        draft={draft}
+        gold={colors.gold}
+        onClose={() => setEmojiOpen(false)}
+        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
+        onBack={() => setDraft((d) => dropLast(d))}
+        onSend={() => {
+          send();
+          setEmojiOpen(false);
+        }}
+      />
 
       {/* fin de performance */}
       {thanks && (
@@ -881,15 +948,18 @@ export const slamStyles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
     height: 42,
     borderRadius: 21,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 5,
     backgroundColor: 'rgba(255,255,255,0.14)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
   },
   inputText: { flex: 1, color: colors.white, fontSize: 14.5, paddingVertical: 0 },
   send: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  sendIn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   centerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 30 },
   thanksCard: {
     alignItems: 'center',
@@ -962,3 +1032,15 @@ export const slamStyles = StyleSheet.create({
   toastText: { color: colors.text, fontSize: 13, fontWeight: '700' },
 });
 const styles = slamStyles;
+
+/** bouton « Lancer » de la colonne d'actions (tomate) */
+const throwBtn = {
+  width: 44,
+  height: 44,
+  borderRadius: 22,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+  backgroundColor: 'rgba(0,0,0,0.45)',
+  borderWidth: 1,
+  borderColor: 'rgba(243,194,74,0.6)',
+};
