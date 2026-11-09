@@ -124,11 +124,27 @@ export function StudioBackdrop({ flash }: { flash?: 'good' | 'wrong' | 'buzz' | 
 }
 
 /** L'animateur sur scène (avatar de démonstration) */
-export function HostAvatar({ host, mood, talking, top, onEntered }: { host: HostId; mood: Mood; talking: boolean; top: number; onEntered?: () => void }) {
+export function HostAvatar({
+  host,
+  mood,
+  talking,
+  top,
+  width: boxW,
+  onEntered,
+}: {
+  host: HostId;
+  mood: Mood;
+  talking: boolean;
+  top: number;
+  /** largeur de la scène (sans la colonne des candidats) */
+  width?: number;
+  onEntered?: () => void;
+}) {
   const { width, height } = useWindowDimensions();
   const h = HOSTS[host];
-  const w = width * 0.74;
-  const hh = height * 0.56;
+  // en pied : le cadre suit le format vertical des vidéos (9:16)
+  const w = boxW ?? width * 0.74;
+  const hh = Math.min(w * (16 / 9), height * 0.74);
   const enter = useRef(new Animated.Value(0)).current;
   const breathe = useRef(new Animated.Value(0)).current;
   const react = useRef(new Animated.Value(0)).current;
@@ -201,7 +217,7 @@ export function HostAvatar({ host, mood, talking, top, onEntered }: { host: Host
           width: w,
           height: hh,
           top,
-          left: width * 0.02,
+          left: 0,
           opacity: enter,
           transform: [
             { translateX: enter.interpolate({ inputRange: [0, 1], outputRange: [h.entry ? 0 : -width * 0.5, 0] }) },
@@ -292,11 +308,11 @@ const styles = StyleSheet.create({
   floorLine: { position: 'absolute', left: 0, right: 0, height: 2, backgroundColor: 'rgba(243,210,122,0.35)' },
   host: { position: 'absolute', overflow: 'hidden', borderRadius: 4 },
   halo: { borderWidth: 3, borderColor: GOLD, borderRadius: 8 },
-  demo: { position: 'absolute', left: 10, bottom: 14, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
+  demo: { position: 'absolute', right: 8, top: 44, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
   demoText: { color: 'rgba(255,255,255,0.7)', fontSize: 10, fontWeight: '700' },
   caption: {
     alignSelf: 'flex-start',
-    maxWidth: '68%',
+    maxWidth: '100%',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 14,

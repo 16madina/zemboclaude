@@ -491,7 +491,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     }, 5200);
     return () => clearInterval(t);
   }, [demo, cfg.host]);
-  const chat = (demo ? demoChat : feed).slice(-4);
+  const chat = (demo ? demoChat : feed).slice(-3);
   const [draft, setDraft] = useState('');
   const [emoji, setEmoji] = useState(false);
   const sendChat = () => {
@@ -535,11 +535,16 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
   // ── mise en page ──
   const talking = !!shownLine && Date.now() - shownLine.at < 2600;
-  // comme sur la maquette : les candidats à droite jusqu'à la question, la question en bas de la scène
+  // Disposition : les candidats sur toute la hauteur à droite (jamais recouverts) ;
+  // à gauche, une zone réservée pour ce que dit l'animateur et la question (sa taille suit la longueur du texte) ;
+  // l'animateur au milieu de la scène ; commentaires en bas à gauche, BUZZ en bas à droite.
   const stageTop = insets.top + 92;
-  const qTop = height * 0.54;
-  const tileW = Math.min(124, width * 0.28);
-  const tileH = Math.min(tileW * 1.12, (qTop - stageTop - 12 - 3 * 8) / 4);
+  const barTop = height - insets.bottom - 58;
+  const tileW = Math.min(118, width * 0.28);
+  const tileH = Math.min(tileW * 1.3, (barTop - 44 - stageTop - 3 * 8) / 4);
+  const leftW = width - tileW - 8 - 8 - 10;
+  const chatBottom = insets.bottom + 62;
+  const zoneBottom = chatBottom + 66;
   const players = view ? view.players : cands.slice(0, isHost ? cfg.seats : (remote?.seats ?? 4)).map((c) => c.id);
   const seatsN = isHost ? cfg.seats : (remote?.seats ?? 4);
   const amCandidate = demo || onStageMe;
@@ -550,7 +555,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   return (
     <View style={styles.root}>
       <StudioBackdrop flash={flash} />
-      <HostAvatar host={host} mood={shownLine?.mood ?? 'neutral'} talking={talking && !muteAi} top={stageTop - 6} />
+      <HostAvatar host={host} mood={shownLine?.mood ?? 'neutral'} talking={talking && !muteAi} top={stageTop - 20} width={width - tileW - 4} />
 
       {/* ── en haut : logo, animateur, LIVE, régie ── */}
       <View style={[styles.top, { paddingTop: insets.top + 4 }]}>
@@ -624,41 +629,92 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
         })}
       </View>
 
-      {/* ── l'animateur parle ── */}
-      <View style={[styles.captionWrap, { top: qTop - 92 }]} pointerEvents="none">
+      {/* ── zone réservée à gauche : ce que dit l'animateur, puis la question (ou l'accueil, la fin de manche) ── */}
+      <View style={[styles.zone, { left: 10, width: leftW, top: stageTop + 40, bottom: zoneBottom }]} pointerEvents="box-none">
         <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
+        {view && view.q && (view.phase === 'reading' || view.phase === 'answer' || view.phase === 'reveal') && (
+          <QuestionCard
+            show={view}
+            now={hostNow}
+            rounds={rounds}
+            perRound={perRound}
+            floorName={nameOf(view.floor)}
+            resultName={nameOf(view.result?.uid)}
+            mine={view.floor === me}
+            onChoice={answerChoice}
+          />
+        )}
+        {!view && (
+          <Lobby
+            isHost={isHost}
+            demo={demo}
+            count={players.filter(Boolean).length}
+            seats={seatsN}
+            requests={st.requests.length}
+            onStart={startGame}
+            onQueue={() => setDeck(true)}
+            host={HOSTS[host].name}
+          />
+        )}
+        {view?.phase === 'roundEnd' && <RoundEnd show={view} nameOf={nameOf} rounds={rounds} />}
+        {/* j'ai la parole sur une question orale : je réponds à voix haute (ou je tape, en démo c'est obligatoire) */}
+        {amCandidate && view?.phase === 'answer' && view.floor === me && view.q?.kind === 'oral' && (
+          <View style={styles.answerBox}>
+            <Text style={styles.answerTitle}>{demo ? 'Tape ta réponse' : 'Réponds à voix haute !'}</Text>
+            <View style={styles.answerRow}>
+              <TextInput
+                value={myAnswer}
+                onChangeText={setMyAnswer}
+                autoFocus={demo}
+                placeholder={demo ? 'Ta réponse…' : 'ou tape-la ici…'}
+                placeholderTextColor="rgba(255,255,255,0.45)"
+                style={styles.answerInput}
+                returnKeyType="send"
+                onSubmitEditing={() => {
+                  answerText(myAnswer);
+                  Keyboard.dismiss();
+                }}
+              />
+              <Pressable
+                onPress={() => {
+                  answerText(myAnswer);
+                  Keyboard.dismiss();
+                }}
+                style={styles.answerSend}
+              >
+                <Ionicons name="send" size={16} color="#1D1405" />
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* ── hôte : juger une réponse orale (la réponse officielle n'est visible que de l'hôte) ── */}
+        {isHost && !demo && show?.phase === 'answer' && show.floor && show.q?.kind === 'oral' && qRef.current && (
+          <View style={styles.judge}>
+            <Text style={styles.judgeTitle}>{nameOf(show.floor)} répond…</Text>
+            <Text style={styles.judgeAnswer}>
+              Réponse : <Text style={{ color: GOLD }}>{qRef.current.answer}</Text>
+              {qRef.current.accept.length ? <Text style={styles.judgeAlso}> (aussi : {qRef.current.accept.slice(0, 3).join(', ')})</Text> : null}
+            </Text>
+            {typed?.uid === show.floor && (
+              <Text style={styles.judgeAlso}>
+                Réponse tapée : « {typed.text} » ({typed.verdict})
+              </Text>
+            )}
+            <View style={styles.judgeRow}>
+              <Pressable onPress={() => judgeOral(false)} style={[styles.judgeBtn, { backgroundColor: 'rgba(240,80,80,0.9)' }]}>
+                <Ionicons name="close" size={20} color="#fff" />
+                <Text style={styles.judgeBtnText}>Mauvaise</Text>
+              </Pressable>
+              <Pressable onPress={() => judgeOral(true)} style={[styles.judgeBtn, { backgroundColor: '#2BB673' }]}>
+                <Ionicons name="checkmark" size={20} color="#fff" />
+                <Text style={styles.judgeBtnText}>Bonne</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
-      {/* ── la question, par-dessus la scène ── */}
-      {view && view.q && (view.phase === 'reading' || view.phase === 'answer' || view.phase === 'reveal') && (
-        <QuestionCard
-          top={qTop}
-          show={view}
-          now={hostNow}
-          rounds={rounds}
-          perRound={perRound}
-          floorName={nameOf(view.floor)}
-          resultName={nameOf(view.result?.uid)}
-          mine={view.floor === me}
-          onChoice={answerChoice}
-        />
-      )}
-
-      {/* ── avant la partie ── */}
-      {!view && (
-        <Lobby
-          top={qTop}
-          isHost={isHost}
-          demo={demo}
-          count={players.filter(Boolean).length}
-          seats={seatsN}
-          requests={st.requests.length}
-          onStart={startGame}
-          onQueue={() => setDeck(true)}
-          host={HOSTS[host].name}
-        />
-      )}
-      {view?.phase === 'roundEnd' && <RoundEnd top={qTop - 40} show={view} nameOf={nameOf} rounds={rounds} />}
       {view?.phase === 'champion' && <Champion name={nameOf(view.champion)} show={view} nameOf={nameOf} isHost={isHost} onNew={newGame} onEnd={leave} />}
       {view?.paused && (
         <View style={styles.paused} pointerEvents="none">
@@ -668,71 +724,14 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       )}
 
       {/* ── commentaires ── */}
-      <View style={[styles.chat, { bottom: insets.bottom + 62 }]} pointerEvents="none">
+      <View style={[styles.chat, { bottom: chatBottom, width: leftW }]} pointerEvents="none">
         {chat.map((m) => (
-          <Text key={m.id} style={styles.chatLine} numberOfLines={2}>
+          <Text key={m.id} style={styles.chatLine} numberOfLines={1}>
             <Text style={styles.chatWho}>{m.pseudo} </Text>
             {m.text}
           </Text>
         ))}
       </View>
-
-      {/* j'ai la parole sur une question orale : je réponds à voix haute (ou je tape, en démo c'est obligatoire) */}
-      {amCandidate && view?.phase === 'answer' && view.floor === me && view.q?.kind === 'oral' && (
-        <View style={[styles.answerBox, { bottom: insets.bottom + 92 }]}>
-          <Text style={styles.answerTitle}>{demo ? 'Tape ta réponse' : 'Réponds à voix haute !'}</Text>
-          <View style={styles.answerRow}>
-            <TextInput
-              value={myAnswer}
-              onChangeText={setMyAnswer}
-              autoFocus={demo}
-              placeholder={demo ? 'Ta réponse…' : 'ou tape-la ici…'}
-              placeholderTextColor="rgba(255,255,255,0.45)"
-              style={styles.answerInput}
-              returnKeyType="send"
-              onSubmitEditing={() => {
-                answerText(myAnswer);
-                Keyboard.dismiss();
-              }}
-            />
-            <Pressable
-              onPress={() => {
-                answerText(myAnswer);
-                Keyboard.dismiss();
-              }}
-              style={styles.answerSend}
-            >
-              <Ionicons name="send" size={16} color="#1D1405" />
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      {/* ── hôte : juger une réponse orale (la réponse officielle n'est visible que de l'hôte) ── */}
-      {isHost && !demo && show?.phase === 'answer' && show.floor && show.q?.kind === 'oral' && qRef.current && (
-        <View style={[styles.judge, { bottom: insets.bottom + 64 }]}>
-          <Text style={styles.judgeTitle}>{nameOf(show.floor)} répond…</Text>
-          <Text style={styles.judgeAnswer}>
-            Réponse : <Text style={{ color: GOLD }}>{qRef.current.answer}</Text>
-            {qRef.current.accept.length ? <Text style={styles.judgeAlso}> (aussi : {qRef.current.accept.slice(0, 3).join(', ')})</Text> : null}
-          </Text>
-          {typed?.uid === show.floor && (
-            <Text style={styles.judgeAlso}>
-              Réponse tapée : « {typed.text} » ({typed.verdict})
-            </Text>
-          )}
-          <View style={styles.judgeRow}>
-            <Pressable onPress={() => judgeOral(false)} style={[styles.judgeBtn, { backgroundColor: 'rgba(240,80,80,0.9)' }]}>
-              <Ionicons name="close" size={20} color="#fff" />
-              <Text style={styles.judgeBtnText}>Mauvaise</Text>
-            </Pressable>
-            <Pressable onPress={() => judgeOral(true)} style={[styles.judgeBtn, { backgroundColor: '#2BB673' }]}>
-              <Ionicons name="checkmark" size={20} color="#fff" />
-              <Text style={styles.judgeBtnText}>Bonne</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
 
       {/* ── barre du bas : partager, commenter, cadeaux, participer ── */}
       <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
@@ -922,7 +921,6 @@ function EmptySeat({ w, h }: { w: number; h: number }) {
 }
 
 function QuestionCard({
-  top,
   show,
   now,
   rounds,
@@ -932,7 +930,6 @@ function QuestionCard({
   mine,
   onChoice,
 }: {
-  top: number;
   show: Show;
   now: number;
   rounds: number;
@@ -953,6 +950,8 @@ function QuestionCard({
     Animated.timing(enter, { toValue: 1, duration: 450, easing: Easing.out(Easing.back(1.4)), useNativeDriver: true }).start();
   }, [q.id, enter]);
   const allRead = n >= words.length;
+  // la taille du texte suit sa longueur (la carte reste dans la zone de gauche)
+  const size = q.text.length < 50 ? 20 : q.text.length < 90 ? 18 : q.text.length < 130 ? 16.5 : 15;
   const showChoices = q.kind === 'qcm' && (allRead || show.phase !== 'reading');
   // chrono : réponse en cours, ou dernières secondes pour buzzer
   const left =
@@ -966,7 +965,7 @@ function QuestionCard({
   const secs = Math.max(0, Math.ceil(left / 1000));
   const r = show.result;
   return (
-    <Animated.View style={[styles.qWrap, { top, opacity: enter, transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] }]}>
+    <Animated.View style={[styles.qWrap, { opacity: enter, transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] }]}>
       <LinearGradient colors={['rgba(24,30,90,0.92)', 'rgba(10,12,40,0.94)']} style={styles.qCard}>
         <View style={styles.qHead}>
           <View style={styles.roundPill}>
@@ -986,7 +985,7 @@ function QuestionCard({
             <Ionicons name="flash" size={13} color={GOLD} /> {mine ? 'À toi de répondre !' : `${floorName} a la parole`}
           </Text>
         )}
-        <Text style={[styles.qText, q.kind === 'qcm' && { fontSize: 18.5, lineHeight: 24 }]}>
+        <Text style={[styles.qText, { fontSize: size, lineHeight: Math.round(size * 1.3) }]}>
           {read}
           {!!rest && <Text style={{ color: 'transparent' }}> {rest}</Text>}
           {show.phase === 'reading' && !allRead && <Text style={{ color: GOLD }}> …</Text>}
@@ -1063,19 +1062,9 @@ function BuzzButton({ state, onPress }: { state: 'open' | 'closed' | 'locked' | 
   );
 }
 
-function Lobby(p: {
-  top: number;
-  isHost: boolean;
-  demo: boolean;
-  count: number;
-  seats: number;
-  requests: number;
-  onStart: () => void;
-  onQueue: () => void;
-  host: string;
-}) {
+function Lobby(p: { isHost: boolean; demo: boolean; count: number; seats: number; requests: number; onStart: () => void; onQueue: () => void; host: string }) {
   return (
-    <View style={[styles.lobby, { top: p.top }]}>
+    <View style={styles.lobby}>
       <Text style={styles.lobbyTitle}>{p.isHost ? (p.demo ? 'Prêt pour la démo ?' : 'Accueille tes candidats') : 'L’émission va commencer'}</Text>
       <Text style={styles.lobbySub}>
         {p.isHost
@@ -1102,10 +1091,10 @@ function Lobby(p: {
   );
 }
 
-function RoundEnd({ top, show, nameOf, rounds }: { top: number; show: Show; nameOf: (id: string) => string; rounds: number }) {
+function RoundEnd({ show, nameOf, rounds }: { show: Show; nameOf: (id: string) => string; rounds: number }) {
   const all = [...show.players, ...show.justOut].sort((a, b) => (show.scores[b] ?? 0) - (show.scores[a] ?? 0));
   return (
-    <View style={[styles.lobby, { top }]}>
+    <View style={styles.lobby}>
       <Text style={styles.lobbyTitle}>Fin de la manche {show.round}</Text>
       {all.map((id, i) => (
         <View key={id} style={styles.rankRow}>
@@ -1439,44 +1428,44 @@ const styles = StyleSheet.create({
   ptsText: { color: '#1D1405', fontSize: 11, fontWeight: '900' },
   empty: { alignItems: 'center', justifyContent: 'center', gap: 4, borderStyle: 'dashed', backgroundColor: 'rgba(17,20,58,0.6)' },
   emptyText: { color: 'rgba(243,210,122,0.7)', fontSize: 11, fontWeight: '800' },
-  captionWrap: { position: 'absolute', left: 12, right: 12, zIndex: 25 },
-  qWrap: { position: 'absolute', left: 10, right: 10, zIndex: 30 },
-  qCard: { borderRadius: 22, padding: 14, borderWidth: 2, borderColor: 'rgba(243,210,122,0.85)', shadowColor: GOLD, shadowOpacity: 0.5, shadowRadius: 16 },
+  zone: { position: 'absolute', zIndex: 30, justifyContent: 'flex-end', gap: 8 },
+  qWrap: {},
+  qCard: { borderRadius: 18, padding: 12, borderWidth: 2, borderColor: 'rgba(243,210,122,0.85)', shadowColor: GOLD, shadowOpacity: 0.5, shadowRadius: 16 },
   qHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   roundPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
     borderColor: 'rgba(243,210,122,0.6)',
   },
-  roundText: { color: '#fff', fontSize: 13, fontWeight: '900' },
-  dots: { flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center' },
-  qDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.25)' },
+  roundText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  dots: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'center' },
+  qDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
   qDotDone: { backgroundColor: 'rgba(243,210,122,0.55)' },
   qDotNow: { backgroundColor: GOLD, transform: [{ scale: 1.25 }] },
   timer: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 3,
     borderColor: GOLD,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
-  timerText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  timerText: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
   floorLine: { color: GOLD, fontSize: 13.5, fontWeight: '900', textAlign: 'center', marginTop: 8 },
   qText: { color: '#fff', fontSize: 21, fontWeight: '900', textAlign: 'center', lineHeight: 28, marginTop: 10 },
   oralHint: { color: 'rgba(255,255,255,0.55)', fontSize: 12, fontWeight: '700', textAlign: 'center', marginTop: 6 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  choices: { gap: 6, marginTop: 10 },
   choice: {
-    width: '48.5%',
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 40,
+    minHeight: 36,
     paddingHorizontal: 6,
     borderRadius: 20,
     borderWidth: 1.5,
@@ -1568,10 +1557,6 @@ const styles = StyleSheet.create({
   },
   buzzText: { color: '#1D1405', fontSize: 20, fontWeight: '900', letterSpacing: 1 },
   answerBox: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    zIndex: 41,
     padding: 12,
     borderRadius: 18,
     backgroundColor: 'rgba(5,6,26,0.92)',
@@ -1583,10 +1568,6 @@ const styles = StyleSheet.create({
   answerInput: { flex: 1, height: 44, borderRadius: 22, paddingHorizontal: 14, color: '#fff', fontSize: 16, backgroundColor: 'rgba(255,255,255,0.1)' },
   answerSend: { width: 44, height: 44, borderRadius: 22, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
   judge: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    zIndex: 42,
     padding: 12,
     borderRadius: 18,
     backgroundColor: 'rgba(5,6,26,0.95)',
@@ -1600,11 +1581,7 @@ const styles = StyleSheet.create({
   judgeBtn: { flex: 1, height: 46, borderRadius: 23, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
   judgeBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
   lobby: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    zIndex: 30,
-    padding: 16,
+    padding: 14,
     borderRadius: 22,
     backgroundColor: 'rgba(8,10,40,0.9)',
     borderWidth: 1.5,

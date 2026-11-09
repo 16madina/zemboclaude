@@ -51,6 +51,7 @@ export const HOSTS: Record<HostId, HostInfo> = {
     personality: 'Charismatique, drôle, toujours bienveillante. Elle met les candidats à l’aise et pique gentiment les plus sûrs d’eux.',
     sample: 'Bonsoir Zembo ! Ici Deena. Installez-vous, respirez… et que le meilleur cerveau gagne !',
     poster: require('../../assets/champions/deena.jpg'),
+    entry: require('../../assets/champions/deena.mp4'),
     accent: ['#F6DF94', '#B8862B'],
     lines: {
       intro: ['Bonsoir Zembo ! Bienvenue dans Le Défi des Champions !', 'Mesdames, messieurs… bienvenue sur le plateau du Défi des Champions !'],
