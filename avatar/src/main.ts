@@ -169,7 +169,8 @@ async function demoShow() {
   await wait(4000);
   command({ type: 'celebrate' });
 }
-if (params.get('panel') === '1') {
+// boutons d'essai : affichés par défaut sur ce Mac ; cachés quand le plateau est dans un live (?lk=…) ou avec ?panel=0
+if (lk ? params.get('panel') === '1' : params.get('panel') !== '0') {
   const panel = document.getElementById('panel')!;
   const add = (label: string, fn: () => void) => {
     const b = document.createElement('button');
@@ -191,8 +192,9 @@ if (params.get('panel') === '1') {
   l.textContent = 'Chargement…';
   panel.appendChild(l);
   start.style.display = 'flex';
+  // un seul toucher : le son s'active (les navigateurs l'exigent) et l'émission d'essai démarre
   start.onclick = () => {
     start.style.display = 'none';
-    void voice.resume();
+    void voice.resume().then(() => demoShow());
   };
 }
