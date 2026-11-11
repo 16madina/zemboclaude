@@ -109,7 +109,10 @@ function command(c: HostCommand): Promise<void> {
 }
 (window as unknown as { zemboHost: { send: (c: HostCommand) => Promise<void> } }).zemboHost = { send: command };
 // diagnostic : position et état de l'animateur
-(window as unknown as { __zemboDebug: () => unknown }).__zemboDebug = () => (host ? { x: +host.position.x.toFixed(2), loaded: true } : { loaded: false });
+(window as unknown as { __zemboDebug: () => unknown }).__zemboDebug = () =>
+  host
+    ? { x: +host.position.x.toFixed(2), loaded: true, voice: voice.source, speaking: voice.speaking, viseme: voice.viseme(), face: host instanceof HumanHost ? host.faceDebug : undefined, playing: host instanceof HumanHost ? host.playing : undefined }
+    : { loaded: false };
 
 // ── boucle d'affichage ──
 const clock = new THREE.Clock();
@@ -128,13 +131,47 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ── chargement du personnage : Deena ou Yves (MakeHuman) ; ?model=robot pour l'ancien personnage d'essai ──
-const useRobot = params.get('model') === 'robot';
-new GLTFLoader().load(useRobot ? '/models/RobotExpressive.glb' : `/models/${hostId}.glb`, (gltf) => {
+// ── chargement du personnage ──
+//    Deena ou Yves : l'avatar créé à partir d'une photo s'il est là (public/models/<prénom>-metaperson.glb),
+//    sinon le personnage MakeHuman (<prénom>.glb).
+//    ?model=<nom> impose un fichier : ?model=yves pour le Yves MakeHuman, ?model=robot pour l'ancien personnage d'essai.
+const modelParam = params.get('model') ?? '';
+const useRobot = modelParam === 'robot';
+const askedModel = /^[a-z0-9_-]+$/.test(modelParam) && !useRobot ? modelParam : null;
+/** le fichier existe-t-il ? (le serveur d'essai renvoie la page d'accueil quand il n'existe pas) */
+const exists = async (url: string) => {
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    return res.ok && !(res.headers.get('content-type') ?? '').includes('html');
+  } catch {
+    return false;
+  }
+};
+async function loadHost() {
+  const modelName = useRobot ? 'RobotExpressive' : (askedModel ?? ((await exists(`/models/${hostId}-metaperson.glb`)) ? `${hostId}-metaperson` : hostId));
+  const gltf = await new GLTFLoader().loadAsync(`/models/${modelName}.glb`);
+  // un personnage livré sans animations peut les recevoir d'un fichier voisin, <nom>.anims.json
+  // (créé par scripts/retarget-anims.mjs à partir des animations de Deena ou Yves)
+  if (!useRobot && !gltf.animations.length) {
+    try {
+      const res = await fetch(`/models/${modelName}.anims.json`);
+      if (res.ok && (res.headers.get('content-type') ?? '').includes('json')) {
+        gltf.animations = ((await res.json()) as THREE.AnimationClipJSON[]).map((c) => {
+          const clip = THREE.AnimationClip.parse(c);
+          // chaque animation doit avoir son identifiant, sinon le lecteur les confond toutes
+          if (!clip.uuid) (clip as { uuid: string }).uuid = THREE.MathUtils.generateUUID();
+          return clip;
+        });
+      }
+    } catch {
+      // pas de fichier d'animations : les mouvements calculés prennent le relais
+    }
+  }
   host = useRobot ? new HostAvatar(gltf, hostId) : new HumanHost(gltf);
   scene.add(host.root);
-  log(`Personnage chargé : ${host.clips.join(' · ')}`);
-});
+  log(`Personnage chargé (${modelName}) : ${host.clips.join(' · ')}`);
+}
+loadHost().catch((e) => log(`Personnage introuvable : ${String(e)}`));
 frame();
 
 // ── live ──

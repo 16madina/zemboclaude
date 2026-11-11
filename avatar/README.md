@@ -47,6 +47,28 @@ Le plateau les charge par défaut ; `?model=robot` remet l'ancien personnage d'e
 
 `src/human.ts` joue ces animations (repos, marche ou parole selon le moment ; gestes à la demande du jeu). Par-dessus : le regard vers les candidats, les clignements, le sourire et les lèvres (visèmes). Sans animations, des mouvements calculés prennent le relais.
 
+## Deena et Yves à partir d'une photo (MetaPerson)
+
+Deena et Yves peuvent être des avatars créés à partir d'une photo dans MetaPerson Creator (export GLB : squelette Mixamo, 51 expressions ARKit, pose bras à l'horizontale, sans animations).
+
+1. Poser l'export dans `public/models/deena-metaperson.glb` ou `public/models/yves-metaperson.glb`.
+2. Lui reporter les animations du personnage MakeHuman du même prénom :
+
+```bash
+node scripts/retarget-anims.mjs yves yves-metaperson
+node scripts/retarget-anims.mjs deena deena-metaperson
+```
+
+Le script écrit `public/models/<nom>.anims.json` et contrôle que chaque os suit bien la source.
+
+3. Ouvrir `http://localhost:5174/?host=yves` ou `?host=deena` : quand le fichier `<prénom>-metaperson.glb` est là, c'est lui que le plateau charge ; sinon, le personnage MakeHuman.
+
+`?model=<nom>` impose un fichier de `public/models` : `?host=yves&model=yves` remet le Yves MakeHuman, `?model=robot` l'ancien personnage d'essai.
+
+Sur ces avatars, chaque visème Azure est recomposé avec les formes ARKit (`ARKIT_VISEME` dans `src/human.ts`), les bras sont baissés d'après la pose de livraison, et les matières brillantes sont rendues mates. Sans fichier d'animations, les mouvements calculés prennent le relais.
+
+Ces fichiers restent hors Git : ils portent le visage d'une personne, et l'export gratuit de MetaPerson est réservé à l'essai (licence non commerciale). Les personnages MakeHuman (`deena.glb`, `yves.glb`) sont à garder : ce sont eux qui portent les animations à reporter.
+
 ## Ce qui est provisoire
 
 - **Voix.** Azure Speech, avec Denise pour Deena et Henri pour Yves, plus les visèmes pour les lèvres. La clé est enregistrée par `scripts/set-azure-key.sh` dans `.env.local`, hors Git. Sans clé, c'est la voix de macOS qui sert de secours.

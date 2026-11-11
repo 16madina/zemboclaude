@@ -4,6 +4,10 @@ dist/
 # personnages 3D générés par characters/build_character.py (Blender + MakeHuman) — trop lourds pour Git
 public/models/deena.glb
 public/models/yves.glb
+# avatars créés à partir d'une photo, exportés de MetaPerson (visage d'une personne, licence à vérifier) : ne pas publier
+public/models/*-metaperson.glb
+# animations reportées sur un personnage par scripts/retarget-anims.mjs (issues des fichiers Mixamo)
+public/models/*.anims.json
 characters/*.png
 characters/mixamo/
 .env.local

@@ -42,6 +42,42 @@ const ORDER: BoneKey[] = ['hips', 'spine', 'spine1', 'spine2', 'neck', 'head', '
 // formes de bouche utilisées pendant la parole (le volume choisit l'ouverture, on varie la forme)
 const TALK_VISEMES = ['vis_aa_02', 'vis_ey_eh_uh_04', 'vis_ow_08', 'vis_aa_ah_ax_01', 'vis_er_05', 'vis_p_b_m_21'];
 
+// Bras le long du corps : angle voulu sous l'horizontale. Deena et Yves sont livrés bras à 48° (on ajoute 0,72 rad),
+// un personnage livré bras à l'horizontale (pose « T », ex. MetaPerson) reçoit la différence.
+const ARMS_DOWN = 1.568;
+
+// Personnages sans les 22 visèmes Microsoft mais avec les expressions ARKit (ex. MetaPerson) :
+// chaque visème Azure (0 à 21) est composé avec les formes de bouche ARKit.
+type MouthShape = Record<string, number>;
+const lr = (name: string, v: number): MouthShape => ({ [`${name}Left`]: v, [`${name}Right`]: v });
+const ARKIT_VISEME: MouthShape[] = [
+  /* 0 silence   */ {},
+  /* 1 æ ə ʌ     */ { jawOpen: 0.4 },
+  /* 2 ɑ         */ { jawOpen: 0.7 },
+  /* 3 ɔ         */ { jawOpen: 0.5, mouthFunnel: 0.4 },
+  /* 4 ɛ ʊ       */ { jawOpen: 0.3, ...lr('mouthStretch', 0.3) },
+  /* 5 ɝ         */ { jawOpen: 0.25, mouthFunnel: 0.3, mouthPucker: 0.2 },
+  /* 6 j i ɪ     */ { jawOpen: 0.15, ...lr('mouthStretch', 0.5) },
+  /* 7 w u       */ { jawOpen: 0.1, mouthPucker: 0.8, mouthFunnel: 0.3 },
+  /* 8 o         */ { jawOpen: 0.35, mouthFunnel: 0.6, mouthPucker: 0.3 },
+  /* 9 aʊ        */ { jawOpen: 0.6, mouthFunnel: 0.3 },
+  /* 10 ɔɪ       */ { jawOpen: 0.4, mouthFunnel: 0.5 },
+  /* 11 aɪ       */ { jawOpen: 0.6, ...lr('mouthStretch', 0.2) },
+  /* 12 h        */ { jawOpen: 0.3 },
+  /* 13 ɹ        */ { jawOpen: 0.2, mouthFunnel: 0.4, mouthPucker: 0.2 },
+  /* 14 l        */ { jawOpen: 0.3, ...lr('mouthUpperUp', 0.2) },
+  /* 15 s z      */ { jawOpen: 0.08, ...lr('mouthStretch', 0.4) },
+  /* 16 ʃ tʃ dʒ ʒ */ { jawOpen: 0.15, mouthFunnel: 0.6, mouthPucker: 0.3 },
+  /* 17 ð        */ { jawOpen: 0.2, ...lr('mouthLowerDown', 0.2) },
+  /* 18 f v      */ { jawOpen: 0.1, mouthRollLower: 0.5, ...lr('mouthUpperUp', 0.3) },
+  /* 19 d t n θ  */ { jawOpen: 0.2, ...lr('mouthUpperUp', 0.15), ...lr('mouthLowerDown', 0.15) },
+  /* 20 k g ŋ    */ { jawOpen: 0.3, ...lr('mouthStretch', 0.1) },
+  /* 21 p b m    */ { ...lr('mouthPress', 0.6), mouthRollLower: 0.2, mouthRollUpper: 0.2 },
+];
+const ARKIT_MOUTH = [...new Set(ARKIT_VISEME.flatMap((s) => Object.keys(s)))];
+// sans visèmes Azure (voix de secours) : les mêmes six sons que TALK_VISEMES, dosés par le volume
+const ARKIT_TALK = [2, 4, 8, 1, 5, 21];
+
 const add = (a: Pose, b: Pose, k = 1) => {
   for (const key of Object.keys(b) as BoneKey[]) {
     const v = b[key]!;
@@ -90,6 +126,10 @@ export class HumanHost {
   private silentFor = 0;
   /** forme de bouche Azure n° 0 à 21 → nom de la forme sur le visage (vis_sil_00 … vis_p_b_m_21) */
   private visemeName = new Map<number, string>();
+  /** visage sans visèmes Microsoft : la bouche est composée avec les formes ARKit */
+  private arkitMouth = false;
+  /** rotation qui amène les bras le long du corps, selon la pose de livraison du personnage */
+  private armDrop = 0.72;
 
   constructor(gltf: GLTF) {
     this.model = gltf.scene;
@@ -101,10 +141,22 @@ export class HumanHost {
       if (m.isMesh) {
         m.castShadow = true;
         m.frustumCulled = false;
-        if (m.morphTargetDictionary && 'vis_aa_02' in m.morphTargetDictionary) this.faces.push(m);
+        // visage : la tête, et les pièces qui bougent avec elle (cils, dents) quand elles sont séparées
+        const dict = m.morphTargetDictionary;
+        if (dict && ('vis_aa_02' in dict || 'jawOpen' in dict || 'eyeBlinkLeft' in dict)) this.faces.push(m);
         const mat = m.material as THREE.MeshStandardMaterial;
-        // cheveux, cils, sourcils : transparence propre
-        if (mat?.transparent || /hair|long|short|eyebrow|eyelash/i.test(m.name)) {
+        // le plateau n'a pas de décor à refléter : une matière « métal / brillant » (textures venues de Unity, ex. MetaPerson)
+        // y sort bleue avec des éclats blancs. On la rend mate : tissu et peau.
+        if (mat?.metalnessMap) {
+          mat.metalnessMap = null;
+          mat.roughnessMap = null;
+          mat.metalness = 0;
+          // tissu très mat, bijoux un peu luisants, peau entre les deux
+          mat.roughness = /outfit|cloth|shoe|hat/i.test(m.name) ? 0.85 : /earring|necklace|glasses/i.test(m.name) ? 0.3 : 0.6;
+          mat.needsUpdate = true;
+        }
+        // cheveux, cils, sourcils : transparence propre (pas la cornée, qui doit rester un voile)
+        if ((mat?.transparent || /hair|long|short|eyebrow|eyelash/i.test(m.name)) && !/cornea/i.test(m.name)) {
           mat.transparent = true;
           mat.alphaTest = 0.35;
           mat.depthWrite = true;
@@ -117,9 +169,21 @@ export class HumanHost {
       }
     });
     for (const [k, b] of this.bones) this.rest.set(k, b.quaternion.clone());
+    // la tête d'abord (c'est elle qui a le plus de formes)
+    const forms = (f: THREE.Mesh) => Object.keys(f.morphTargetDictionary ?? {}).length;
+    this.faces.sort((a, b) => forms(b) - forms(a));
     for (const name of Object.keys(this.faces[0]?.morphTargetDictionary ?? {})) {
       const m = /^vis_.*_(\d\d)$/.exec(name);
       if (m) this.visemeName.set(Number(m[1]), name);
+    }
+    this.arkitMouth = !this.visemeName.size && this.faces.some((f) => 'jawOpen' in f.morphTargetDictionary!);
+    // pose de livraison : de combien faut-il baisser les bras pour qu'ils tombent le long du corps ?
+    const arm = this.bones.get('lArm');
+    const fore = this.bones.get('lFore');
+    if (arm && fore) {
+      this.model.updateWorldMatrix(true, true);
+      const dir = fore.getWorldPosition(new THREE.Vector3()).sub(arm.getWorldPosition(new THREE.Vector3())).normalize();
+      this.armDrop = Math.max(0, ARMS_DOWN - Math.asin(THREE.MathUtils.clamp(-dir.y, -1, 1)));
     }
     this.root.add(this.model);
     this.root.position.set(this.x, 0, 0);
@@ -171,6 +235,21 @@ export class HumanHost {
   }
   get position() {
     return this.root.position;
+  }
+  /** diagnostic : l'animation en cours (nom et dose de chacune) */
+  get playing() {
+    return [...this.actions.entries()].filter(([, a]) => a.isRunning() && a.getEffectiveWeight() > 0.01).map(([name, a]) => `${name} ${a.getEffectiveWeight().toFixed(2)}`);
+  }
+  /** diagnostic : les formes du visage actives à cet instant (nom → dose) */
+  get faceDebug() {
+    const f = this.faces[0];
+    if (!f) return {};
+    const inf = f.morphTargetInfluences!;
+    return Object.fromEntries(
+      Object.entries(f.morphTargetDictionary!)
+        .filter(([, i]) => inf[i] > 0.02)
+        .map(([name, i]) => [name, +inf[i].toFixed(2)]),
+    );
   }
 
   walkTo(x: number) {
@@ -227,8 +306,8 @@ export class HumanHost {
     const t = this.time;
     const p: Pose = {
       // bras le long du corps (le modèle est livré bras écartés), coudes un peu pliés
-      lArm: [0, 0.12, -0.72],
-      rArm: [0, -0.12, 0.72],
+      lArm: [0, 0.12, -this.armDrop],
+      rArm: [0, -0.12, this.armDrop],
       lFore: [0, 0, 0],
       rFore: [0, 0, 0],
     };
@@ -397,6 +476,13 @@ export class HumanHost {
           if (name in d) inf[d[name]] += ((name === want && viseme !== 0 ? 1 : 0) - inf[d[name]]) * Math.min(1, dt * 28);
         }
         set('jawOpen', 0);
+      } else if (this.arkitMouth) {
+        // pas de visèmes Microsoft sur ce visage : la même forme, composée avec les expressions ARKit
+        const shape = ARKIT_VISEME[viseme ?? ARKIT_TALK[this.viseme]] ?? {};
+        const k = viseme !== null ? 1 : this.mouth;
+        for (const name of ARKIT_MOUTH) {
+          if (name in d) inf[d[name]] += ((shape[name] ?? 0) * k - inf[d[name]]) * Math.min(1, dt * 24);
+        }
       } else {
         for (const v of TALK_VISEMES) set(v, v === TALK_VISEMES[this.viseme] ? this.mouth * 0.9 : 0);
         set('jawOpen', this.mouth * 0.35);
