@@ -23,7 +23,21 @@ export type HostEvent =
   | 'final'
   | 'champion'
   | 'paused'
-  | 'cancel';
+  | 'cancel'
+  // version 2 : les trois manches
+  | 'round1'
+  | 'round2'
+  | 'round3'
+  | 'qualified'
+  | 'roundQualified'
+  | 'tiebreak'
+  | 'serieTurn'
+  | 'serieEnd'
+  | 'pass'
+  | 'definition'
+  | 'handTo'
+  | 'duelGood'
+  | 'streak';
 
 export type HostInfo = {
   id: HostId;
@@ -41,7 +55,7 @@ export type HostInfo = {
   lines: Record<HostEvent, string[]>;
 };
 
-// {name} : un candidat ; {names} : plusieurs ; {round}, {score}, {answer}
+// {name} : un candidat ; {names} : plusieurs ; {round}, {score}, {answer}, {theme}, {points}, {streak}
 export const HOSTS: Record<HostId, HostInfo> = {
   deena: {
     id: 'deena',
@@ -70,6 +84,23 @@ export const HOSTS: Record<HostId, HostInfo> = {
       champion: ['Notre champion ce soir : {name} ! Bravo !', 'Et le Défi des Champions est remporté par… {name} !'],
       paused: ['Petite pause ! On revient tout de suite.'],
       cancel: ['On passe cette question.'],
+      round1: ['Première manche : Le Grand Buzz ! Buzzez dès que vous savez. Un point par bonne réponse, les trois premiers à {target} points sont qualifiés !'],
+      round2: [
+        'Deuxième manche : La Série d’Or ! Chacun son tour, {seconds} secondes pour répondre au maximum de questions. Vous pouvez dire « Je passe ». Les deux meilleurs vont en finale !',
+      ],
+      round3: [
+        'La grande finale : Le Face-à-face ! Des définitions en quatre indices. Plus tôt vous trouvez, plus vous marquez. Le premier à {target} points est champion !',
+      ],
+      qualified: ['{name} atteint les {target} points : qualifié !', 'Et de {target} pour {name} ! Direction la manche suivante !'],
+      roundQualified: ['Bravo à {names}, vous êtes qualifiés !', '{names} : vous continuez l’aventure !'],
+      tiebreak: ['Égalité ! {names}, on vous départage : la première bonne réponse l’emporte !'],
+      serieTurn: ['{name}, à toi ! Ton thème : {theme}. Tes {seconds} secondes commencent… maintenant !', 'Place à {name} ! Thème : {theme}. C’est parti !'],
+      serieEnd: ['Temps écoulé ! {name} termine avec {score} bonnes réponses.', 'Stop ! {score} pour {name}, bravo !'],
+      pass: ['On passe !', 'Suivante !'],
+      definition: ['Nouvelle définition !', 'Écoutez bien cette définition…'],
+      handTo: ['Mauvaise réponse ! {name}, la main est à toi.', 'Raté ! {name}, à toi de jouer.'],
+      duelGood: ['Oui ! C’était {answer} ! {points} points pour {name} !', 'Bravo {name} ! {answer}, {points} points !'],
+      streak: ['{name} remporte sa {streak}e victoire d’affilée ! Quel règne !'],
     },
   },
   yves: {
@@ -99,6 +130,25 @@ export const HOSTS: Record<HostId, HostInfo> = {
       champion: ['Le champion du soir, c’est {name} ! Bravo !', '{name} remporte Le Défi des Champions !'],
       paused: ['Petite pause, on revient vite !'],
       cancel: ['On saute cette question.'],
+      round1: [
+        'Manche 1 : Le Grand Buzz ! Vous buzzez quand vous voulez, même pendant que je lis. Un point par bonne réponse : les trois premiers à {target} points passent !',
+      ],
+      round2: [
+        'Manche 2 : La Série d’Or ! Chacun son tour, {seconds} secondes chrono pour enchaîner un maximum de bonnes réponses. « Je passe », c’est permis ! Les deux meilleurs vont en finale !',
+      ],
+      round3: [
+        'C’est la finale : Le Face-à-face ! Je lis une définition en quatre indices. Trouvez vite : 4 points au premier indice, 1 au dernier. Premier à {target} points, champion !',
+      ],
+      qualified: ['{target} points pour {name} ! Qualifié !', '{name} passe la barre des {target} : qualifié !'],
+      roundQualified: ['{names}, vous êtes qualifiés ! Bravo !', 'Félicitations {names}, on continue !'],
+      tiebreak: ['Égalité parfaite ! {names}, question de départage : premier qui trouve, gagne !'],
+      serieTurn: ['{name}, c’est ton tour ! Thème : {theme}. Top chrono !', 'À toi {name} ! Thème : {theme}. Go !'],
+      serieEnd: ['Terminé ! {score} bonnes réponses pour {name} !', 'Fin du chrono : {name} fait {score} !'],
+      pass: ['Je passe ! Suivante…', 'Allez, suivante !'],
+      definition: ['Nouvelle définition !', 'Attention, définition !'],
+      handTo: ['Mauvaise réponse ! {name}, la main est à toi !', 'Non ! {name}, à toi la main !'],
+      duelGood: ['{answer} ! {points} points pour {name} !', 'Exact, {answer} ! {name} prend {points} points !'],
+      streak: ['{name} : {streak} victoires de suite ! Qui va l’arrêter ?'],
     },
   },
 };
@@ -120,17 +170,41 @@ export const MOOD_OF: Record<HostEvent, Mood> = {
   champion: 'clap',
   paused: 'neutral',
   cancel: 'neutral',
+  round1: 'excited',
+  round2: 'excited',
+  round3: 'excited',
+  qualified: 'happy',
+  roundQualified: 'clap',
+  tiebreak: 'excited',
+  serieTurn: 'point',
+  serieEnd: 'clap',
+  pass: 'neutral',
+  definition: 'point',
+  handTo: 'point',
+  duelGood: 'happy',
+  streak: 'clap',
 };
 
 export const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`);
 
 /** Une réplique de l'animateur pour cet événement */
-export function lineFor(host: HostId, ev: HostEvent, vars: { name?: string; names?: string[]; round?: number; answer?: string } = {}, rnd = Math.random) {
+export function lineFor(
+  host: HostId,
+  ev: HostEvent,
+  vars: { name?: string; names?: string[]; round?: number; answer?: string; theme?: string; score?: number; points?: number; streak?: number; target?: number; seconds?: number } = {},
+  rnd = Math.random,
+) {
   const list = HOSTS[host].lines[ev];
   const t = list[Math.floor(rnd() * list.length)] ?? '';
   return t
     .replace('{name}', vars.name ?? '')
     .replace('{names}', joinNames(vars.names ?? []))
     .replace('{round}', String(vars.round ?? ''))
-    .replace('{answer}', vars.answer ?? '');
+    .replace('{answer}', vars.answer ?? '')
+    .replace('{theme}', vars.theme ?? '')
+    .replace('{score}', String(vars.score ?? 0))
+    .replace('{points}', String(vars.points ?? 0))
+    .replace('{streak}', String(vars.streak ?? 0))
+    .replace('{target}', String(vars.target ?? ''))
+    .replace('{seconds}', String(vars.seconds ?? ''));
 }

@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Path, RadialGradient, Skia, vec } from '@shopify/react-native-skia';
 import type { HostId, Mood } from './engine';
 import { HOSTS } from './hosts';
 
@@ -16,32 +17,103 @@ export const GOLD = '#F3D27A';
 export const GOLD_DEEP = '#B8862B';
 export const NAVY = '#0B1036';
 
-/** Le décor, sur tout l'écran */
-export function StudioBackdrop({ flash }: { flash?: 'good' | 'wrong' | 'buzz' | null }) {
-  const { width, height } = useWindowDimensions();
+// Le plateau : l'image du décor (assets/champions/plateau.jpg, 941 × 1672) et, par-dessus, les jeux de lumière animés.
+// Les positions ci-dessous sont en pixels de l'image ; elles sont converties en points d'écran selon le cadrage.
+const PLATEAU = require('../../assets/champions/plateau.jpg');
+const IMG = { w: 941, h: 1672 };
+/** la rangée de petits projecteurs au pied du mur : elle vient se poser juste au-dessus de la carte de la question */
+const STAGE_Y = 912;
+const BULBS = {
+  // en haut (gold / bleu), sur la grande arche, au-dessus du mur
+  top: [
+    [62, 15, 'g'],
+    [330, 25, 'b'],
+    [603, 22, 'b'],
+    [870, 15, 'g'],
+  ],
+  arch: [
+    [48, 258, 'b'],
+    [160, 272, 'g'],
+    [267, 295, 'b'],
+    [396, 318, 'g'],
+    [543, 318, 'g'],
+    [672, 295, 'b'],
+    [782, 272, 'g'],
+    [900, 256, 'b'],
+  ],
+  wall: [
+    [178, 507, 'g'],
+    [348, 515, 'b'],
+    [595, 515, 'b'],
+    [762, 507, 'g'],
+  ],
+  stage: [
+    [262, 912, 'g'],
+    [374, 912, 'b'],
+    [469, 910, 'g'],
+    [566, 912, 'b'],
+    [678, 912, 'g'],
+  ],
+} as const;
+const WALL = { x: 165, y: 560, w: 610, h: 330 };
+const PANELS = [
+  { x: 0, y: 490, w: 95, h: 380 },
+  { x: 846, y: 490, w: 95, h: 380 },
+];
+
+/** Le décor, sur tout l'écran. `floorY` : le haut de la carte de la question (le sol de la scène commence là). */
+export function StudioBackdrop({
+  flash,
+  floorY,
+  tone = 'buzz',
+}: {
+  flash?: 'good' | 'wrong' | 'buzz' | null;
+  floorY?: number;
+  stageRight?: number;
+  /** ambiance lumineuse de la manche : bleu et or (Grand Buzz), or (Série d'Or), bleu contre rouge (Face-à-face) */
+  tone?: 'buzz' | 'serie' | 'duel';
+}) {
+  const { width: W, height: H } = useWindowDimensions();
+  // cadrage : l'image couvre tout l'écran, et la rangée de projecteurs de la scène tombe juste au-dessus de la carte
+  const floor = floorY ?? H * 0.5;
+  const s = Math.max(H / IMG.h, W / IMG.w, (H - floor) / (IMG.h - STAGE_Y));
+  const oy = Math.max(H - IMG.h * s, Math.min(0, floor - 6 - STAGE_Y * s));
+  const ox = (W - IMG.w * s) / 2;
+  const X = (px: number) => ox + px * s;
+  const Y = (py: number) => oy + py * s;
+
   const sweep = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0)).current;
+  const twinkle = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
+  const shine = useRef(new Animated.Value(0)).current;
   const hit = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    const a = Animated.loop(
-      Animated.sequence([
-        Animated.timing(sweep, { toValue: 1, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(sweep, { toValue: 0, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]),
-    );
-    const b = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 1400, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 1400, useNativeDriver: true }),
-      ]),
-    );
-    a.start();
-    b.start();
-    return () => {
-      a.stop();
-      b.stop();
-    };
-  }, [sweep, pulse]);
+    const loops = [
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(sweep, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(sweep, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]),
+      ),
+      ...twinkle.map((v, i) =>
+        Animated.loop(
+          Animated.sequence([
+            Animated.delay(i * 380),
+            Animated.timing(v, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+            Animated.timing(v, { toValue: 0, duration: 700 + i * 200, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+          ]),
+        ),
+      ),
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(shine, { toValue: 1, duration: 3200, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+          Animated.delay(1400),
+          Animated.timing(shine, { toValue: 0, duration: 0, useNativeDriver: true }),
+        ]),
+      ),
+    ];
+    loops.forEach((l) => l.start());
+    return () => loops.forEach((l) => l.stop());
+  }, [sweep, twinkle, shine]);
   // bonne réponse, buzz : un éclair de lumière sur tout le plateau
   useEffect(() => {
     if (!flash) return;
@@ -49,67 +121,136 @@ export function StudioBackdrop({ flash }: { flash?: 'good' | 'wrong' | 'buzz' | 
     Animated.timing(hit, { toValue: 0, duration: 900, useNativeDriver: true }).start();
   }, [flash, hit]);
 
-  const beam = (left: number, from: string, to: string, flip = 1) => (
-    <Animated.View
-      key={`${left}-${flip}`}
-      style={[
-        styles.beam,
-        {
-          left,
-          height: height * 0.75,
-          transform: [{ rotate: sweep.interpolate({ inputRange: [0, 1], outputRange: [`${-14 * flip}deg`, `${14 * flip}deg`] }) }],
-        },
-      ]}
-    >
-      <LinearGradient colors={[from, to, 'transparent']} style={StyleSheet.absoluteFill} />
-    </Animated.View>
-  );
+  const glow = (pts: readonly (readonly [number, number, string])[], r: number) =>
+    pts.map(([px, py, c], i) => (
+      <Circle key={i} cx={X(px)} cy={Y(py)} r={r}>
+        <RadialGradient
+          c={vec(X(px), Y(py))}
+          r={r}
+          colors={c === 'g' ? ['rgba(255,236,170,1)', 'rgba(255,190,80,0.55)', 'transparent'] : ['rgba(220,235,255,1)', 'rgba(90,150,255,0.55)', 'transparent']}
+        />
+      </Circle>
+    ));
+  // les ampoules en trois groupes qui scintillent à tour de rôle
+  const groups = [
+    [...BULBS.top.filter((_, i) => i % 2 === 0), ...BULBS.arch.filter((_, i) => i % 3 === 0), ...BULBS.stage.filter((_, i) => i % 2 === 0)],
+    [...BULBS.top.filter((_, i) => i % 2 === 1), ...BULBS.arch.filter((_, i) => i % 3 === 1), ...BULBS.wall.filter((_, i) => i % 2 === 0)],
+    [...BULBS.arch.filter((_, i) => i % 3 === 2), ...BULBS.wall.filter((_, i) => i % 2 === 1), ...BULBS.stage.filter((_, i) => i % 2 === 1)],
+  ];
+
+  // un faisceau de projecteur : un cône de lumière qui pivote depuis son ampoule
+  const beam = (px: number, py: number, color: string, len: number, from: number, to: number, key: string) => {
+    const w = len * 0.42;
+    const cone = Skia.Path.MakeFromSVGString(`M ${w / 2 - 3} 0 L ${w / 2 + 3} 0 L ${w} ${len} L 0 ${len} Z`)!;
+    return (
+      <Animated.View
+        key={key}
+        style={{
+          position: 'absolute',
+          left: X(px) - w / 2,
+          top: Y(py),
+          width: w,
+          height: len,
+          transformOrigin: 'top',
+          transform: [{ rotate: sweep.interpolate({ inputRange: [0, 1], outputRange: [`${from}deg`, `${to}deg`] }) }],
+        }}
+      >
+        <Canvas style={StyleSheet.absoluteFill}>
+          <Path path={cone}>
+            <SkLinear start={vec(0, 0)} end={vec(0, len)} colors={[color, 'transparent']} />
+            <BlurMask blur={10} style="normal" />
+          </Path>
+        </Canvas>
+      </Animated.View>
+    );
+  };
+  const wall = { left: X(WALL.x), top: Y(WALL.y), width: WALL.w * s, height: WALL.h * s };
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <LinearGradient colors={['#05061A', NAVY, '#141A5C', '#070814']} locations={[0, 0.35, 0.62, 1]} style={StyleSheet.absoluteFill} />
-      {/* arche dorée au fond */}
-      <View style={[styles.arch, { width: width * 1.5, height: width * 1.5, borderRadius: width, left: -width * 0.25, top: height * 0.06 }]} />
-      <View style={[styles.arch2, { width: width * 1.2, height: width * 1.2, borderRadius: width, left: -width * 0.1, top: height * 0.12 }]} />
-      {/* panneaux de LED de chaque côté */}
-      {[0.04, 0.84].map((x) => (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#04061C' }]} pointerEvents="none">
+      <Image source={PLATEAU} style={{ position: 'absolute', left: ox, top: oy, width: IMG.w * s, height: IMG.h * s }} contentFit="fill" />
+
+      {/* reflet de lumière qui traverse le mur LED */}
+      <View style={[styles.wallShine, wall]}>
         <Animated.View
-          key={x}
-          style={[
-            styles.led,
-            { left: width * x, top: height * 0.2, height: height * 0.42, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0.7] }) },
-          ]}
+          style={{
+            position: 'absolute',
+            top: -wall.height * 0.3,
+            width: wall.width * 0.35,
+            height: wall.height * 1.6,
+            transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-wall.width * 0.4, wall.width * 1.05] }) }, { rotate: '18deg' }],
+          }}
         >
           <LinearGradient
-            colors={['rgba(80,120,255,0.0)', 'rgba(80,120,255,0.55)', 'rgba(243,210,122,0.35)', 'rgba(80,120,255,0.0)']}
+            colors={['transparent', 'rgba(140,185,255,0.32)', 'rgba(200,220,255,0.45)', 'rgba(140,185,255,0.32)', 'transparent']}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
-      ))}
-      {/* projecteurs */}
-      {beam(width * 0.12, 'rgba(120,150,255,0.35)', 'rgba(120,150,255,0.08)')}
-      {beam(width * 0.42, 'rgba(243,210,122,0.30)', 'rgba(243,210,122,0.06)', -1)}
-      {beam(width * 0.72, 'rgba(120,150,255,0.30)', 'rgba(120,150,255,0.06)')}
-      {/* rampe de lumières en haut */}
-      <View style={[styles.lights, { top: height * 0.16, width }]}>
-        {Array.from({ length: 9 }).map((_, i) => (
-          <Animated.View
-            key={i}
-            style={[
-              styles.bulb,
-              { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: i % 2 ? [0.4, 1] : [1, 0.45] }) },
-              i % 3 === 1 && { backgroundColor: '#8FB0FF' },
-            ]}
-          />
-        ))}
       </View>
-      {/* sol brillant */}
+
+      {/* panneaux LED dorés : ils respirent */}
+      {PANELS.map((p, i) => (
+        <Animated.View
+          key={i}
+          style={{
+            position: 'absolute',
+            left: X(p.x),
+            top: Y(p.y),
+            width: p.w * s,
+            height: p.h * s,
+            backgroundColor: 'rgba(255,200,90,0.28)',
+            opacity: twinkle[i + 1].interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+          }}
+        />
+      ))}
+
+      {/* projecteurs qui balaient la scène */}
+      {beam(330, 25, 'rgba(110,160,255,0.42)', H * 0.55, -14, 10, 'b1')}
+      {beam(603, 22, 'rgba(110,160,255,0.42)', H * 0.55, 12, -10, 'b2')}
+      {beam(62, 15, 'rgba(255,205,110,0.36)', H * 0.5, -22, -6, 'g1')}
+      {beam(870, 15, 'rgba(255,205,110,0.36)', H * 0.5, 22, 6, 'g2')}
+      {beam(396, 318, 'rgba(255,205,110,0.30)', H * 0.3, 8, -8, 'g3')}
+      {beam(543, 318, 'rgba(255,205,110,0.30)', H * 0.3, -8, 8, 'g4')}
+
+      {/* ambiance de la manche */}
+      {tone === 'serie' && (
+        <LinearGradient
+          colors={['transparent', 'rgba(255,190,80,0.22)', 'transparent']}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          locations={[0.15, 0.45, 0.8]}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+      {tone === 'duel' && (
+        <LinearGradient
+          colors={['rgba(60,110,255,0.28)', 'transparent', 'rgba(255,50,80,0.26)']}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+      {/* haut et bas un peu plus sombres : le titre et les commentaires restent lisibles sur l'image lumineuse */}
       <LinearGradient
-        colors={['transparent', 'rgba(60,90,255,0.25)', 'rgba(243,210,122,0.18)', 'rgba(0,0,0,0.9)']}
-        locations={[0, 0.3, 0.55, 1]}
-        style={[styles.floor, { top: height * 0.55, height: height * 0.45 }]}
+        colors={['rgba(3,4,22,0.85)', 'rgba(3,4,22,0.35)', 'transparent']}
+        locations={[0, 0.55, 1]}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, height: H * 0.2 }}
       />
-      <View style={[styles.floorLine, { top: height * 0.62 }]} />
+      <LinearGradient
+        colors={['transparent', 'rgba(3,4,22,0.55)', 'rgba(3,4,22,0.9)']}
+        locations={[0, 0.45, 1]}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: H * 0.3 }}
+      />
+
+      {/* les ampoules scintillent */}
+      {groups.map((pts, i) => (
+        <Animated.View key={i} style={[StyleSheet.absoluteFill, { opacity: twinkle[i] }]}>
+          <Canvas style={StyleSheet.absoluteFill}>{glow(pts, 14)}</Canvas>
+        </Animated.View>
+      ))}
+
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
@@ -130,6 +271,7 @@ export function HostAvatar({
   talking,
   top,
   width: boxW,
+  height: boxH,
   onEntered,
 }: {
   host: HostId;
@@ -138,13 +280,15 @@ export function HostAvatar({
   top: number;
   /** largeur de la scène (sans la colonne des candidats) */
   width?: number;
+  /** hauteur maximale (le bas passe derrière la carte de la question) */
+  height?: number;
   onEntered?: () => void;
 }) {
   const { width, height } = useWindowDimensions();
   const h = HOSTS[host];
   // en pied : le cadre suit le format vertical des vidéos (9:16)
   const w = boxW ?? width * 0.74;
-  const hh = Math.min(w * (16 / 9), height * 0.74);
+  const hh = Math.min(w * (16 / 9), height * 0.74, boxH ?? Infinity);
   const enter = useRef(new Animated.Value(0)).current;
   const breathe = useRef(new Animated.Value(0)).current;
   const react = useRef(new Animated.Value(0)).current;
@@ -242,15 +386,30 @@ export function HostAvatar({
         <Image source={h.poster} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" transition={350} />
       )}
       {/* les bords se fondent dans le décor */}
-      <LinearGradient colors={['rgba(11,16,54,1)', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0.3, y: 0 }} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={['transparent', 'rgba(11,16,54,1)']} start={{ x: 0.7, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={['rgba(14,20,72,1)', 'rgba(14,20,72,0.6)', 'transparent']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.38, y: 0 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient
+        colors={['transparent', 'rgba(14,20,72,0.6)', 'rgba(14,20,72,1)']}
+        start={{ x: 0.62, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={StyleSheet.absoluteFill}
+      />
       <LinearGradient
         colors={['rgba(11,16,54,1)', 'rgba(11,16,54,0.6)', 'transparent']}
         start={{ x: 0, y: 0 }}
         end={{ x: 0, y: 0.28 }}
         style={StyleSheet.absoluteFill}
       />
-      <LinearGradient colors={['transparent', 'rgba(7,8,20,0.96)']} start={{ x: 0, y: 0.7 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={['transparent', 'rgba(14,20,72,0.85)', 'rgba(14,20,72,1)']}
+        start={{ x: 0, y: 0.6 }}
+        end={{ x: 0, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
       {/* halo doré de réaction */}
       <Animated.View
         style={[
@@ -276,12 +435,23 @@ export function HostCaption({ host, text, at, muted }: { host: HostId; text: str
     fade.setValue(0);
     Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     let n = 0;
+    let hide: ReturnType<typeof setTimeout> | undefined;
     const t = setInterval(() => {
       n += 2;
       setShown(n);
-      if (n >= text.length) clearInterval(t);
+      if (n >= text.length) {
+        clearInterval(t);
+        // comme un sous-titre : la bulle s'efface un moment après la fin de la phrase
+        hide = setTimeout(
+          () => Animated.timing(fade, { toValue: 0, duration: 400, useNativeDriver: true }).start(),
+          Math.max(3000, text.length * 55),
+        );
+      }
     }, 28);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      if (hide) clearTimeout(hide);
+    };
   }, [text, at, fade]);
   if (!text || muted) return null;
   return (
@@ -298,14 +468,7 @@ export function HostCaption({ host, text, at, muted }: { host: HostId; text: str
 }
 
 const styles = StyleSheet.create({
-  beam: { position: 'absolute', top: -40, width: 70, borderBottomLeftRadius: 60, borderBottomRightRadius: 60, opacity: 0.9 },
-  arch: { position: 'absolute', borderWidth: 3, borderColor: 'rgba(243,210,122,0.45)', shadowColor: GOLD, shadowOpacity: 0.9, shadowRadius: 18 },
-  arch2: { position: 'absolute', borderWidth: 1.5, borderColor: 'rgba(120,150,255,0.35)' },
-  led: { position: 'absolute', width: 34, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(243,210,122,0.25)' },
-  lights: { position: 'absolute', flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 18 },
-  bulb: { width: 9, height: 9, borderRadius: 5, backgroundColor: GOLD, shadowColor: GOLD, shadowOpacity: 1, shadowRadius: 8 },
-  floor: { position: 'absolute', left: 0, right: 0 },
-  floorLine: { position: 'absolute', left: 0, right: 0, height: 2, backgroundColor: 'rgba(243,210,122,0.35)' },
+  wallShine: { position: 'absolute', overflow: 'hidden' },
   host: { position: 'absolute', overflow: 'hidden', borderRadius: 4 },
   halo: { borderWidth: 3, borderColor: GOLD, borderRadius: 8 },
   demo: { position: 'absolute', right: 8, top: 44, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
@@ -316,7 +479,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 14,
-    backgroundColor: 'rgba(5,6,26,0.78)',
+    backgroundColor: 'rgba(8,10,38,0.97)',
     borderWidth: 1,
     borderColor: 'rgba(243,210,122,0.45)',
   },

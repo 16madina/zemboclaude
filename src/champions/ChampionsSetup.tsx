@@ -10,6 +10,8 @@ import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mode } from './engi
 import { HOSTS } from './hosts';
 import type { Category } from './questionBank';
 import { GOLD } from './Studio';
+import { ROUND_NAMES } from './v2/match';
+import { MATCH_RULES } from './v2/rules';
 
 // Avant le live : 1. choisir son animateur IA (Yves ou Deena) ; 2. régler l'émission ; 3. « LANCER LE LIVE ».
 // L'utilisateur reste l'hôte officiel du live : l'animateur IA présente, il ne possède rien.
@@ -27,10 +29,18 @@ const CATEGORIES: { id: Category | 'all'; label: string }[] = [
   { id: 'cinema', label: 'Cinéma' },
   { id: 'langue', label: 'Langue française' },
 ];
+// Manche 1 seulement : la Série d'Or et le Face-à-face se jouent toujours à voix haute
 const MODES: { id: Mode; label: string; sub: string }[] = [
-  { id: 'mixte', label: 'Mixte', sub: 'Questions ouvertes et QCM' },
-  { id: 'oral', label: 'Rapidité orale', sub: 'On buzze et on répond à voix haute' },
-  { id: 'qcm', label: 'QCM', sub: '4 propositions A, B, C, D' },
+  { id: 'qcm', label: 'Propositions A, B, C, D', sub: 'Le candidat touche la bonne réponse (ou la dit)' },
+  { id: 'oral', label: 'À voix haute', sub: 'Sans propositions : on buzze et on répond' },
+];
+
+/** Les 3 manches, avec les chiffres des règles (rules.ts) */
+const R = MATCH_RULES;
+const DEROULE: { icon: keyof typeof Ionicons.glyphMap; name: string; text: string }[] = [
+  { icon: 'flash', name: ROUND_NAMES[1], text: `4 candidats buzzent. Les ${R.buzz.qualify} premiers à ${R.buzz.target} points passent.` },
+  { icon: 'list', name: ROUND_NAMES[2], text: `${R.serie.seconds} secondes chacun pour enchaîner les bonnes réponses. Les ${R.serie.qualify} meilleurs vont en finale.` },
+  { icon: 'search', name: ROUND_NAMES[3], text: `Des définitions en 4 indices (${R.duel.points.join('-')} points). Le premier à ${R.duel.target} points est champion.` },
 ];
 
 export function ChampionsSetup({ open, onClose, onStart }: { open: boolean; onClose: () => void; onStart: (c: ChampStart) => void }) {
@@ -46,6 +56,8 @@ function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampSta
   const [step, setStep] = useState<'host' | 'config'>('host');
   const [cfg, setCfg] = useState<ChampConfig>(DEFAULT_CONFIG);
   const set = <K extends keyof ChampConfig>(k: K, v: ChampConfig[K]) => setCfg((c) => ({ ...c, [k]: v }));
+  // l'ancien choix « mixte » se joue en propositions A-D
+  const mode = cfg.mode === 'oral' ? 'oral' : 'qcm';
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -114,56 +126,28 @@ function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampSta
               onChange={(v) => set('visibility', v)}
             />
 
-            <Label>Candidats sur scène</Label>
-            <Chips
-              value={String(cfg.seats)}
-              options={[
-                ['2', '2'],
-                ['3', '3'],
-                ['4', '4'],
-              ]}
-              onChange={(v) => set('seats', Number(v))}
-            />
+            <Label>Le déroulé</Label>
+            <View style={styles.deroule}>
+              {DEROULE.map((d, i) => (
+                <View key={d.name} style={styles.step}>
+                  <View style={styles.stepNo}>
+                    <Text style={styles.stepNoText}>{i + 1}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stepName}>
+                      <Ionicons name={d.icon} size={14} color={GOLD} /> {d.name}
+                    </Text>
+                    <Text style={styles.stepText}>{d.text}</Text>
+                  </View>
+                </View>
+              ))}
+              <Text style={styles.stepNote}>Le champion garde sa place pour la partie suivante.</Text>
+            </View>
 
-            <Label>Manches (la dernière est la finale)</Label>
-            <Chips
-              value={String(cfg.rounds)}
-              options={[
-                ['2', '2'],
-                ['3', '3'],
-                ['4', '4'],
-              ]}
-              onChange={(v) => set('rounds', Number(v))}
-            />
-
-            <Label>Questions par manche</Label>
-            <Chips
-              value={String(cfg.perRound)}
-              options={[
-                ['3', '3'],
-                ['5', '5'],
-                ['7', '7'],
-                ['10', '10'],
-              ]}
-              onChange={(v) => set('perRound', Number(v))}
-            />
-
-            <Label>Temps pour répondre après un buzz</Label>
-            <Chips
-              value={String(cfg.answerSec)}
-              options={[
-                ['5', '5 s'],
-                ['8', '8 s'],
-                ['12', '12 s'],
-                ['20', '20 s'],
-              ]}
-              onChange={(v) => set('answerSec', Number(v))}
-            />
-
-            <Label>Type de questions</Label>
+            <Label>Manche 1 : les réponses</Label>
             {MODES.map((m) => (
-              <Pressable key={m.id} onPress={() => set('mode', m.id)} style={[styles.option, cfg.mode === m.id && styles.optionOn]}>
-                <Ionicons name={cfg.mode === m.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={cfg.mode === m.id ? GOLD : colors.textDim} />
+              <Pressable key={m.id} onPress={() => set('mode', m.id)} style={[styles.option, mode === m.id && styles.optionOn]}>
+                <Ionicons name={mode === m.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={mode === m.id ? GOLD : colors.textDim} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.optionTitle}>{m.label}</Text>
                   <Text style={styles.optionSub}>{m.sub}</Text>
@@ -411,6 +395,13 @@ const styles = StyleSheet.create({
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16 },
   free: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginTop: 20, padding: 12, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)' },
   freeText: { flex: 1, color: colors.textDim, fontSize: 12.5, lineHeight: 18 },
+  deroule: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: 'rgba(243,210,122,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.25)' },
+  step: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  stepNo: { width: 24, height: 24, borderRadius: 12, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  stepNoText: { color: '#1D1405', fontSize: 13, fontWeight: '900' },
+  stepName: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  stepText: { color: colors.textDim, fontSize: 13, lineHeight: 18, marginTop: 1 },
+  stepNote: { color: GOLD, fontSize: 12.5, fontWeight: '700', fontStyle: 'italic' },
   demoBtn: { alignItems: 'center', paddingVertical: 14 },
   demoBtnText: { color: colors.textDim, fontSize: 13.5, fontWeight: '700', textDecorationLine: 'underline' },
 });

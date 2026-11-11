@@ -57,7 +57,7 @@ export const DEFAULT_CONFIG: ChampConfig = {
   perRound: 5,
   answerSec: 8,
   category: 'all',
-  mode: 'mixte',
+  mode: 'qcm',
   comments: 'all',
   gifts: true,
   queue: true,

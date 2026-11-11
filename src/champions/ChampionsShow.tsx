@@ -1,7 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import {
+  Alert,
+  Animated,
+  Easing,
+  Keyboard,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,9 +25,9 @@ import { colors, goldGradient } from '../theme';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
 import { useFriendList } from '../games/GameSetup';
-import { BOTS, type Bot } from '../games/bots';
+import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
-import { publishGame, sendMove, useGameState, useMoves } from '../games/gameSync';
+import { sendMove, useGameState } from '../games/gameSync';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -30,54 +46,37 @@ import { LiveShareSheet } from '../live/LiveShareSheet';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
 import { useStage } from '../live/stage';
-import {
-  DEFAULT_CONFIG,
-  afterReveal,
-  askQuestion,
-  cancelQuestion,
-  dropPlayer,
-  giveFloor,
-  isFinal,
-  judge,
-  newShow,
-  nextRound,
-  pickQuestion,
-  ranking,
-  readEndsAt,
-  setPaused,
-  tick,
-  wordsAt,
-  wordsOf,
-  type ChampConfig,
-  type HostId,
-  type Mood,
-  type Show,
-} from './engine';
+import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mood } from './engine';
 import { HOSTS, MOOD_OF, lineFor, type HostEvent } from './hosts';
-import { QUESTIONS, type Question } from './questionBank';
-import { check } from './answer';
-import { useBuzzButton, useBuzzWinner } from './buzz';
-import { GOLD, HostAvatar, HostCaption, StudioBackdrop } from './Studio';
+import { useBuzzButton } from './buzz';
+import { GOLD, HostCaption, StudioBackdrop } from './Studio';
 import type { ChampStart } from './ChampionsSetup';
+import { answerKey, lockedNow, openBuzzKey, speaker, type Match, type Reign } from './v2/match';
+import { serieCurrent, serieLeft } from './v2/serie';
+import { CATEGORY_LABEL, serieTheme } from './v2/content';
+import { useHostMatch } from './v2/useHostMatch';
+import type { Vars } from './v2/narration';
+import { frame, layoutBuzz, layoutDuel, layoutSerie, type Rect } from './v2/ui/layouts';
+import { Tile } from './v2/ui/Tile';
+import { BuzzBox, boxHeight } from './v2/ui/BuzzBox';
+import { SerieQuestion, SeriesRow, TimerRing } from './v2/ui/SeriePanel';
+import { DefinitionPanel, DuelBuzz, Podium, VersusMark } from './v2/ui/DuelPanel';
+import { ChampionOverlay, Lobby, RoundBar, RoundEndPanel, RoundIntro } from './v2/ui/Overlays';
 
-// Le Défi des Champions en direct.
-// - L'hôte (celui qui a lancé le live) fait tourner le moteur de jeu sur son téléphone et publie l'état
-//   (lives/{salle}/game/state). Il accepte les candidats, met en pause, annule une question, juge les réponses orales.
-// - Le buzzer est arbitré par le serveur (buzz.ts) : le téléphone de l'hôte ne fait qu'apprendre qui a gagné.
-// - Les candidats voient leur gros bouton BUZZ ; les spectateurs regardent, commentent, envoient des cadeaux,
-//   et peuvent demander à participer.
-// - Mode démo : tout se passe sur le téléphone, avec 3 candidats virtuels (non diffusé, pour essayer le jeu).
-// Animateur IA : en phase 1, ses répliques sont écrites à l'avance et affichées en sous-titres (pas encore de voix).
+// Le Défi des Champions en direct — trois manches : Le Grand Buzz, La Série d'Or, Le Face-à-face.
+// - Le moteur (src/champions/v2) décide de tout : scores, qualifiés, éliminés, champion. L'animateur IA annonce.
+// - Pour l'instant, le téléphone de l'hôte fait tourner la partie et la publie (lives/{salle}/game/state) ;
+//   le buzzer est déjà arbitré par le serveur (buzz.ts). À l'étape 4, l'arbitre passera sur le serveur.
+// - Les dispositions de chaque manche sont dans v2/ui/layouts.ts (d'après les maquettes).
+// - Mode démo : tout se passe sur le téléphone, avec 3 candidats virtuels.
 
 type Line = { text: string; mood: Mood; at: number };
-type Cand = { id: string; name: string; photo?: number | string; bot?: Bot };
+type Cand = { id: string; name: string; photo?: number | string; bot?: GameBot };
 /** Ce que l'hôte publie pour tout le live */
 type Remote = {
-  show: Show | null;
+  v: 2;
+  m: Match | null;
   host: HostId;
-  rounds: number;
-  perRound: number;
-  answerSec: number;
   title: string;
   gifts: boolean;
   queue: boolean;
@@ -85,13 +84,15 @@ type Remote = {
   line: Line | null;
   hostMuted: boolean;
   names: Record<string, string>;
-  /** champs lus par les règles du serveur pour le buzzer */
   buzzKey: string | null;
   locked: string[];
   sentAt: number;
 };
 
-const DEMO_BOTS: Bot[] = [BOTS.difficile[0], BOTS.facile[0], BOTS.difficile[3]];
+const LOGO = require('../../assets/brand/zembo-logo.png');
+const DEMO_BOTS: GameBot[] = [BOTS.difficile[0], BOTS.facile[0], BOTS.difficile[3]];
+/** En live, l'hôte peut faire monter ces mêmes candidats virtuels pour tester (son téléphone les fait jouer) */
+const botOf = (uid: string) => DEMO_BOTS.find((b) => b.id === uid);
 const DEMO_CHAT = [
   'Allez allez ! 🔥',
   'Quelle ambiance 😍',
@@ -112,7 +113,7 @@ export function ChampionsShow({ start, follow, onClose }: { start: ChampStart | 
   );
 }
 
-/** Une horloge qui avance (pour les chronomètres et la lecture mot à mot) */
+/** Une horloge qui avance (chronomètres, lecture mot à mot) */
 function useNow(active: boolean, every = 200) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -143,12 +144,11 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const room = isHost ? liveRoom : ended ? null : follow!.room;
   useWatching(follow && !ended ? follow.room : null);
 
-  // amis seulement : les amis (abonnés dans les deux sens) peuvent demander à participer
   const friends = useFriendList(isHost && cfg.visibility === 'amis');
   const invited = useMemo(() => friends.list.filter((u) => friends.friends.has(u)).slice(0, 20), [friends.list, friends.friends]);
-  const st = useStage(room, { host: isHost, slots: cfg.seats, pseudo, seating: isHost ? { friends: cfg.visibility === 'amis', invited } : undefined });
+  const st = useStage(room, { host: isHost, slots: 4, pseudo, seating: isHost ? { friends: cfg.visibility === 'amis', invited } : undefined });
 
-  // ── état publié par l'hôte (côté candidats et spectateurs) ──
+  // ── état publié par l'hôte (candidats et spectateurs) ──
   const remote = useGameState<Remote>(follow && !ended ? follow.room : null);
   const skew = useRef(0);
   useEffect(() => {
@@ -157,315 +157,124 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     setPulse((n) => n + 1);
   }, [remote]);
 
-  // ── côté hôte : la partie ──
-  const [show, setShow] = useState<Show | null>(null);
-  const showRef = useRef<Show | null>(null);
-  showRef.current = show;
-  const qRef = useRef<Question | null>(null);
-  const used = useRef(new Set<string>());
-  const [line, setLine] = useState<Line | null>(null);
-  const [hostMuted, setHostMuted] = useState(false);
-  // ordres envoyés à l'animateur 3D du plateau (s'il est dans le live) ; branché plus bas, une fois la salle vidéo prête
-  const hostCmd = useRef<(c: HostCmd) => void>(() => {});
-  const say = useCallback(
-    (ev: HostEvent, vars: Parameters<typeof lineFor>[2] = {}) => {
-      const text = lineFor(cfg.host, ev, vars);
-      setLine({ text, mood: MOOD_OF[ev], at: Date.now() });
-      hostCmd.current(sayCmd(text, MOOD_OF[ev]));
-    },
-    [cfg.host],
-  );
-
-  // candidats : moi + 3 virtuels (démo), ou les personnes sur scène (live)
+  // ── candidats ──
   const cands: Cand[] = useMemo(() => {
     if (demo) return [{ id: me, name: 'Toi' }, ...DEMO_BOTS.map((b) => ({ id: b.id, name: b.name, photo: b.photo, bot: b }))];
     const names = isHost ? st.names : (remote?.names ?? st.names);
-    return st.stage.filter(Boolean).map((uid) => ({ id: uid, name: names[uid] || 'Candidat' }));
+    return st.stage.filter(Boolean).map((uid) => {
+      const bot = botOf(uid);
+      return { id: uid, name: names[uid] || bot?.name || 'Candidat', photo: bot?.photo, bot };
+    });
   }, [demo, me, isHost, st.stage, st.names, remote?.names]);
   const candOf = (id: string | null | undefined) => cands.find((c) => c.id === id);
-  const nameOf = (id: string | null | undefined) =>
-    id === me && demo ? 'Toi' : (candOf(id)?.name ?? (isHost ? st.names : remote?.names)?.[id ?? ''] ?? 'Candidat');
+  const nameOf = useCallback(
+    (id: string | null | undefined) =>
+      id === me && demo ? 'Toi' : (cands.find((c) => c.id === id)?.name ?? (isHost ? st.names : remote?.names)?.[id ?? ''] ?? 'Candidat'),
+    [me, demo, cands, isHost, st.names, remote?.names],
+  );
 
-  // ce qui s'affiche : ma partie (hôte) ou celle publiée par l'hôte
-  const view: Show | null = isHost ? show : (remote?.show ?? null);
+  // ── l'animateur : sous-titres + ordres à l'avatar 3D ──
+  const [line, setLine] = useState<Line | null>(null);
+  const [hostMuted, setHostMuted] = useState(false);
+  const hostCmd = useRef<(c: HostCmd) => void>(() => {});
+  const host: HostId = isHost ? cfg.host : (remote?.host ?? 'yves');
+  const cue = useMemo(
+    () => ({
+      say: (ev: HostEvent, vars: Vars = {}) => {
+        const text = lineFor(cfg.host, ev, vars);
+        setLine({ text, mood: MOOD_OF[ev], at: Date.now() });
+        hostCmd.current(sayCmd(text, MOOD_OF[ev]));
+      },
+      read: (text: string) => hostCmd.current({ type: 'read', text }),
+      stop: (seat: number | null) => hostCmd.current({ type: 'stop', seat: seat ?? undefined }),
+    }),
+    [cfg.host],
+  );
+
+  // ── la partie (côté hôte) ──
+  const [reign, setReign] = useState<Reign | null>(null);
+  const names = useMemo(() => Object.fromEntries(cands.map((c) => [c.id, c.name])), [cands]);
+  const g = useHostMatch({
+    active: isHost,
+    demo,
+    liveRoom,
+    category: cfg.category,
+    r1Kind: cfg.mode === 'oral' ? 'oral' : 'qcm',
+    // démo : les 3 candidats virtuels ; live : ceux que l'hôte a fait monter
+    bots: (demo ? DEMO_BOTS : DEMO_BOTS.filter((b) => st.stage.includes(b.id))).map((b) => ({ id: b.id, skill: Math.min(1, b.skill * 0.85) })),
+    onStage: st.stage.filter(Boolean) as string[],
+    nameOf,
+    cue,
+    extra: { host: cfg.host, title: cfg.title, gifts: cfg.gifts, queue: cfg.queue, seats: 4, line, hostMuted, names },
+  });
+  const m: Match | null = isHost ? g.m : (remote?.m ?? null);
   const shownLine = isHost ? line : (remote?.line ?? null);
   const muteAi = isHost ? hostMuted : !!remote?.hostMuted;
-  const host: HostId = isHost ? cfg.host : (remote?.host ?? 'yves');
-  const rounds = isHost ? cfg.rounds : (remote?.rounds ?? 3);
-  const perRound = isHost ? cfg.perRound : (remote?.perRound ?? 5);
   const gifts = isHost ? cfg.gifts : (remote?.gifts ?? true);
   const queueOn = isHost ? cfg.queue : (remote?.queue ?? true);
-  const running = !!view && view.phase !== 'champion';
-  const now = useNow(!!view && (view.phase === 'reading' || view.phase === 'answer'));
+  const playing = !!m && (m.stage === 'play' || m.stage === 'tiebreak');
+  const now = useNow(!!m && m.stage !== 'champion', 150);
   const hostNow = isHost ? now : now - skew.current;
 
-  // ── publication (live) ──
+  // les éliminés redescendent parmi les spectateurs (live)
+  const removed = useRef(new Set<string>());
   useEffect(() => {
-    if (!isHost || !liveRoom) return;
-    const names = Object.fromEntries(cands.map((c) => [c.id, c.name]));
-    const r: Remote = {
-      show,
-      host: cfg.host,
-      rounds: cfg.rounds,
-      perRound: cfg.perRound,
-      answerSec: cfg.answerSec,
-      title: cfg.title,
-      gifts: cfg.gifts,
-      queue: cfg.queue,
-      seats: cfg.seats,
-      line,
-      hostMuted,
-      names,
-      buzzKey: show?.buzzKey ?? null,
-      locked: show?.locked ?? [],
-      sentAt: Date.now(),
-    };
-    void publishGame(liveRoom, r as unknown as Record<string, unknown>).catch(() => {});
-  }, [isHost, liveRoom, show, line, hostMuted, cands, cfg]);
-
-  // ── le déroulé de l'émission (hôte) : une seule action en attente, mise de côté pendant une pause ──
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pending = useRef<(() => void) | null>(null);
-  const later = useCallback((fn: () => void, ms: number) => {
-    if (timer.current) clearTimeout(timer.current);
-    pending.current = fn;
-    timer.current = setTimeout(() => {
-      pending.current = null;
-      timer.current = null;
-      fn();
-    }, ms);
-  }, []);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  const ask = useCallback(
-    (base: Show) => {
-      const q = pickQuestion(QUESTIONS, cfg, base.round, used.current);
-      if (!q) {
-        // plus de questions dans la catégorie : on recommence la banque
-        used.current.clear();
-      }
-      const qq = q ?? pickQuestion(QUESTIONS, cfg, base.round, used.current);
-      if (!qq) return;
-      used.current.add(qq.id);
-      qRef.current = qq;
-      setShow(askQuestion(base, qq, cfg, Date.now()));
-      // l'animateur lit la question (il sera coupé net si quelqu'un buzze)
-      hostCmd.current({ type: 'read', text: qq.text });
-      say('question');
-    },
-    [cfg, say],
-  );
-
-  const startGame = () => {
-    const ids = cands.slice(0, cfg.seats).map((c) => c.id);
-    if (ids.length < 2) return Alert.alert('Pas assez de candidats', 'Il faut au moins 2 candidats sur scène pour lancer la partie.');
-    const s = newShow(ids, Date.now().toString(36));
-    setShow(s);
-    // l'animateur entre sur scène, marche jusqu'au centre et salue
-    hostCmd.current({ type: 'enter' });
-    say('intro');
-    later(() => {
-      say('welcome', { names: ids.map(nameOf) });
-      later(() => {
-        say('start', { round: 1 });
-        later(() => {
-          const cur = showRef.current;
-          if (cur) ask(cur);
-        }, 2200);
-      }, 3400);
-    }, 3200);
-  };
-
-  // le temps passe : fin de lecture, délais de buzz et de réponse
-  useEffect(() => {
-    if (!isHost || !show || show.paused || (show.phase !== 'reading' && show.phase !== 'answer')) return;
-    const t = setInterval(() => setShow((s) => (s ? tick(s, qRef.current, cfg, Date.now()) : s)), 200);
-    return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHost, show?.phase, show?.paused, cfg]);
-
-  // ce qui vient de changer : l'animateur réagit, et l'émission enchaîne
-  const prev = useRef<Show | null>(null);
-  useEffect(() => {
-    const p = prev.current;
-    prev.current = show;
-    if (!isHost || !show || !p || show.paused) return;
-    const q = qRef.current;
-    if (show.phase === 'answer' && p.phase !== 'answer') {
-      // buzz : l'animateur se tait tout de suite et se tourne vers le candidat
-      hostCmd.current({ type: 'stop', seat: Math.max(0, show.players.indexOf(show.floor ?? '')) });
-      say('buzz', { name: nameOf(show.floor) });
-    } else if (show.phase === 'reading' && p.phase === 'answer' && show.result && !show.result.ok) {
-      const timedOut = p.floorEndsAt <= Date.now() + 50;
-      say(timedOut ? 'timeout' : 'wrong', { name: nameOf(show.result.uid) });
-    } else if (show.phase === 'reveal' && p.phase !== 'reveal') {
-      if (show.result?.ok) say('good', { name: nameOf(show.result.uid), answer: q?.answer });
-      else if (show.result?.answer === '—') say('cancel');
-      else say('nobody', { answer: q?.answer });
-      later(
-        () => {
-          const cur = showRef.current;
-          if (!cur) return;
-          const n = afterReveal(cur, cfg);
-          if (n.phase === 'reading' && !n.q) ask(n);
-          else setShow(n);
-        },
-        show.result?.fact ? 4200 : 3200,
-      );
-    } else if (show.phase === 'roundEnd' && p.phase !== 'roundEnd') {
-      say('roundEnd', { round: show.round });
-      // les éliminés redescendent parmi les spectateurs
-      if (liveRoom) for (const uid of show.justOut) void st.remove(uid).catch(() => {});
-      later(() => {
-        if (show.justOut.length) say('out', { names: show.justOut.map(nameOf) });
-        later(() => {
-          const cur = showRef.current;
-          if (!cur) return;
-          const n = nextRound(cur);
-          setShow(n);
-          if (isFinal(n, cfg)) say('final', { names: n.players.map(nameOf) });
-          else say('start', { round: n.round });
-          later(() => ask(showRef.current ?? n), 2600);
-        }, 3200);
-      }, 3000);
-    } else if (show.phase === 'champion' && p.phase !== 'champion') {
-      hostCmd.current({ type: 'celebrate' });
-      say('champion', { name: nameOf(show.champion) });
+    if (!isHost || !liveRoom || !m) return;
+    for (const uid of m.justOut) {
+      if (removed.current.has(`${m.game}-${uid}`)) continue;
+      removed.current.add(`${m.game}-${uid}`);
+      void st.remove(uid).catch(() => {});
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [show]);
+  }, [isHost, liveRoom, m, st]);
 
-  // ── le buzzer ──
-  // live : le serveur désigne le premier buzz, l'hôte donne la parole
-  useBuzzWinner(isHost ? liveRoom : null, show?.buzzKey ?? null, (uid) => setShow((s) => (s ? giveFloor(s, uid, cfg, Date.now()) : s)));
-  // candidat (live)
+  // ── buzzer et réponses du candidat (moi) ──
   const onStageMe = !!follow && st.stage.includes(me);
-  const amPlayer = !!view?.players.includes(me);
-  const buzzBtn = useBuzzButton(follow && !ended ? follow.room : null, view?.buzzKey ?? null, me);
-  const canBuzz = !!view && view.phase === 'reading' && !view.paused && !!view.buzzKey && amPlayer && !view.locked.includes(me) && (demo || buzzBtn.canPress);
+  const amPlayer = !!m?.players.includes(me);
+  const buzzKeyNow = m ? (isHost ? openBuzzKey(m) : (remote?.buzzKey ?? null)) : null;
+  const lockedList = m ? (isHost ? lockedNow(m) : (remote?.locked ?? [])) : [];
+  const buzzBtn = useBuzzButton(follow && !ended ? follow.room : null, buzzKeyNow, me);
+  const canBuzz = !!m && amPlayer && !m.paused && !!buzzKeyNow && !lockedList.includes(me) && (demo || buzzBtn.canPress);
   const pressBuzz = async () => {
     if (!canBuzz) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-    // démo : pas de serveur, le premier appui sur ce téléphone gagne
-    if (demo) return setShow((s) => (s ? giveFloor(s, me, cfg, Date.now()) : s));
+    if (demo) return g.buzz(me);
     const r = await buzzBtn.press();
     if (r === 'late') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
   };
-
-  // réponses tapées ou QCM des candidats (live) : l'hôte les reçoit et le moteur tranche
-  const [typed, setTyped] = useState<{ uid: string; text: string; verdict: string } | null>(null);
-  useMoves(isHost ? liveRoom : null, (m) => {
-    const s = showRef.current;
-    const q = qRef.current;
-    if (!s || !q || s.phase !== 'answer' || m.uid !== s.floor || m.key !== `${s.game}-${s.round}-${s.qNo}-${s.attempt}`) return;
-    if (typeof m.choice === 'string') return setShow(judge(s, m.choice === q.answer, q, cfg, Date.now(), m.choice));
-    if (typeof m.text === 'string') {
-      const v = check(m.text, q);
-      if (v === 'close') return setTyped({ uid: m.uid, text: m.text, verdict: 'presque' });
-      setShow(judge(s, v === 'ok', q, cfg, Date.now(), m.text));
-    }
-  });
-  useEffect(() => setTyped(null), [show?.floor, show?.qNo]);
-  const answerKey = view ? `${view.game}-${view.round}-${view.qNo}-${view.attempt}` : '';
   const seq = useRef(0);
-  const answerChoice = (choice: string) => {
-    if (!view || view.floor !== me) return;
-    const q = qRef.current;
-    if (demo && q) return setShow((s) => (s ? judge(s, choice === q.answer, q, cfg, Date.now(), choice) : s));
-    if (follow) void sendMove(follow.room, { seq: ++seq.current, key: answerKey, choice });
+  const send = (move: Record<string, unknown>) => {
+    if (follow && m) void sendMove(follow.room, { seq: ++seq.current, key: answerKey(m), ...move });
   };
-  const answerText = (text: string) => {
-    if (!view || view.floor !== me || !text.trim()) return;
-    const q = qRef.current;
-    if (demo && q) {
-      const v = check(text, q);
-      return setShow((s) => (s ? judge(s, v !== 'no', q, cfg, Date.now(), text) : s));
-    }
-    if (follow) void sendMove(follow.room, { seq: ++seq.current, key: answerKey, text: text.slice(0, 80) });
+  const answerChoice = (c: string) => (demo ? g.answerChoice(me, c) : send({ choice: c }));
+  const answerText = (t: string) => {
+    if (!t.trim()) return;
+    if (demo) g.answerText(me, t);
+    else send({ text: t.slice(0, 80) });
   };
+  const passMe = () => (demo ? g.pass(me) : send({ pass: true }));
+  const [myAnswer, setMyAnswer] = useState('');
+  const turnKey = m ? answerKey(m) : '';
+  useEffect(() => setMyAnswer(''), [turnKey]);
 
-  // ── candidats virtuels (démo seulement) : ils buzzent et répondent avec plus ou moins de réussite ──
-  useEffect(() => {
-    const show = showRef.current;
-    if (!demo || !show || show.phase !== 'reading' || show.paused || !show.buzzKey || !qRef.current) return;
-    const q = qRef.current;
-    const total = wordsOf(q.text).length;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (const b of DEMO_BOTS) {
-      if (!show.players.includes(b.id) || show.locked.includes(b.id)) continue;
-      const knows = Math.random() < 0.55 + 0.12 * b.skill - 0.1 * q.difficulty;
-      if (!knows && Math.random() < 0.7) continue;
-      // il buzze après avoir entendu une bonne partie de la question
-      const at = show.readFrom + Math.ceil(total * (0.45 + Math.random() * 0.6));
-      const ms = Math.max(900, ((at - show.readFrom) / 2.6) * 1000 + Math.random() * 1800);
-      timers.push(setTimeout(() => setShow((s) => (s && s.buzzKey === show.buzzKey ? giveFloor(s, b.id, cfg, Date.now()) : s)), ms));
-    }
-    return () => timers.forEach(clearTimeout);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demo, show?.buzzKey, show?.paused, cfg]);
-  useEffect(() => {
-    const show = showRef.current;
-    if (!demo || !show || show.phase !== 'answer' || show.paused || !show.floor || show.floor === me) return;
-    const q = qRef.current;
-    const bot = DEMO_BOTS.find((b) => b.id === show.floor);
-    if (!q || !bot) return;
-    const t = setTimeout(
-      () => {
-        const ok = Math.random() < 0.5 + 0.15 * bot.skill - 0.08 * q.difficulty;
-        const wrong = q.choices.filter((c) => c !== q.answer)[Math.floor(Math.random() * 3)];
-        setShow((s) => (s && s.floor === bot.id ? judge(s, ok, q, cfg, Date.now(), ok ? q.answer : wrong) : s));
-      },
-      1500 + Math.random() * 1500,
-    );
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demo, show?.floor, show?.phase, show?.paused, me, cfg]);
-
-  // un candidat quitte la scène en pleine partie (exclu, parti) : il sort du jeu
-  useEffect(() => {
-    if (!isHost || demo || !show || show.phase === 'champion') return;
-    for (const uid of show.players) if (!st.stage.includes(uid)) setShow((s) => (s ? dropPlayer(s, uid, cfg, qRef.current, Date.now()) : s));
-  }, [isHost, demo, st.stage, show, cfg]);
-
-  // ── commandes de l'hôte ──
-  const togglePause = () =>
-    setShow((s) => {
-      if (!s) return s;
-      const paused = !s.paused;
-      if (paused) {
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = null;
-        say('paused');
-      } else if (pending.current) later(pending.current, 1200);
-      return setPaused(s, paused, Date.now());
-    });
-  const cancelQ = () => setShow((s) => (s && (s.phase === 'reading' || s.phase === 'answer') ? cancelQuestion(s) : s));
-  const judgeOral = (ok: boolean) => {
-    const q = qRef.current;
-    if (q) setShow((s) => (s ? judge(s, ok, q, cfg, Date.now()) : s));
+  // ── régie ──
+  const startGame = () => {
+    const ids = cands.slice(0, 4).map((c) => c.id);
+    // le champion en titre garde sa place
+    if (reign && !ids.includes(reign.uid) && cands.some((c) => c.id === reign.uid)) ids.splice(0, 1, reign.uid);
+    if (ids.length < 2) return Alert.alert('Pas assez de candidats', 'Il faut au moins 2 candidats sur scène pour lancer la partie.');
+    hostCmd.current({ type: 'enter' });
+    g.start(ids, reign && ids.includes(reign.uid) ? reign : null);
   };
-  const endGame = () =>
-    Alert.alert('Terminer la partie ?', 'Le classement actuel désigne le champion. Le live continue.', [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Terminer',
-        onPress: () => {
-          if (timer.current) clearTimeout(timer.current);
-          setShow((s) => (s ? { ...s, phase: 'champion', q: null, buzzKey: null, champion: ranking(s)[0] ?? null } : s));
-        },
-      },
-    ]);
   const newGame = () => {
-    if (timer.current) clearTimeout(timer.current);
-    pending.current = null;
-    setShow(null);
+    if (m?.champion) setReign({ uid: m.champion, streak: m.streak });
+    g.reset();
     setLine(null);
   };
+  const endGame = () =>
+    Alert.alert('Terminer la partie ?', 'Le mieux placé de la manche en cours est déclaré champion. Le live continue.', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Terminer', onPress: g.end },
+    ]);
   const leave = () => (isHost && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
   useEffect(() => {
     if (hostEnded) onClose();
@@ -483,16 +292,14 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     if (onAir.stopped) onClose();
   }, [onAir.stopped, onClose]);
   const [hostMic, setHostMic] = useState(true);
-  const phase = view?.phase;
+  const talker = m ? speaker(m) : null;
   const media = useLiveMedia(room, {
-    // l'hôte parle s'il le veut, sans obligation de caméra ; un candidat a sa caméra
     publish: isHost || onStageMe,
     camera: onStageMe,
-    // pendant la lecture, les micros des candidats sont coupés ; celui qui a buzzé a la parole
-    mic: isHost ? hostMic : onStageMe && !st.muted.includes(me) && (!running || (phase !== 'reading' && phase !== 'answer') || view?.floor === me),
+    // pendant le jeu, seul le candidat qui a la parole (ou qui joue sa série) a son micro ouvert
+    mic: isHost ? hostMic : onStageMe && !st.muted.includes(me) && (!playing || talker === me),
     name: pseudo,
   });
-  // l'animateur 3D (participant « animateur » de la salle) : on lui envoie les ordres, et on affiche son plateau
   const hostMutedRef = useRef(hostMuted);
   hostMutedRef.current = hostMuted;
   useEffect(() => {
@@ -508,12 +315,12 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   useEffect(() => {
     if (!demo) return;
     const t = setInterval(() => {
-      const m = {
-        id: String(Date.now()),
+      const x = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         pseudo: DEMO_VIEWERS[Math.floor(Math.random() * DEMO_VIEWERS.length)],
         text: DEMO_CHAT[Math.floor(Math.random() * DEMO_CHAT.length)].replace('{host}', HOSTS[cfg.host].name),
       };
-      setDemoChat((c) => (c[c.length - 1]?.text === m.text ? c : [...c.slice(-6), m]));
+      setDemoChat((c) => (c[c.length - 1]?.text === x.text ? c : [...c.slice(-6), x]));
     }, 5200);
     return () => clearInterval(t);
   }, [demo, cfg.host]);
@@ -524,7 +331,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     const t = draft.trim();
     if (!t) return;
     setDraft('');
-    if (demo) setDemoChat((c) => [...c.slice(-6), { id: String(Date.now()), pseudo: pseudo || 'Toi', text: t }]);
+    if (demo) setDemoChat((c) => [...c.slice(-6), { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, pseudo: pseudo || 'Toi', text: t }]);
     else if (room) void sendLiveMessage(room, pseudo, t).catch(() => {});
   };
   const throws = useGameThrows(room, me, pseudo);
@@ -532,261 +339,441 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const [giftOpen, setGiftOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [deck, setDeck] = useState(false);
-  const [myAnswer, setMyAnswer] = useState('');
-  useEffect(() => setMyAnswer(''), [view?.floor]);
+  const [hearts, setHearts] = useState(0);
+  const lastChat = chat[chat.length - 1]?.id;
+  useEffect(() => {
+    if (lastChat) setHearts((n) => n + 1);
+  }, [lastChat]);
 
-  // ── effets (chez tout le monde) : son, éclair, vibration ──
+  // ── effets : son, éclair, vibration ──
   const sfx = useSfx(true);
   const [flash, setFlash] = useState<'good' | 'wrong' | 'buzz' | null>(null);
-  const fxPrev = useRef<Show | null>(null);
+  const fxPrev = useRef<Match | null>(null);
   useEffect(() => {
-    const p = fxPrev.current;
-    fxPrev.current = view;
-    if (!view || !p) return;
-    if (view.phase === 'answer' && p.phase !== 'answer') {
+    const a = fxPrev.current?.play;
+    fxPrev.current = m;
+    const b = m?.play;
+    if (!a || !b || a.kind !== b.kind) return;
+    let fx: typeof flash = null;
+    if ((b.kind === 'buzz' || b.kind === 'duel') && a.phase !== 'answer' && b.phase === 'answer') {
       sfx('turn');
-      setFlash('buzz');
-      if (view.floor === me) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    } else if (view.phase === 'reveal' && p.phase !== 'reveal' && view.result?.ok) {
+      fx = 'buzz';
+      if (b.floor === me) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else if ((b.kind === 'buzz' || b.kind === 'duel') && a.phase !== 'reveal' && b.phase === 'reveal' && b.result?.ok) {
       sfx('ok');
-      setFlash('good');
-    } else if (view.phase === 'reading' && p.phase === 'answer') {
+      fx = 'good';
+    } else if (b.kind === 'buzz' && a.phase === 'answer' && b.phase === 'reading') {
       sfx('no');
-      setFlash('wrong');
-    } else if (view.phase === 'champion' && p.phase !== 'champion') sfx('win');
-    else if (view.phase === 'reading' && p.qNo !== view.qNo) sfx('tick');
-    const t = setTimeout(() => setFlash(null), 1000);
-    return () => clearTimeout(t);
-  }, [view, me, sfx]);
+      fx = 'wrong';
+    } else if (a.kind === 'serie' && b.kind === 'serie' && b.last && a.last !== b.last) sfx(b.last.verdict === 'ok' ? 'ok' : 'no');
+    if (fx) {
+      setFlash(fx);
+      const t = setTimeout(() => setFlash(null), 1000);
+      return () => clearTimeout(t);
+    }
+  }, [m, me, sfx]);
+  useEffect(() => {
+    if (m?.stage === 'champion') sfx('win');
+  }, [m?.stage, sfx]);
 
-  // ── mise en page ──
-  const talking = !!shownLine && Date.now() - shownLine.at < 2600;
-  // Disposition : les candidats sur toute la hauteur à droite (jamais recouverts) ;
-  // à gauche, une zone réservée pour ce que dit l'animateur et la question (sa taille suit la longueur du texte) ;
-  // l'animateur au milieu de la scène ; commentaires en bas à gauche, BUZZ en bas à droite.
-  const stageTop = insets.top + 92;
-  const barTop = height - insets.bottom - 58;
-  const tileW = Math.min(118, width * 0.28);
-  const tileH = Math.min(tileW * 1.3, (barTop - 44 - stageTop - 3 * 8) / 4);
-  const leftW = width - tileW - 8 - 8 - 10;
-  const chatBottom = insets.bottom + 62;
-  const zoneBottom = chatBottom + 66;
-  const players = view ? view.players : cands.slice(0, isHost ? cfg.seats : (remote?.seats ?? 4)).map((c) => c.id);
-  const seatsN = isHost ? cfg.seats : (remote?.seats ?? 4);
-  const amCandidate = demo || onStageMe;
+  // ── mise en page (v2/ui/layouts.ts) ──
+  const kb = useKeyboardHeight();
+  const screen = { W: width, H: height, top: insets.top, bottom: insets.bottom };
+  const f = frame(screen);
+  const boxW = width - 24;
+  const p = m?.play ?? null;
+  const round = m?.round ?? 1;
+  // la disposition suit la manche : en annonce, celle de la manche qui commence ; en bilan, celle qui vient de finir
+  const view: 'buzz' | 'serie' | 'duel' = !m
+    ? 'buzz'
+    : p && (m.stage === 'play' || m.stage === 'tiebreak' || m.stage === 'roundEnd')
+      ? p.kind
+      : round === 2
+        ? 'serie'
+        : round === 3
+          ? 'duel'
+          : 'buzz';
   const viewers = isHost ? onAir.viewers : (followAir?.viewers ?? 0);
+  const amCandidate = demo || onStageMe;
 
   if (ended) return <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />;
+
+  // qui est sur la scène : les candidats en course (et, au bilan, ceux qui viennent d'être éliminés)
+  const lobbyIds = cands.slice(0, 4).map((c) => c.id);
+  const onScene = !m ? lobbyIds : m.stage === 'roundEnd' ? [...m.players, ...m.justOut] : m.stage === 'champion' ? [] : m.players;
+  const score = (id: string) => (p && (p.kind !== 'buzz' || m?.stage !== 'tiebreak') ? (p.scores[id] ?? 0) : 0);
+
+  const tileFor = (id: string, rect: Rect, extra: Partial<React.ComponentProps<typeof Tile>> = {}) => {
+    const c = candOf(id);
+    return (
+      <Slot key={id} rect={rect}>
+        <Tile
+          refFn={(v) => {
+            if (v) tiles.current.set(id, v);
+          }}
+          width={rect.width}
+          height={rect.height}
+          name={nameOf(id)}
+          uid={c?.bot ? undefined : id}
+          photo={c?.photo}
+          track={!demo ? media.cameraOf(id === me ? 'me' : id) : null}
+          mirror={id === me}
+          score={score(id)}
+          muted={st.muted.includes(id)}
+          speaking={demo ? talker === id : media.speakers().has(id === me ? 'me' : id)}
+          crown={!!reign && reign.uid === id}
+          dim={!!m && m.stage === 'roundEnd' && m.justOut.includes(id)}
+          {...extra}
+        />
+      </Slot>
+    );
+  };
+
+  // ── manche 1 et départages ──
+  const renderBuzz = () => {
+    const ids = onScene;
+    const L = layoutBuzz(screen, Math.max(ids.length, !m ? 4 : ids.length), boxHeight(boxW));
+    const b = p?.kind === 'buzz' ? p : null;
+    return (
+      <>
+        {ids.map((id, i) =>
+          tileFor(id, L.tiles[i], {
+            highlight: b?.phase === 'answer' && b.floor === id ? 'floor' : null,
+            badge:
+              b?.phase === 'answer' && b.floor === id
+                ? 'BUZZ !'
+                : b?.purpose === 'main' && b.qualified.includes(id)
+                  ? 'QUALIFIÉ'
+                  : m?.stage === 'tiebreak' && b && !b.players.includes(id)
+                    ? 'QUALIFIÉ'
+                    : null,
+            dim:
+              (!!b && (b.phase === 'reading' || b.phase === 'answer') && lockedList.includes(id) && !(b.purpose === 'main' && b.qualified.includes(id))) ||
+              (m?.stage === 'roundEnd' && m.justOut.includes(id)),
+          }),
+        )}
+        {!m &&
+          Array.from({ length: Math.max(0, 4 - ids.length) }).map((_, i) => (
+            <View key={`e${i}`} style={[styles.empty, L.tiles[ids.length + i]]}>
+              <Ionicons name="person-add-outline" size={22} color="rgba(243,210,122,0.6)" />
+              <Text style={styles.emptyText}>Place libre</Text>
+            </View>
+          ))}
+        {b && b.q && (
+          <View style={[styles.abs, { left: L.box.left, top: L.box.top, zIndex: 30 }]}>
+            <BuzzBox b={b} width={boxW} now={hostNow} me={me} target={m!.rules.buzz.target} nameOf={nameOf} onChoice={answerChoice} />
+          </View>
+        )}
+      </>
+    );
+  };
+
+  // ── manche 2 ──
+  const renderSerie = () => {
+    const L = layoutSerie(screen);
+    const s = p?.kind === 'serie' ? p : null;
+    const ids = onScene;
+    const current = s ? (serieCurrent(s) ?? (s.phase === 'done' ? (s.qualified[0] ?? ids[0]) : ids[0])) : ids[0];
+    const others = ids.filter((x) => x !== current);
+    const order: [string | undefined, string | undefined, string | undefined] = [others[0], current, others[1]];
+    const theme = m ? CATEGORY_LABEL[serieTheme(m, isHost ? g.content.themes : [])] : '';
+    const themeShown = s?.q ? CATEGORY_LABEL[s.q.category] : isHost ? theme : '';
+    return (
+      <>
+        {order.map((id, i) =>
+          id ? tileFor(id, L.slots[i], { highlight: i === 1 && s?.phase === 'running' ? 'active' : null, dim: i !== 1 && s?.phase === 'running' }) : null,
+        )}
+        {s && (
+          <>
+            <TimerRing rect={L.ring} left={serieLeft(s, hostNow)} total={s.seconds * 1000} />
+            <SeriesRow s={s} rect={L.series} />
+            <SerieQuestion s={s} theme={themeShown || '…'} top={L.theme.top} rect={L.question} nameOf={nameOf} />
+          </>
+        )}
+      </>
+    );
+  };
+
+  // ── manche 3 ──
+  const renderDuel = () => {
+    const L = layoutDuel(screen);
+    const d = p?.kind === 'duel' ? p : null;
+    const ids = (d ? d.players : onScene).slice(0, 2);
+    const handSide: 0 | 1 | null =
+      d && (d.phase === 'clue' || d.phase === 'answer') ? (ids.indexOf(d.phase === 'answer' && d.floor ? d.floor : d.hand) as 0 | 1) : null;
+    const myHand = !!d && d.phase === 'clue' && d.hand === me && canBuzz;
+    return (
+      <>
+        {ids.map((id, i) => (
+          <React.Fragment key={id}>
+            <Podium rect={L.tiles[i]} side={i as 0 | 1} lit={handSide === i} />
+            {tileFor(id, L.tiles[i], {
+              frame: i === 0 ? 'blue' : 'red',
+              highlight: d?.phase === 'answer' && d.floor === id ? 'floor' : handSide === i ? 'hand' : null,
+              badge: d?.phase === 'answer' && d.floor === id ? 'BUZZ !' : null,
+            })}
+          </React.Fragment>
+        ))}
+        <VersusMark rect={L.vs} handSide={handSide} />
+        {d && d.def && <DefinitionPanel d={d} rect={L.panel} now={hostNow} points={m!.rules.duel.points} handSide={handSide} />}
+        {d && (
+          <DuelBuzz
+            rect={L.buzz}
+            active={myHand}
+            onPress={() => void pressBuzz()}
+            label={
+              d.phase === 'clue'
+                ? d.hand === me
+                  ? 'Tu as la main !'
+                  : `La main est à ${nameOf(d.hand)}`
+                : d.phase === 'answer'
+                  ? `${nameOf(d.floor)} répond…`
+                  : ' '
+            }
+          />
+        )}
+      </>
+    );
+  };
+
+  // ── ce que je dois faire (réponse tapée, « Je passe ») ──
+  const myTurnText =
+    amCandidate &&
+    !!p &&
+    playing &&
+    ((p.kind === 'serie' && p.phase === 'running' && serieCurrent(p) === me) ||
+      (p.kind === 'buzz' && p.phase === 'answer' && p.floor === me && p.q?.kind === 'oral') ||
+      (p.kind === 'duel' && p.phase === 'answer' && p.floor === me));
+  // l'hôte arbitre les réponses orales (en attendant la reconnaissance vocale de l'étape 4)
+  const hostJudges =
+    isHost &&
+    !demo &&
+    !!p &&
+    playing &&
+    ((p.kind === 'serie' && p.phase === 'running') ||
+      (p.kind === 'buzz' && p.phase === 'answer' && p.q?.kind === 'oral') ||
+      (p.kind === 'duel' && p.phase === 'answer'));
+  const expected = (() => {
+    if (!hostJudges || !p) return null;
+    if (p.kind === 'serie') return p.q ? g.content.questionById(p.q.id)?.answer : null;
+    if (p.kind === 'buzz') return p.q ? g.content.questionById(p.q.id)?.answer : null;
+    return p.def ? g.content.definitionById(p.def.id)?.answer : null;
+  })();
+  const captionBottom =
+    view === 'buzz' && playing && p?.kind === 'buzz'
+      ? height - layoutBuzz(screen, 4, boxHeight(boxW)).box.top + 8
+      : // Série d'Or et Face-à-face : l'écran est plein, la bulle passe un instant sur les commentaires
+        view !== 'buzz' && playing
+        ? f.chatBottom + 6
+        : f.chatBottom + f.chatH + 4;
 
   return (
     <View style={styles.root}>
       {aiStage ? (
-        // le plateau 3D en direct (rendu sur le serveur) : l'animateur entre, marche, parle, réagit
         <CameraFeed trackRef={aiStage} style={StyleSheet.absoluteFill} />
       ) : (
-        <StudioBackdrop flash={flash} />
+        <StudioBackdrop flash={flash} floorY={f.playBottom - boxHeight(boxW)} tone={view} />
       )}
-      {!aiStage && <HostAvatar host={host} mood={shownLine?.mood ?? 'neutral'} talking={talking && !muteAi} top={stageTop - 20} width={width - tileW - 4} />}
+      <Pressable
+        style={[styles.abs, { left: 0, top: f.playTop, width, height: Math.max(0, f.playBottom - f.playTop - 10), zIndex: 5 }]}
+        onPress={() => setHearts((n) => n + 1)}
+      />
 
-      {/* ── en haut : logo, animateur, LIVE, régie ── */}
-      <View style={[styles.top, { paddingTop: insets.top + 4 }]}>
-        <Pressable onPress={leave} hitSlop={10} style={styles.round} accessibilityLabel={isHost && liveRoom ? 'Terminer le live' : 'Fermer'}>
-          <Ionicons name="close" size={22} color="#fff" />
-        </Pressable>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Text style={styles.logoSmall}>Le Défi des</Text>
-          <Text style={styles.logo}>Champions</Text>
-        </View>
-        {demo ? (
-          <View style={[styles.liveBadge, { backgroundColor: '#5B5BD6' }]}>
-            <Text style={styles.liveText}>DÉMO</Text>
-          </View>
-        ) : (
-          <View style={styles.liveRow}>
-            <View style={styles.liveBadge}>
-              <Text style={styles.liveText}>LIVE</Text>
+      {/* ── en haut : logo, titre, LIVE, menu ── */}
+      <View style={[styles.top, { top: insets.top - 6 }]} pointerEvents="box-none">
+        <Image source={LOGO} style={styles.zembo} contentFit="contain" accessibilityLabel="Zembo" />
+        <View style={styles.titleBlock} pointerEvents="none">
+          <MaterialCommunityIcons name="crown" size={24} color={GOLD} style={styles.titleCrown} />
+          <View style={styles.titleRow}>
+            <Laurel />
+            <View style={{ alignItems: 'center' }}>
+              <Text style={styles.logoSmall}>Le Défi des</Text>
+              <Text style={styles.logo}>Champions</Text>
             </View>
-            <Ionicons name="eye" size={13} color="#fff" />
-            <Text style={styles.viewers}>{viewers}</Text>
+            <Laurel flip />
           </View>
-        )}
-        {isHost && (
-          <Pressable onPress={() => setDeck(true)} hitSlop={8} style={[styles.round, { marginLeft: 6 }]} accessibilityLabel="Régie">
-            <Ionicons name="options" size={20} color="#fff" />
-            {st.requests.length > 0 && (
+        </View>
+        <View style={styles.topRight}>
+          <View style={[styles.liveBadge, demo && { backgroundColor: '#5B5BD6' }]}>
+            <View style={styles.liveDot} />
+            <Text style={styles.liveText}>{demo ? 'DÉMO' : 'LIVE'}</Text>
+          </View>
+          {!demo && (
+            <View style={styles.viewersPill}>
+              <Ionicons name="eye-outline" size={12} color="#fff" />
+              <Text style={styles.viewers}>{viewers.toLocaleString('fr-FR')}</Text>
+            </View>
+          )}
+          <Pressable
+            onPress={() =>
+              isHost
+                ? setDeck(true)
+                : Alert.alert('Le Défi des Champions', undefined, [
+                    { text: 'Partager le live', onPress: () => setShareOpen(true) },
+                    { text: 'Quitter le live', style: 'destructive', onPress: onClose },
+                    { text: 'Annuler', style: 'cancel' },
+                  ])
+            }
+            hitSlop={8}
+            style={styles.more}
+            accessibilityLabel={isHost ? 'Régie' : 'Menu'}
+          >
+            <Ionicons name="ellipsis-horizontal" size={16} color="#fff" />
+            {isHost && st.requests.length > 0 && (
               <View style={styles.dot}>
                 <Text style={styles.dotText}>{st.requests.length}</Text>
               </View>
             )}
           </Pressable>
-        )}
-      </View>
-      <View style={[styles.hostChip, { top: insets.top + 56 }]}>
-        <Ionicons name="trophy" size={14} color={GOLD} />
-        <Text style={styles.hostChipText}>
-          {HOSTS[host].name} <Text style={{ fontWeight: '600', color: 'rgba(255,255,255,0.75)' }}>({HOSTS[host].role})</Text>
-        </Text>
-        {muteAi ? <Ionicons name="volume-mute" size={14} color="#F7A49B" /> : talking ? <Ionicons name="pulse" size={14} color={GOLD} /> : null}
+        </View>
       </View>
 
-      {/* ── les candidats, à droite ── */}
-      <View style={[styles.column, { top: stageTop, width: tileW }]} pointerEvents="box-none">
-        {/* pendant une partie : seulement les candidats encore en jeu (les éliminés redescendent) ; avant : les places */}
-        {Array.from({ length: view ? view.players.length : seatsN }).map((_, i) => {
-          const id = players[i];
-          if (!id) return <EmptySeat key={`e${i}`} w={tileW} h={tileH} />;
-          const c = candOf(id);
-          return (
-            <Tile
-              key={id}
-              refFn={(v) => {
-                if (v) tiles.current.set(id, v);
-              }}
-              w={tileW}
-              h={tileH}
-              name={nameOf(id)}
-              uid={c?.bot ? undefined : id}
-              photo={c?.photo}
-              track={!demo ? media.cameraOf(id === me ? 'me' : id) : null}
-              mirror={id === me}
-              score={view?.scores[id] ?? 0}
-              floor={view?.floor === id}
-              locked={!!view?.locked.includes(id) && view.phase !== 'reveal'}
-              muted={st.muted.includes(id)}
-              speaking={!demo && media.speakers().has(id === me ? 'me' : id)}
-              crown={!!view && ranking(view)[0] === id && (view.scores[id] ?? 0) > 0}
-            />
-          );
-        })}
-      </View>
+      {/* ── barre de manche ── */}
+      {m && m.stage !== 'champion' && (
+        <RoundBar
+          rect={f.roundBar}
+          round={m.round}
+          tiebreak={m.stage === 'tiebreak'}
+          sub={m.round === 3 ? '(La Définition)' : m.round === 1 && m.stage !== 'tiebreak' ? `Objectif ${m.rules.buzz.target} ${m.rules.buzz.target > 1 ? 'points' : 'point'}` : undefined}
+        />
+      )}
 
-      {/* ── zone réservée à gauche : ce que dit l'animateur, puis la question (ou l'accueil, la fin de manche) ── */}
-      <View style={[styles.zone, { left: 10, width: leftW, top: stageTop + 40, bottom: zoneBottom }]} pointerEvents="box-none">
-        <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
-        {view && view.q && (view.phase === 'reading' || view.phase === 'answer' || view.phase === 'reveal') && (
-          <QuestionCard
-            show={view}
-            now={hostNow}
-            rounds={rounds}
-            perRound={perRound}
-            floorName={nameOf(view.floor)}
-            resultName={nameOf(view.result?.uid)}
-            mine={view.floor === me}
-            onChoice={answerChoice}
-          />
-        )}
-        {!view && (
-          <Lobby
-            isHost={isHost}
-            demo={demo}
-            count={players.filter(Boolean).length}
-            seats={seatsN}
-            requests={st.requests.length}
-            onStart={startGame}
-            onQueue={() => setDeck(true)}
-            host={HOSTS[host].name}
-          />
-        )}
-        {view?.phase === 'roundEnd' && <RoundEnd show={view} nameOf={nameOf} rounds={rounds} />}
-        {/* j'ai la parole sur une question orale : je réponds à voix haute (ou je tape, en démo c'est obligatoire) */}
-        {amCandidate && view?.phase === 'answer' && view.floor === me && view.q?.kind === 'oral' && (
-          <View style={styles.answerBox}>
-            <Text style={styles.answerTitle}>{demo ? 'Tape ta réponse' : 'Réponds à voix haute !'}</Text>
-            <View style={styles.answerRow}>
-              <TextInput
-                value={myAnswer}
-                onChangeText={setMyAnswer}
-                autoFocus={demo}
-                placeholder={demo ? 'Ta réponse…' : 'ou tape-la ici…'}
-                placeholderTextColor="rgba(255,255,255,0.45)"
-                style={styles.answerInput}
-                returnKeyType="send"
-                onSubmitEditing={() => {
-                  answerText(myAnswer);
-                  Keyboard.dismiss();
-                }}
-              />
-              <Pressable
-                onPress={() => {
-                  answerText(myAnswer);
-                  Keyboard.dismiss();
-                }}
-                style={styles.answerSend}
-              >
-                <Ionicons name="send" size={16} color="#1D1405" />
-              </Pressable>
-            </View>
-          </View>
-        )}
+      {/* ── la scène de la manche ── */}
+      {view === 'buzz' ? renderBuzz() : view === 'serie' ? renderSerie() : renderDuel()}
 
-        {/* ── hôte : juger une réponse orale (la réponse officielle n'est visible que de l'hôte) ── */}
-        {isHost && !demo && show?.phase === 'answer' && show.floor && show.q?.kind === 'oral' && qRef.current && (
-          <View style={styles.judge}>
-            <Text style={styles.judgeTitle}>{nameOf(show.floor)} répond…</Text>
-            <Text style={styles.judgeAnswer}>
-              Réponse : <Text style={{ color: GOLD }}>{qRef.current.answer}</Text>
-              {qRef.current.accept.length ? <Text style={styles.judgeAlso}> (aussi : {qRef.current.accept.slice(0, 3).join(', ')})</Text> : null}
-            </Text>
-            {typed?.uid === show.floor && (
-              <Text style={styles.judgeAlso}>
-                Réponse tapée : « {typed.text} » ({typed.verdict})
-              </Text>
-            )}
-            <View style={styles.judgeRow}>
-              <Pressable onPress={() => judgeOral(false)} style={[styles.judgeBtn, { backgroundColor: 'rgba(240,80,80,0.9)' }]}>
-                <Ionicons name="close" size={20} color="#fff" />
-                <Text style={styles.judgeBtnText}>Mauvaise</Text>
-              </Pressable>
-              <Pressable onPress={() => judgeOral(true)} style={[styles.judgeBtn, { backgroundColor: '#2BB673' }]}>
-                <Ionicons name="checkmark" size={20} color="#fff" />
-                <Text style={styles.judgeBtnText}>Bonne</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-      </View>
+      {/* ── avant la partie ── */}
+      {!m && (
+        <Lobby
+          rect={{ left: 12, top: f.playBottom - 170, width: width - 24, height: 170 }}
+          title={isHost ? (demo ? 'Prêt pour la démo ?' : 'Accueille tes candidats') : 'L’émission va commencer'}
+          text={
+            isHost
+              ? demo
+                ? `Tu joues contre 3 candidats virtuels, présentés par ${HOSTS[host].name}. Trois manches : Le Grand Buzz, La Série d’Or, Le Face-à-face.`
+                : `${cands.length}/4 candidats sur scène${reign ? ` (dont le champion ${nameOf(reign.uid)})` : ''}. Accepte les demandes dans la régie.`
+              : 'Appuie sur « Participer » pour demander à jouer.'
+          }
+          action={isHost ? 'Lancer la partie' : undefined}
+          onAction={startGame}
+          secondary={isHost && !demo ? `File d’attente${st.requests.length ? ` (${st.requests.length})` : ''}` : undefined}
+          onSecondary={() => setDeck(true)}
+        />
+      )}
 
-      {view?.phase === 'champion' && <Champion name={nameOf(view.champion)} show={view} nameOf={nameOf} isHost={isHost} onNew={newGame} onEnd={leave} />}
-      {view?.paused && (
+      {/* ── annonces ── */}
+      {m?.stage === 'roundIntro' && <RoundIntro round={m.round} rules={m.rules} players={m.players} nameOf={nameOf} />}
+      {m?.stage === 'roundEnd' && <RoundEndPanel m={m} nameOf={nameOf} />}
+      {m?.stage === 'champion' && <ChampionOverlay m={m} nameOf={nameOf} isHost={isHost} onNew={newGame} onEnd={leave} />}
+      {m?.paused && (
         <View style={styles.paused} pointerEvents="none">
           <Ionicons name="pause-circle" size={54} color={GOLD} />
           <Text style={styles.pausedText}>Pause</Text>
         </View>
       )}
 
+      {/* ── ce que dit l'animateur ── */}
+      {m && m.stage !== 'champion' && m.stage !== 'roundIntro' && m.stage !== 'roundEnd' && (
+        <View style={[styles.caption, { bottom: captionBottom, width: view === 'buzz' ? width - 150 : width - 96 }]} pointerEvents="none">
+          <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
+        </View>
+      )}
+
+      {/* ── répondre (tapé) ou juger (hôte) : au-dessus des commentaires, ou du clavier ── */}
+      {(myTurnText || hostJudges) && (
+        <View style={[styles.actionZone, { bottom: kb ? kb + 8 : f.chatBottom + 4 }]}>
+          {myTurnText ? (
+            <View style={styles.answerBox}>
+              <Text style={styles.answerTitle}>{p?.kind === 'serie' ? 'Réponds vite !' : demo ? 'Tape ta réponse' : 'Réponds à voix haute (ou tape-la)'}</Text>
+              <View style={styles.answerRow}>
+                <TextInput
+                  value={myAnswer}
+                  onChangeText={setMyAnswer}
+                  autoFocus
+                  placeholder="Ta réponse…"
+                  placeholderTextColor="rgba(255,255,255,0.45)"
+                  style={styles.answerInput}
+                  returnKeyType="send"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => {
+                    answerText(myAnswer);
+                    setMyAnswer('');
+                  }}
+                />
+                <Pressable
+                  onPress={() => {
+                    answerText(myAnswer);
+                    setMyAnswer('');
+                  }}
+                  style={styles.answerSend}
+                >
+                  <Ionicons name="send" size={16} color="#1D1405" />
+                </Pressable>
+                {p?.kind === 'serie' && (
+                  <Pressable onPress={passMe} style={styles.passBtn}>
+                    <Text style={styles.passText}>Je passe</Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.judge}>
+              <Text style={styles.judgeTitle}>{nameOf(talker)} répond…</Text>
+              <Text style={styles.judgeAnswer}>
+                Réponse : <Text style={{ color: GOLD }}>{expected ?? '—'}</Text>
+              </Text>
+              {g.pending && <Text style={styles.judgeAlso}>Réponse tapée : « {g.pending.text} » (presque)</Text>}
+              <View style={styles.judgeRow}>
+                <Pressable onPress={() => g.judge(false)} style={[styles.judgeBtn, { backgroundColor: 'rgba(240,80,80,0.9)' }]}>
+                  <Ionicons name="close" size={20} color="#fff" />
+                  <Text style={styles.judgeBtnText}>Mauvaise</Text>
+                </Pressable>
+                <Pressable onPress={() => g.judge(true)} style={[styles.judgeBtn, { backgroundColor: '#2BB673' }]}>
+                  <Ionicons name="checkmark" size={20} color="#fff" />
+                  <Text style={styles.judgeBtnText}>Bonne</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        </View>
+      )}
+
       {/* ── commentaires ── */}
-      <View style={[styles.chat, { bottom: chatBottom, width: leftW }]} pointerEvents="none">
-        {chat.map((m) => (
-          <Text key={m.id} style={styles.chatLine} numberOfLines={1}>
-            <Text style={styles.chatWho}>{m.pseudo} </Text>
-            {m.text}
-          </Text>
+      <View style={[styles.chat, { bottom: f.chatBottom, height: f.chatH, width: width - 96 }]} pointerEvents="none">
+        {chat.map((x) => (
+          <View key={x.id} style={styles.chatRow}>
+            <Avatar uid={'uid' in x ? (x.uid as string) : undefined} name={x.pseudo || '?'} size={24} />
+            <Text style={styles.chatLine} numberOfLines={1}>
+              <Text style={styles.chatWho}>{x.pseudo} </Text> {x.text}
+            </Text>
+          </View>
         ))}
       </View>
+      <Hearts beat={hearts} style={{ right: 18, bottom: insets.bottom + 70 }} />
 
-      {/* ── barre du bas : partager, commenter, cadeaux, participer ── */}
-      <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
+      {/* ── barre du bas ── */}
+      <View style={[styles.bar, { bottom: kb, paddingBottom: kb ? 8 : insets.bottom + 6 }]}>
         <Pressable onPress={() => setShareOpen(true)} style={styles.barBtn} accessibilityLabel="Partager">
           <Ionicons name="arrow-redo-outline" size={22} color="#fff" />
         </Pressable>
         <View style={styles.input}>
-          <Pressable onPress={() => setEmoji(true)} hitSlop={6} accessibilityLabel="Émojis">
-            <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.8)" />
-          </Pressable>
           <TextInput
             value={draft}
             onChangeText={setDraft}
             placeholder="Écrire un commentaire…"
-            placeholderTextColor="rgba(255,255,255,0.55)"
+            placeholderTextColor="rgba(255,255,255,0.6)"
             style={styles.inputText}
             onSubmitEditing={sendChat}
             returnKeyType="send"
           />
-          {!!draft.trim() && (
+          {draft.trim() ? (
             <Pressable onPress={sendChat} hitSlop={6}>
               <LinearGradient colors={goldGradient} style={styles.send}>
                 <Ionicons name="send" size={14} color="#1D1405" />
               </LinearGradient>
+            </Pressable>
+          ) : (
+            <Pressable onPress={() => setEmoji(true)} hitSlop={6} accessibilityLabel="Émojis">
+              <Ionicons name="happy-outline" size={23} color="rgba(255,255,255,0.85)" />
             </Pressable>
           )}
         </View>
@@ -798,20 +785,19 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
             <Text style={[styles.joinText, st.role === 'requested' && { color: '#fff' }]}>{st.role === 'requested' ? 'Demande envoyée' : 'Participer'}</Text>
           </Pressable>
         )}
-        {/* candidat en jeu : le gros bouton BUZZ, à la place des cadeaux (jamais caché par le clavier ou les commentaires) */}
-        {amCandidate && amPlayer && running ? (
-          // j'ai la parole : plus besoin du bouton (il cacherait la proposition D)
-          view?.floor === me ? null : (
+        {/* Grand Buzz et départages : le gros bouton BUZZ du candidat, à la place du cadeau */}
+        {amCandidate && amPlayer && playing && p?.kind === 'buzz' ? (
+          p.floor === me ? null : (
             <BuzzButton
-              state={view?.floor === me ? 'mine' : canBuzz ? 'open' : view?.locked.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'}
+              state={canBuzz ? 'open' : lockedList.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'}
               onPress={() => void pressBuzz()}
             />
           )
         ) : (
           gifts && (
             <Pressable onPress={() => setGiftOpen(true)} style={styles.gift} accessibilityLabel="Cadeaux">
-              <LinearGradient colors={goldGradient} style={styles.giftIn}>
-                <Ionicons name="gift" size={22} color="#1D1405" />
+              <LinearGradient colors={['#2A2F7A', '#10133F']} style={styles.giftIn}>
+                <Ionicons name="gift" size={30} color={GOLD} />
               </LinearGradient>
             </Pressable>
           )
@@ -823,7 +809,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
         open={giftOpen}
         onClose={() => setGiftOpen(false)}
         gold={GOLD}
-        targets={players.filter(Boolean).map((id) => ({ id, uid: id, name: nameOf(id), photo: candOf(id)?.photo ?? '', real: !candOf(id)?.bot }))}
+        targets={onScene.map((id) => ({ id, uid: id, name: nameOf(id), photo: candOf(id)?.photo ?? '', real: !candOf(id)?.bot }))}
         onThrow={(uid, kind) => throws.throwAt(uid, kind)}
       />
       <EmojiSheet
@@ -849,29 +835,29 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           open={deck}
           onClose={() => setDeck(false)}
           demo={demo}
-          show={show}
+          m={m}
           names={nameOf}
           requests={st.requests}
-          stage={st.stage.filter(Boolean)}
+          stage={st.stage.filter(Boolean) as string[]}
           muted={st.muted}
           seatsFree={st.stage.filter((x) => !x).length}
           hostMuted={hostMuted}
           hostMic={hostMic}
-          onAccept={(uid, p) => void st.accept(uid, p)}
+          onAccept={(uid, ps) => void st.accept(uid, ps)}
           onDecline={(uid) => void st.decline(uid)}
           onMute={(uid) => void st.toggleMute(uid)}
           onKick={(uid) => void st.remove(uid)}
+          bots={DEMO_BOTS}
           onStart={startGame}
-          onPause={togglePause}
-          onCancelQ={cancelQ}
+          onPause={() => g.pause(!m?.paused)}
+          onCancelQ={g.cancel}
           onEndGame={endGame}
           onNewGame={newGame}
           onMuteHost={() => {
-            // couper l'animateur : il se tait tout de suite
             if (!hostMuted && liveRoom) media.sendData(HOST_TOPIC, { type: 'stop' }, true);
-            setHostMuted((m) => !m);
+            setHostMuted((x) => !x);
           }}
-          onHostMic={() => setHostMic((m) => !m)}
+          onHostMic={() => setHostMic((x) => !x)}
           onEndLive={leave}
         />
       )}
@@ -881,194 +867,97 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
 // ── morceaux de l'écran ──
 
-function Tile(p: {
-  refFn: (v: React.ComponentRef<typeof View> | null) => void;
-  w: number;
-  h: number;
-  name: string;
-  uid?: string;
-  photo?: number | string;
-  track: ReturnType<ReturnType<typeof useLiveMedia>['cameraOf']>;
-  mirror: boolean;
-  score: number;
-  floor: boolean;
-  locked: boolean;
-  muted: boolean;
-  speaking: boolean;
-  crown: boolean;
-}) {
-  const glow = useRef(new Animated.Value(0)).current;
+/** Une place sur la scène : quand la disposition change (nouvelle manche), la vignette glisse vers sa nouvelle place */
+function Slot({ rect, children }: { rect: Rect; children: React.ReactNode }) {
+  const x = useRef(new Animated.Value(rect.left)).current;
+  const y = useRef(new Animated.Value(rect.top)).current;
+  const fade = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!p.floor) return void glow.setValue(0);
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glow, { toValue: 1, duration: 420, useNativeDriver: true }),
-        Animated.timing(glow, { toValue: 0.4, duration: 420, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [p.floor, glow]);
+    Animated.timing(fade, { toValue: 1, duration: 450, useNativeDriver: false }).start();
+  }, [fade]);
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(x, { toValue: rect.left, duration: 550, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(y, { toValue: rect.top, duration: 550, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+    ]).start();
+  }, [rect.left, rect.top, x, y]);
   return (
-    <Animated.View
-      ref={p.refFn}
-      style={[styles.tile, { width: p.w, height: p.h, opacity: p.locked ? 0.45 : 1, transform: [{ scale: p.floor ? 1.08 : 1 }] }, p.floor && styles.tileFloor]}
-    >
-      {p.track ? (
-        <CameraFeed trackRef={p.track} mirror={p.mirror} style={StyleSheet.absoluteFill} />
-      ) : p.photo ? (
-        <Image source={typeof p.photo === 'string' ? { uri: p.photo } : p.photo} style={StyleSheet.absoluteFill} contentFit="cover" />
-      ) : (
-        <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#1A1F4A' }]}>
-          <Avatar uid={p.uid} name={p.name} size={Math.min(p.w, p.h) * 0.62} />
-        </View>
-      )}
-      <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']} locations={[0.55, 1]} style={StyleSheet.absoluteFill} />
-      {p.crown && <Text style={styles.crown}>👑</Text>}
-      <View style={styles.tileMic}>
-        <Ionicons name={p.muted ? 'mic-off' : 'mic'} size={12} color={p.muted ? '#F7A49B' : p.speaking ? GOLD : '#fff'} />
-      </View>
-      {p.floor && (
-        <View style={styles.buzzTag}>
-          <Text style={styles.buzzTagText}>BUZZ !</Text>
-        </View>
-      )}
-      <View style={styles.tileFoot}>
-        <Text style={styles.tileName} numberOfLines={1}>
-          {p.name}
-        </Text>
-        <View style={styles.pts}>
-          <Text style={styles.ptsText}>{p.score} pts</Text>
-        </View>
-      </View>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.tileGlow, { opacity: glow }]} />
+    <Animated.View style={{ position: 'absolute', left: x, top: y, width: rect.width, height: rect.height, opacity: fade, zIndex: 15 }}>
+      {children}
     </Animated.View>
   );
 }
 
-function EmptySeat({ w, h }: { w: number; h: number }) {
+/** Une branche de laurier dorée, de part et d'autre du titre */
+function Laurel({ flip }: { flip?: boolean }) {
   return (
-    <View style={[styles.tile, styles.empty, { width: w, height: h }]}>
-      <Ionicons name="person-add-outline" size={22} color="rgba(243,210,122,0.6)" />
-      <Text style={styles.emptyText}>Place libre</Text>
+    <View style={[styles.laurel, flip && { transform: [{ scaleX: -1 }] }]}>
+      {[0, 1, 2, 3, 4].map((i) => {
+        const t = i / 4;
+        return (
+          <MaterialCommunityIcons
+            key={i}
+            name="leaf"
+            size={11}
+            color={GOLD}
+            style={{ position: 'absolute', left: 1 + 7 * Math.sin(t * Math.PI * 0.9), top: 2 + t * 36, transform: [{ rotate: `${-80 + t * 70}deg` }] }}
+          />
+        );
+      })}
     </View>
   );
 }
 
-function QuestionCard({
-  show,
-  now,
-  rounds,
-  perRound,
-  floorName,
-  resultName,
-  mine,
-  onChoice,
-}: {
-  show: Show;
-  now: number;
-  rounds: number;
-  perRound: number;
-  floorName: string;
-  resultName: string;
-  mine: boolean;
-  onChoice: (c: string) => void;
-}) {
-  const q = show.q!;
-  const words = wordsOf(q.text);
-  const n = wordsAt(show, now);
-  const read = words.slice(0, n).join(' ');
-  const rest = words.slice(n).join(' ');
-  const enter = useRef(new Animated.Value(0)).current;
+/** Les cœurs qui montent au-dessus du cadeau : un nouveau cœur à chaque changement de `beat` */
+function Hearts({ beat, style }: { beat: number; style: StyleProp<ViewStyle> }) {
+  const [list, setList] = useState<{ id: number; v: Animated.Value; x: number; s: number }[]>([]);
   useEffect(() => {
-    enter.setValue(0);
-    Animated.timing(enter, { toValue: 1, duration: 450, easing: Easing.out(Easing.back(1.4)), useNativeDriver: true }).start();
-  }, [q.id, enter]);
-  const allRead = n >= words.length;
-  // la taille du texte suit sa longueur (la carte reste dans la zone de gauche)
-  const size = q.text.length < 50 ? 20 : q.text.length < 90 ? 18 : q.text.length < 130 ? 16.5 : 15;
-  const showChoices = q.kind === 'qcm' && (allRead || show.phase !== 'reading');
-  // chrono : réponse en cours, ou dernières secondes pour buzzer
-  const left =
-    show.phase === 'answer'
-      ? show.floorEndsAt - now
-      : show.phase === 'reading' && show.openEndsAt
-        ? show.openEndsAt - now
-        : show.phase === 'reading'
-          ? readEndsAt(show) - now
-          : 0;
-  const secs = Math.max(0, Math.ceil(left / 1000));
-  const r = show.result;
+    if (!beat) return;
+    const h = { id: Date.now() + Math.random(), v: new Animated.Value(0), x: Math.random() * 30 - 15, s: 26 + Math.random() * 14 };
+    setList((l) => [...l.slice(-6), h]);
+    Animated.timing(h.v, { toValue: 1, duration: 2600, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() =>
+      setList((l) => l.filter((x) => x.id !== h.id)),
+    );
+  }, [beat]);
   return (
-    <Animated.View style={[styles.qWrap, { opacity: enter, transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] }]}>
-      <LinearGradient colors={['rgba(24,30,90,0.92)', 'rgba(10,12,40,0.94)']} style={styles.qCard}>
-        <View style={styles.qHead}>
-          <View style={styles.roundPill}>
-            <Text style={styles.roundText}>{show.round >= rounds ? 'Finale' : `Manche ${show.round}/${rounds}`}</Text>
-          </View>
-          <View style={styles.dots}>
-            {Array.from({ length: perRound }).map((_, i) => (
-              <View key={i} style={[styles.qDot, i < show.qNo - 1 && styles.qDotDone, i === show.qNo - 1 && styles.qDotNow]} />
-            ))}
-          </View>
-          <View style={[styles.timer, show.phase === 'answer' && secs <= 3 && { borderColor: '#FF6B6B' }]}>
-            <Text style={styles.timerText}>{show.phase === 'reveal' ? '✓' : `${secs}s`}</Text>
-          </View>
-        </View>
-        {show.phase === 'answer' && (
-          <Text style={styles.floorLine}>
-            <Ionicons name="flash" size={13} color={GOLD} /> {mine ? 'À toi de répondre !' : `${floorName} a la parole`}
-          </Text>
-        )}
-        <Text style={[styles.qText, { fontSize: size, lineHeight: Math.round(size * 1.3) }]}>
-          {read}
-          {!!rest && <Text style={{ color: 'transparent' }}> {rest}</Text>}
-          {show.phase === 'reading' && !allRead && <Text style={{ color: GOLD }}> …</Text>}
-        </Text>
-        {q.kind === 'oral' && show.phase !== 'reveal' && <Text style={styles.oralHint}>Question orale · buzze pour répondre</Text>}
-        {showChoices && (
-          <View style={styles.choices}>
-            {q.choices!.map((c, i) => {
-              const good = show.phase === 'reveal' && r?.answer === c;
-              const bad = r?.given === c && !r.ok;
-              return (
-                <Pressable
-                  key={c}
-                  disabled={!mine || show.phase !== 'answer'}
-                  onPress={() => onChoice(c)}
-                  style={[styles.choice, good && styles.choiceGood, bad && styles.choiceBad, mine && show.phase === 'answer' && styles.choiceLive]}
-                >
-                  <View style={styles.letter}>
-                    <Text style={styles.letterText}>{'ABCD'[i]}</Text>
-                  </View>
-                  <Text style={[styles.choiceText, good && { color: '#1D1405' }]} numberOfLines={2}>
-                    {c}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-        {show.phase === 'reveal' && r && (
-          <View style={styles.reveal}>
-            <Text style={[styles.revealTitle, { color: r.ok ? '#6EE7A8' : GOLD }]}>
-              {r.ok ? `✓ ${resultName} : bonne réponse !` : r.answer === '—' ? 'Question annulée' : `Réponse : ${r.answer}`}
-            </Text>
-            {/* QCM : la bonne proposition est déjà en or ; question orale : la réponse en grand et l'anecdote */}
-            {r.ok && q.kind === 'oral' && <Text style={styles.revealAnswer}>{r.answer}</Text>}
-            {!!r.fact && q.kind === 'oral' && (
-              <Text style={styles.fact} numberOfLines={2}>
-                {r.fact}
-              </Text>
-            )}
-          </View>
-        )}
-      </LinearGradient>
-    </Animated.View>
+    <View style={[styles.hearts, style]} pointerEvents="none">
+      {list.map((h) => (
+        <Animated.View
+          key={h.id}
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 20 + h.x,
+            opacity: h.v.interpolate({ inputRange: [0, 0.1, 0.75, 1], outputRange: [0, 1, 1, 0] }),
+            transform: [
+              { translateY: h.v.interpolate({ inputRange: [0, 1], outputRange: [0, -170] }) },
+              { translateX: h.v.interpolate({ inputRange: [0, 0.33, 0.66, 1], outputRange: [0, 10, -8, 6] }) },
+              { scale: h.v.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0.4, 1, 0.9] }) },
+            ],
+          }}
+        >
+          <Ionicons name="heart" size={h.s} color="#FF2D55" />
+        </Animated.View>
+      ))}
+    </View>
   );
 }
 
-function BuzzButton({ state, onPress }: { state: 'open' | 'closed' | 'locked' | 'late' | 'mine'; onPress: () => void }) {
+/** Hauteur du clavier quand il est ouvert (0 sinon) */
+function useKeyboardHeight() {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setH(e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setH(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return h;
+}
+
+function BuzzButton({ state, onPress }: { state: 'open' | 'closed' | 'locked' | 'late'; onPress: () => void }) {
   const beat = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (state !== 'open') return void beat.setValue(0);
@@ -1081,157 +970,17 @@ function BuzzButton({ state, onPress }: { state: 'open' | 'closed' | 'locked' | 
     loop.start();
     return () => loop.stop();
   }, [state, beat]);
-  const label = state === 'mine' ? 'À TOI !' : state === 'locked' ? 'Bloqué' : state === 'late' ? 'Trop tard' : 'BUZZ';
+  const on = state === 'open';
+  const label = state === 'locked' ? 'Bloqué' : state === 'late' ? 'Trop tard' : 'BUZZ';
   return (
     <Animated.View style={[styles.buzzWrap, { transform: [{ scale: beat.interpolate({ inputRange: [0, 1], outputRange: [1, 1.07] }) }] }]}>
-      <Pressable onPress={onPress} disabled={state !== 'open'} accessibilityLabel="Buzzer">
-        <LinearGradient
-          colors={state === 'open' || state === 'mine' ? ['#FFE9A3', '#F3C246', '#B8862B'] : ['#4A4A58', '#2C2C36']}
-          style={[styles.buzz, state === 'mine' && { borderColor: '#fff' }]}
-        >
-          <Ionicons name="flash" size={26} color={state === 'open' || state === 'mine' ? '#1D1405' : 'rgba(255,255,255,0.6)'} />
-          <Text style={[styles.buzzText, !(state === 'open' || state === 'mine') && { color: 'rgba(255,255,255,0.7)', fontSize: 13 }]}>{label}</Text>
+      <Pressable onPress={onPress} disabled={!on} accessibilityLabel="Buzzer">
+        <LinearGradient colors={on ? ['#FFE9A3', '#F3C246', '#B8862B'] : ['#4A4A58', '#2C2C36']} style={styles.buzz}>
+          <Ionicons name="flash" size={26} color={on ? '#1D1405' : 'rgba(255,255,255,0.6)'} />
+          <Text style={[styles.buzzText, !on && { color: 'rgba(255,255,255,0.7)', fontSize: 13 }]}>{label}</Text>
         </LinearGradient>
       </Pressable>
     </Animated.View>
-  );
-}
-
-function Lobby(p: { isHost: boolean; demo: boolean; count: number; seats: number; requests: number; onStart: () => void; onQueue: () => void; host: string }) {
-  return (
-    <View style={styles.lobby}>
-      <Text style={styles.lobbyTitle}>{p.isHost ? (p.demo ? 'Prêt pour la démo ?' : 'Accueille tes candidats') : 'L’émission va commencer'}</Text>
-      <Text style={styles.lobbySub}>
-        {p.isHost
-          ? p.demo
-            ? `Tu joues contre 3 candidats virtuels, présentés par ${p.host}. Buzze dès que tu connais la réponse !`
-            : `${p.count}/${p.seats} candidats sur scène. Les spectateurs demandent à participer ; accepte-les dans la régie.`
-          : 'Appuie sur « Participer » pour demander à jouer.'}
-      </Text>
-      {p.isHost && (
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-          {!p.demo && (
-            <Pressable onPress={p.onQueue} style={styles.lobbyGhost}>
-              <Text style={styles.lobbyGhostText}>File d’attente{p.requests ? ` (${p.requests})` : ''}</Text>
-            </Pressable>
-          )}
-          <Pressable onPress={p.onStart} style={{ flex: 1 }}>
-            <LinearGradient colors={goldGradient} style={[styles.lobbyBtn, p.count < 2 && !p.demo && { opacity: 0.5 }]}>
-              <Text style={styles.lobbyBtnText}>Lancer la partie</Text>
-            </LinearGradient>
-          </Pressable>
-        </View>
-      )}
-    </View>
-  );
-}
-
-function RoundEnd({ show, nameOf, rounds }: { show: Show; nameOf: (id: string) => string; rounds: number }) {
-  const all = [...show.players, ...show.justOut].sort((a, b) => (show.scores[b] ?? 0) - (show.scores[a] ?? 0));
-  return (
-    <View style={styles.lobby}>
-      <Text style={styles.lobbyTitle}>Fin de la manche {show.round}</Text>
-      {all.map((id, i) => (
-        <View key={id} style={styles.rankRow}>
-          <Text style={styles.rankN}>{i + 1}</Text>
-          <Text style={[styles.rankName, show.justOut.includes(id) && { color: 'rgba(255,255,255,0.45)', textDecorationLine: 'line-through' }]}>
-            {nameOf(id)}
-          </Text>
-          <Text style={styles.rankPts}>{show.scores[id] ?? 0} pts</Text>
-        </View>
-      ))}
-      {show.justOut.length > 0 && (
-        <Text style={styles.lobbySub}>
-          {show.justOut.map(nameOf).join(', ')} retourne{show.justOut.length > 1 ? 'nt' : ''} parmi les spectateurs.
-        </Text>
-      )}
-      {show.round + 1 >= rounds && <Text style={[styles.lobbySub, { color: GOLD }]}>Prochaine étape : la finale !</Text>}
-    </View>
-  );
-}
-
-function Champion({
-  name,
-  show,
-  nameOf,
-  isHost,
-  onNew,
-  onEnd,
-}: {
-  name: string;
-  show: Show;
-  nameOf: (id: string) => string;
-  isHost: boolean;
-  onNew: () => void;
-  onEnd: () => void;
-}) {
-  const { width, height } = useWindowDimensions();
-  const fall = useRef(new Animated.Value(0)).current;
-  const pop = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.spring(pop, { toValue: 1, friction: 5, useNativeDriver: true }).start();
-    Animated.loop(Animated.timing(fall, { toValue: 1, duration: 3600, easing: Easing.linear, useNativeDriver: true })).start();
-  }, [fall, pop]);
-  const bits = useMemo(
-    () =>
-      Array.from({ length: 34 }, (_, i) => ({
-        x: Math.random() * width,
-        d: Math.random(),
-        s: 6 + Math.random() * 8,
-        r: Math.random() * 360,
-        c: i % 3 === 0 ? '#FFFFFF' : i % 2 ? GOLD : '#E9B949',
-      })),
-    [width],
-  );
-  const rank = ranking(show);
-  return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(3,4,18,0.72)' }]} />
-      {bits.map((b, i) => (
-        <Animated.View
-          key={i}
-          style={{
-            position: 'absolute',
-            left: b.x,
-            top: -20,
-            width: b.s,
-            height: b.s * 0.5,
-            backgroundColor: b.c,
-            transform: [
-              { translateY: fall.interpolate({ inputRange: [0, 1], outputRange: [-40 - b.d * height, height * 1.1 - b.d * height] }) },
-              { rotate: `${b.r}deg` },
-            ],
-          }}
-        />
-      ))}
-      <Animated.View style={[styles.champ, { transform: [{ scale: pop }] }]}>
-        <Text style={{ fontSize: 64 }}>👑</Text>
-        <Text style={styles.champLabel}>CHAMPION</Text>
-        <Text style={styles.champName}>{name}</Text>
-        <Text style={styles.champPts}>{show.scores[show.champion ?? ''] ?? 0} points</Text>
-        <View style={{ marginTop: 14, alignSelf: 'stretch' }}>
-          {rank.slice(1).map((id, i) => (
-            <View key={id} style={styles.rankRow}>
-              <Text style={styles.rankN}>{i + 2}</Text>
-              <Text style={styles.rankName}>{nameOf(id)}</Text>
-              <Text style={styles.rankPts}>{show.scores[id] ?? 0} pts</Text>
-            </View>
-          ))}
-        </View>
-        {isHost && (
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, alignSelf: 'stretch' }}>
-            <Pressable onPress={onEnd} style={styles.lobbyGhost}>
-              <Text style={styles.lobbyGhostText}>Terminer</Text>
-            </Pressable>
-            <Pressable onPress={onNew} style={{ flex: 1 }}>
-              <LinearGradient colors={goldGradient} style={styles.lobbyBtn}>
-                <Text style={styles.lobbyBtnText}>Nouvelle partie</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        )}
-      </Animated.View>
-    </View>
   );
 }
 
@@ -1240,7 +989,7 @@ function Deck(p: {
   open: boolean;
   onClose: () => void;
   demo: boolean;
-  show: Show | null;
+  m: Match | null;
   names: (id: string) => string;
   requests: { uid: string; pseudo: string; at: number }[];
   stage: string[];
@@ -1252,6 +1001,8 @@ function Deck(p: {
   onDecline: (uid: string) => void;
   onMute: (uid: string) => void;
   onKick: (uid: string) => void;
+  /** candidats virtuels que l'hôte peut faire monter pour tester */
+  bots: GameBot[];
   onStart: () => void;
   onPause: () => void;
   onCancelQ: () => void;
@@ -1263,12 +1014,15 @@ function Deck(p: {
 }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const s = p.show;
+  const m = p.m;
   const act = (fn: () => void) => () => {
     fn();
     p.onClose();
   };
   const reqs = [...p.requests].sort((a, b) => a.at - b.at);
+  const playing = !!m && (m.stage === 'play' || m.stage === 'tiebreak');
+  const pl = m?.play;
+  const scores = pl ? Object.entries(pl.scores).sort((a, b) => b[1] - a[1]) : [];
   return (
     <Modal visible={p.open} transparent animationType="fade" onRequestClose={p.onClose}>
       <View style={{ flex: 1, flexDirection: 'row' }}>
@@ -1282,15 +1036,13 @@ function Deck(p: {
           </View>
           <ScrollView contentContainerStyle={{ paddingBottom: 20 }}>
             <Text style={styles.deckSection}>ÉMISSION</Text>
-            {!s && <DeckRow icon="play" text="Lancer la partie" onPress={act(p.onStart)} />}
-            {s && s.phase !== 'champion' && (
-              <DeckRow icon={s.paused ? 'play' : 'pause'} text={s.paused ? 'Reprendre' : 'Mettre en pause'} onPress={act(p.onPause)} />
+            {!m && <DeckRow icon="play" text="Lancer la partie" onPress={act(p.onStart)} />}
+            {m && m.stage !== 'champion' && (
+              <DeckRow icon={m.paused ? 'play' : 'pause'} text={m.paused ? 'Reprendre' : 'Mettre en pause'} onPress={act(p.onPause)} />
             )}
-            {s && (s.phase === 'reading' || s.phase === 'answer') && (
-              <DeckRow icon="close-circle-outline" text="Annuler la question (incident)" onPress={act(p.onCancelQ)} />
-            )}
-            {s && s.phase !== 'champion' && <DeckRow icon="flag-outline" text="Terminer la partie" onPress={act(p.onEndGame)} />}
-            {s && <DeckRow icon="refresh" text="Nouvelle partie" onPress={act(p.onNewGame)} />}
+            {playing && pl?.kind !== 'serie' && <DeckRow icon="close-circle-outline" text="Annuler la question (incident)" onPress={act(p.onCancelQ)} />}
+            {m && m.stage !== 'champion' && <DeckRow icon="flag-outline" text="Terminer la partie" onPress={act(p.onEndGame)} />}
+            {m && <DeckRow icon="refresh" text="Nouvelle partie" onPress={act(p.onNewGame)} />}
 
             <Text style={styles.deckSection}>ANIMATEUR IA</Text>
             <DeckRow
@@ -1302,14 +1054,14 @@ function Deck(p: {
               <DeckRow icon={p.hostMic ? 'mic-off' : 'mic'} text={p.hostMic ? 'Couper mon micro' : 'Allumer mon micro (intervenir)'} onPress={p.onHostMic} />
             )}
 
-            {s && (
+            {scores.length > 0 && (
               <>
-                <Text style={styles.deckSection}>SCORES</Text>
-                {ranking(s).map((id, i) => (
+                <Text style={styles.deckSection}>SCORES · MANCHE {m?.round}</Text>
+                {scores.map(([id, s], i) => (
                   <View key={id} style={styles.rankRow}>
                     <Text style={styles.rankN}>{i + 1}</Text>
                     <Text style={styles.rankName}>{p.names(id)}</Text>
-                    <Text style={styles.rankPts}>{s.scores[id] ?? 0} pts</Text>
+                    <Text style={styles.rankPts}>{s} {s > 1 ? 'pts' : 'pt'}</Text>
                   </View>
                 ))}
               </>
@@ -1321,7 +1073,11 @@ function Deck(p: {
                 {p.stage.length === 0 && <Text style={styles.deckEmpty}>Personne pour l’instant.</Text>}
                 {p.stage.map((uid) => (
                   <View key={uid} style={styles.person}>
-                    <Avatar uid={uid} name={p.names(uid)} size={36} />
+                    {botOf(uid) ? (
+                      <Image source={botOf(uid)!.photo} style={styles.botPhoto} contentFit="cover" />
+                    ) : (
+                      <Avatar uid={uid} name={p.names(uid)} size={36} />
+                    )}
                     <Text style={styles.personName} numberOfLines={1}>
                       {p.names(uid)}
                     </Text>
@@ -1341,6 +1097,33 @@ function Deck(p: {
                     </Pressable>
                   </View>
                 ))}
+
+                <Text style={styles.deckSection}>CANDIDATS VIRTUELS (TEST)</Text>
+                <Text style={styles.deckEmpty}>Ils jouent tout seuls, depuis ton téléphone. Fais-les monter pour tester la partie.</Text>
+                {p.bots.map((b) => {
+                  const up = p.stage.includes(b.id);
+                  return (
+                    <View key={b.id} style={styles.person}>
+                      <Image source={b.photo} style={styles.botPhoto} contentFit="cover" />
+                      <Text style={styles.personName} numberOfLines={1}>
+                        {b.name}
+                      </Text>
+                      {up ? (
+                        <Pressable onPress={() => p.onKick(b.id)} style={[styles.accept, styles.down]}>
+                          <Text style={[styles.acceptText, { color: '#fff' }]}>Descendre</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => p.onAccept(b.id, b.name)}
+                          disabled={p.seatsFree === 0}
+                          style={[styles.accept, p.seatsFree === 0 && { opacity: 0.4 }]}
+                        >
+                          <Text style={styles.acceptText}>Monter</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
 
                 <Text style={styles.deckSection}>FILE D’ATTENTE ({reqs.length})</Text>
                 {reqs.length === 0 && <Text style={styles.deckEmpty}>Aucune demande. Partage ton live pour attirer des candidats !</Text>}
@@ -1386,22 +1169,47 @@ function DeckRow({ icon, text, onPress, danger }: { icon: keyof typeof Ionicons.
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#05061A' },
-  top: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, zIndex: 20 },
-  round: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
-  logoSmall: { color: '#fff', fontSize: 12, fontWeight: '800', fontStyle: 'italic', marginBottom: -4 },
+  abs: { position: 'absolute' },
+  top: { position: 'absolute', left: 0, right: 0, height: 72, zIndex: 20 },
+  zembo: { position: 'absolute', left: 8, top: 18, width: 84, height: 26 },
+  titleBlock: { position: 'absolute', left: 0, right: 0, top: -4, alignItems: 'center' },
+  titleCrown: { marginBottom: -6, textShadowColor: 'rgba(243,210,122,0.8)', textShadowRadius: 10 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  laurel: { width: 16, height: 48 },
+  logoSmall: {
+    color: '#fff',
+    fontSize: 13.5,
+    fontWeight: '800',
+    fontStyle: 'italic',
+    marginBottom: -6,
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowRadius: 4,
+  },
   logo: {
     color: GOLD,
-    fontSize: 26,
+    fontSize: 25,
     fontWeight: '900',
     fontStyle: 'italic',
-    textShadowColor: 'rgba(243,210,122,0.6)',
-    textShadowRadius: 10,
+    textShadowColor: 'rgba(243,210,122,0.7)',
+    textShadowRadius: 12,
     textShadowOffset: { width: 0, height: 0 },
   },
-  liveRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.4)' },
-  liveBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: '#FF2D55' },
+  topRight: { position: 'absolute', right: 8, top: 14, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, height: 24, borderRadius: 12, backgroundColor: '#FF2D55' },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
   liveText: { color: '#fff', fontSize: 11.5, fontWeight: '900' },
-  viewers: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  viewersPill: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.45)' },
+  viewers: { color: '#fff', fontSize: 11.5, fontWeight: '800' },
+  more: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+  },
   dot: {
     position: 'absolute',
     top: -3,
@@ -1415,168 +1223,97 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dotText: { color: '#fff', fontSize: 10, fontWeight: '900' },
-  hostChip: {
+  round: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  empty: {
     position: 'absolute',
-    left: 12,
-    zIndex: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(5,6,26,0.7)',
-    borderWidth: 1,
-    borderColor: 'rgba(243,210,122,0.55)',
-  },
-  hostChipText: { color: '#fff', fontSize: 13, fontWeight: '900' },
-  column: { position: 'absolute', right: 8, gap: 8, zIndex: 15 },
-  tile: { borderRadius: 14, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(243,210,122,0.7)', backgroundColor: '#11143A' },
-  tileFloor: { borderColor: GOLD, borderWidth: 3, shadowColor: GOLD, shadowOpacity: 1, shadowRadius: 14 },
-  tileGlow: { borderWidth: 3, borderColor: '#FFF3C4', borderRadius: 13 },
-  tileMic: {
-    position: 'absolute',
-    right: 6,
-    top: 6,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  crown: { position: 'absolute', left: 5, top: 3, fontSize: 16 },
-  buzzTag: { position: 'absolute', left: 0, right: 0, top: '38%', alignItems: 'center' },
-  buzzTagText: {
-    color: '#1D1405',
-    backgroundColor: GOLD,
-    fontWeight: '900',
-    fontSize: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  tileFoot: { position: 'absolute', left: 6, right: 6, bottom: 5 },
-  tileName: { color: '#fff', fontSize: 13, fontWeight: '900' },
-  pts: { alignSelf: 'flex-start', marginTop: 2, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 8, backgroundColor: GOLD },
-  ptsText: { color: '#1D1405', fontSize: 11, fontWeight: '900' },
-  empty: { alignItems: 'center', justifyContent: 'center', gap: 4, borderStyle: 'dashed', backgroundColor: 'rgba(17,20,58,0.6)' },
-  emptyText: { color: 'rgba(243,210,122,0.7)', fontSize: 11, fontWeight: '800' },
-  zone: { position: 'absolute', zIndex: 30, justifyContent: 'flex-end', gap: 8 },
-  qWrap: {},
-  qCard: { borderRadius: 18, padding: 12, borderWidth: 2, borderColor: 'rgba(243,210,122,0.85)', shadowColor: GOLD, shadowOpacity: 0.5, shadowRadius: 16 },
-  qHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  roundPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(243,210,122,0.6)',
-  },
-  roundText: { color: '#fff', fontSize: 12, fontWeight: '900' },
-  dots: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'center' },
-  qDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
-  qDotDone: { backgroundColor: 'rgba(243,210,122,0.55)' },
-  qDotNow: { backgroundColor: GOLD, transform: [{ scale: 1.25 }] },
-  timer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 3,
-    borderColor: GOLD,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  timerText: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
-  floorLine: { color: GOLD, fontSize: 13.5, fontWeight: '900', textAlign: 'center', marginTop: 8 },
-  qText: { color: '#fff', fontSize: 21, fontWeight: '900', textAlign: 'center', lineHeight: 28, marginTop: 10 },
-  oralHint: { color: 'rgba(255,255,255,0.55)', fontSize: 12, fontWeight: '700', textAlign: 'center', marginTop: 6 },
-  choices: { gap: 6, marginTop: 10 },
-  choice: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 36,
-    paddingHorizontal: 6,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: 'rgba(243,210,122,0.6)',
-    backgroundColor: 'rgba(30,40,120,0.6)',
-  },
-  choiceLive: { borderColor: '#fff', backgroundColor: 'rgba(60,70,170,0.75)' },
-  choiceGood: { backgroundColor: GOLD, borderColor: GOLD },
-  choiceBad: { backgroundColor: 'rgba(220,60,60,0.75)', borderColor: '#FF8A8A' },
-  letter: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    borderRadius: 16,
     borderWidth: 2,
-    borderColor: GOLD,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(243,210,122,0.7)',
+    backgroundColor: 'rgba(17,20,58,0.6)',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    gap: 4,
+    zIndex: 15,
   },
-  letterText: { color: GOLD, fontSize: 14, fontWeight: '900' },
-  choiceText: { flex: 1, color: '#fff', fontSize: 13.5, fontWeight: '800' },
-  reveal: { marginTop: 10, alignItems: 'center' },
-  revealTitle: { fontSize: 15, fontWeight: '900', textAlign: 'center' },
-  revealAnswer: { color: '#fff', fontSize: 20, fontWeight: '900', marginTop: 2 },
-  fact: { color: 'rgba(255,255,255,0.75)', fontSize: 12.5, textAlign: 'center', marginTop: 6, lineHeight: 17 },
-  chat: { position: 'absolute', left: 12, width: '62%', gap: 3, zIndex: 10 },
+  emptyText: { color: 'rgba(243,210,122,0.7)', fontSize: 11, fontWeight: '800' },
+  caption: { position: 'absolute', left: 12, zIndex: 31 },
+  actionZone: { position: 'absolute', left: 12, right: 12, zIndex: 45 },
+  answerBox: { padding: 12, borderRadius: 18, backgroundColor: '#06071C', borderWidth: 1.5, borderColor: GOLD },
+  answerTitle: { color: GOLD, fontSize: 14, fontWeight: '900', marginBottom: 8 },
+  answerRow: { flexDirection: 'row', gap: 8 },
+  answerInput: { flex: 1, height: 44, borderRadius: 22, paddingHorizontal: 14, color: '#fff', fontSize: 16, backgroundColor: 'rgba(255,255,255,0.1)' },
+  answerSend: { width: 44, height: 44, borderRadius: 22, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
+  passBtn: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.5)',
+  },
+  passText: { color: '#fff', fontSize: 13, fontWeight: '900' },
+  judge: { padding: 12, borderRadius: 18, backgroundColor: 'rgba(5,6,26,0.95)', borderWidth: 1.5, borderColor: GOLD },
+  judgeTitle: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  judgeAnswer: { color: '#fff', fontSize: 14, fontWeight: '700', marginTop: 4 },
+  judgeAlso: { color: 'rgba(255,255,255,0.6)', fontSize: 12.5, fontWeight: '600', marginTop: 2 },
+  judgeRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  judgeBtn: { flex: 1, height: 46, borderRadius: 23, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  judgeBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  chat: { position: 'absolute', left: 12, gap: 4, zIndex: 10, justifyContent: 'flex-end' },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   chatLine: {
+    flex: 1,
     color: '#fff',
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '600',
-    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowColor: 'rgba(0,0,0,0.85)',
     textShadowRadius: 4,
     textShadowOffset: { width: 0, height: 1 },
   },
   chatWho: { color: GOLD, fontWeight: '900' },
-  bar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    zIndex: 35,
-  },
+  hearts: { position: 'absolute', width: 60, height: 190, zIndex: 34 },
+  bar: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, zIndex: 35 },
   barBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.4)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.45)',
   },
   input: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 42,
-    borderRadius: 21,
-    paddingLeft: 12,
-    paddingRight: 5,
+    height: 44,
+    borderRadius: 22,
+    paddingLeft: 16,
+    paddingRight: 10,
     backgroundColor: 'rgba(0,0,0,0.45)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.45)',
   },
   inputText: { flex: 1, color: '#fff', fontSize: 14.5 },
   send: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   joinBtn: { height: 42, paddingHorizontal: 12, borderRadius: 21, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
   joinText: { color: '#1D1405', fontSize: 13, fontWeight: '900' },
-  gift: { width: 46, height: 46 },
-  giftIn: { flex: 1, borderRadius: 23, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#FFF3C4' },
+  gift: { width: 62, height: 62, marginTop: -10 },
+  giftIn: {
+    flex: 1,
+    borderRadius: 31,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: GOLD,
+    shadowColor: GOLD,
+    shadowOpacity: 0.9,
+    shadowRadius: 12,
+  },
   buzzWrap: { marginTop: -22 },
   buzz: {
     width: 84,
@@ -1591,70 +1328,6 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
   },
   buzzText: { color: '#1D1405', fontSize: 20, fontWeight: '900', letterSpacing: 1 },
-  answerBox: {
-    padding: 12,
-    borderRadius: 18,
-    backgroundColor: 'rgba(5,6,26,0.92)',
-    borderWidth: 1.5,
-    borderColor: GOLD,
-  },
-  answerTitle: { color: GOLD, fontSize: 14, fontWeight: '900', marginBottom: 8 },
-  answerRow: { flexDirection: 'row', gap: 8 },
-  answerInput: { flex: 1, height: 44, borderRadius: 22, paddingHorizontal: 14, color: '#fff', fontSize: 16, backgroundColor: 'rgba(255,255,255,0.1)' },
-  answerSend: { width: 44, height: 44, borderRadius: 22, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
-  judge: {
-    padding: 12,
-    borderRadius: 18,
-    backgroundColor: 'rgba(5,6,26,0.95)',
-    borderWidth: 1.5,
-    borderColor: GOLD,
-  },
-  judgeTitle: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  judgeAnswer: { color: '#fff', fontSize: 14, fontWeight: '700', marginTop: 4 },
-  judgeAlso: { color: 'rgba(255,255,255,0.6)', fontSize: 12.5, fontWeight: '600', marginTop: 2 },
-  judgeRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
-  judgeBtn: { flex: 1, height: 46, borderRadius: 23, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  judgeBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  lobby: {
-    padding: 14,
-    borderRadius: 22,
-    backgroundColor: 'rgba(8,10,40,0.9)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(243,210,122,0.7)',
-  },
-  lobbyTitle: { color: GOLD, fontSize: 20, fontWeight: '900', textAlign: 'center' },
-  lobbySub: { color: 'rgba(255,255,255,0.8)', fontSize: 13.5, textAlign: 'center', marginTop: 6, lineHeight: 19 },
-  lobbyBtn: { height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  lobbyBtnText: { color: '#1D1405', fontSize: 16, fontWeight: '900' },
-  lobbyGhost: {
-    height: 48,
-    paddingHorizontal: 16,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(243,210,122,0.6)',
-  },
-  lobbyGhostText: { color: GOLD, fontSize: 14, fontWeight: '900' },
-  rankRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
-  rankN: { width: 22, color: GOLD, fontSize: 15, fontWeight: '900', textAlign: 'center' },
-  rankName: { flex: 1, color: '#fff', fontSize: 15, fontWeight: '800' },
-  rankPts: { color: GOLD, fontSize: 14, fontWeight: '900' },
-  champ: {
-    position: 'absolute',
-    left: 24,
-    right: 24,
-    top: '18%',
-    alignItems: 'center',
-    padding: 22,
-    borderRadius: 26,
-    backgroundColor: 'rgba(8,10,40,0.92)',
-    borderWidth: 2,
-    borderColor: GOLD,
-  },
-  champLabel: { color: GOLD, fontSize: 15, fontWeight: '900', letterSpacing: 4, marginTop: 4 },
-  champName: { color: '#fff', fontSize: 32, fontWeight: '900', marginTop: 2 },
-  champPts: { color: 'rgba(255,255,255,0.8)', fontSize: 15, fontWeight: '800' },
   paused: {
     position: 'absolute',
     top: 0,
@@ -1667,6 +1340,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   pausedText: { color: GOLD, fontSize: 24, fontWeight: '900', marginTop: 6 },
+  rankRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  rankN: { width: 22, color: GOLD, fontSize: 15, fontWeight: '900', textAlign: 'center' },
+  rankName: { flex: 1, color: '#fff', fontSize: 15, fontWeight: '800' },
+  rankPts: { color: GOLD, fontSize: 14, fontWeight: '900' },
   deck: { backgroundColor: '#0B0E2E', borderLeftWidth: 1, borderColor: 'rgba(243,210,122,0.35)', paddingHorizontal: 14 },
   deckHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   deckTitle: { color: '#fff', fontSize: 22, fontWeight: '900' },
@@ -1680,4 +1357,6 @@ const styles = StyleSheet.create({
   small: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
   accept: { height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
   acceptText: { color: '#1D1405', fontSize: 13, fontWeight: '900' },
+  down: { backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  botPhoto: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderColor: GOLD },
 });
