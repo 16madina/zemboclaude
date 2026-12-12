@@ -1,6 +1,8 @@
 # Phase 1 : sécurisation du LIVE
 
-État au 11 décembre 2026. **Rien n'est publié** : ni le serveur, ni les règles de la base, ni l'app. Les failles restent donc ouvertes en production jusqu'à la publication.
+**Publié le 11 décembre 2026**, avec l'accord de Madina : règles et index de la base (sans celles du karaoké), douze fonctions du serveur, et l'app sur le canal de test de son iPhone. Les autres versions de l'app (Android, boutiques) n'ont pas été mises à jour ; elles marchent avec le nouveau serveur.
+
+Contrôlé en ligne après publication : liste des lives créée par le serveur ; chat, spectateurs, historique et sanctions fermés sans compte ; accès vidéo refusé sans compte.
 
 ## Ce qui a changé
 
