@@ -17,6 +17,7 @@ import { WorldProvider } from './src/world/store';
 import { SessionProvider, useSession } from './src/lib/session';
 import { SafetyProvider } from './src/lib/safety';
 import { NoticeGate } from './src/lib/notices';
+import { ErrorScreen } from './src/components/ErrorScreen';
 import { AgeGate } from './src/components/AgeGate';
 import { AuthGate } from './src/auth/AuthScreen';
 import { WorldRoom } from './src/world/WorldRoom';
@@ -57,7 +58,9 @@ export default function App() {
       <SessionProvider>
         <SafetyProvider>
           <WorldProvider>
-            <Main />
+            <ErrorScreen>
+              <Main />
+            </ErrorScreen>
             <AuthGate />
             <NoticeGate />
             <AgeGate />

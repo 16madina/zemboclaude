@@ -315,7 +315,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // les cases vides : toutes celles de la disposition ; « Moi en grand » garde une seule case « Inviter » sous les invités
   const empty = shown === 'solo' ? (isHost && others.length && free ? 1 : 0) : Math.max(0, seatsOf(shown) - others.length);
   const tileH = Math.min(124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
-  const note = media.status === 'error' ? 'Connexion à la vidéo impossible pour le moment' : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
+  const note = media.status === 'error' ? (media.why ?? 'Connexion à la vidéo impossible pour le moment') : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
 
   const toggleMic = () => (mutedByHost ? toast.show('L’hôte a coupé ton micro') : setMicOn((v) => !v));
   // à droite du champ (maquette) : invités, rose, cadeau, partage, trois points
@@ -456,6 +456,12 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         {!kbOpen && !!tool && (
           <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
             <LookPanel look={look} tool={tool} onLook={setLook} onClose={() => setTool(null)} />
+          </View>
+        )}
+        {media.lost && (
+          <View style={styles.muted} accessibilityRole="alert">
+            <Ionicons name="cloud-offline-outline" size={14} color={colors.goldLight} />
+            <Text style={[styles.mutedText, { color: colors.goldLight }]}>Connexion perdue, on te reconnecte…</Text>
           </View>
         )}
         {!kbOpen && role !== 'viewer' && (!micOn || mutedByHost) && (

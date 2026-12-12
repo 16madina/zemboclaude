@@ -1,0 +1,55 @@
+// Règles communes des lives, sans accès à la base ni au réseau : faciles à vérifier par des tests (test/live.test.js).
+
+const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke', 'live'];
+const MIN_AGE = 18;
+
+/** « format-identifiant de l'hôte » → { format, owner } ; null si ce n'est pas une salle de Zembo */
+function parseRoom(room) {
+  const m = /^([a-z]{3,12})-([A-Za-z0-9]{6,50})$/.exec(String(room || ''));
+  return m && LIVE_FORMATS.includes(m[1]) ? { format: m[1], owner: m[2] } : null;
+}
+
+/** 18 ans révolus aujourd'hui pour une date « AAAA-MM-JJ » (date absente ou fausse : non) */
+function isAdult(iso, now = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m || Number(m[1]) < 1900) return false;
+  const limit = `${now.getUTCFullYear() - MIN_AGE}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+  return iso <= limit;
+}
+
+/** Une séance = un live précis. L'identifiant vient de la date de création posée par la base : le même à chaque appel */
+const sessionId = (room, createdMs) => `${room}_${createdMs}`;
+
+const ms = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : 0);
+
+/** La carte d'un live dans la liste de l'accueil (feeds/lives) : le strict nécessaire */
+function liveCard(room, d) {
+  return {
+    room,
+    uid: String(d.uid || ''),
+    format: String(d.format || ''),
+    title: String(d.title || ''),
+    pseudo: String(d.pseudo || ''),
+    name: String(d.name || ''),
+    category: String(d.category || ''),
+    audience: d.audience === 'followers' ? 'followers' : 'all',
+    comments: ['followers', 'none'].includes(d.comments) ? d.comments : 'all',
+    viewers: Math.max(0, Number(d.viewers) || 0),
+    startedAt: ms(d.startedAt),
+  };
+}
+
+/** Ce que l'hôte autorise une personne à envoyer : caméra et micro, ou caméra seule si son micro est coupé */
+const stageSources = (muted, S) => (muted ? [S.CAMERA] : [S.CAMERA, S.MICROPHONE]);
+
+/** Une erreur venue d'un téléphone : on retire ce qui pourrait identifier quelqu'un ou ouvrir un accès */
+function cleanError(text, max) {
+  return String(text || '')
+    .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jeton]')
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]')
+    .replace(/([?&](?:token|access_token|key|auth)=)[^&\s)]+/gi, '$1[…]')
+    .replace(/\b[A-Za-z0-9]{28}\b/g, '[compte]')
+    .slice(0, max);
+}
+
+module.exports = { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageSources, cleanError };

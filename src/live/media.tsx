@@ -1,10 +1,12 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { Alert, Linking, NativeModules, PermissionsAndroid, Platform, TurboModuleRegistry, type ViewStyle } from 'react-native';
+import { Alert, AppState, Linking, NativeModules, PermissionsAndroid, Platform, TurboModuleRegistry, type ViewStyle } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import type { LocalVideoTrack, Participant, Room } from 'livekit-client';
 import type { VideoTrackProps } from '@livekit/react-native';
 import { app, auth } from '../lib/firebase';
+import { reportError } from '../lib/errors';
+import { keepConnected } from './connection';
 
 // Caméras et micros des lives (LiveKit).
 // La vidéo en direct demande du code natif qu'Expo Go n'a pas : dans Expo Go, l'app marche
@@ -108,6 +110,14 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
+  // on était dans la salle, et la connexion est perdue : on essaie de revenir
+  const [lost, setLost] = useState(false);
+  // pourquoi on ne peut pas entrer, en clair (exclu, live terminé, autre appareil…) ; null si c'est une simple panne
+  const [why, setWhy] = useState<string | null>(null);
+  const facingRef = useRef(facing);
+  useEffect(() => {
+    facingRef.current = facing;
+  }, [facing]);
   const roomRef = useRef<Room | null>(null);
   const [, refresh] = useReducer((x: number) => x + 1, 0);
   // petits messages entre téléphones du live (ex. place du micro Zembo), par sujet
@@ -117,10 +127,6 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   useEffect(() => {
     if (!mediaAvailable || !rn || !lk || !room || !signedIn) return;
     const { Room: LKRoom, RoomEvent } = lk;
-    const r = new LKRoom({ adaptiveStream: true, dynacast: true });
-    roomRef.current = r;
-    let alive = true;
-    let audio = false;
     const events = [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -134,7 +140,6 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
       RoomEvent.ParticipantPermissionsChanged,
       RoomEvent.ParticipantNameChanged,
     ];
-    events.forEach((e) => r.on(e, refresh));
     const onData = (payload: Uint8Array, participant?: Participant, _kind?: unknown, topic?: string) => {
       const subs = topic ? dataSubs.current.get(topic) : undefined;
       if (!subs?.size || !participant) return;
@@ -145,48 +150,50 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
         // message illisible : ignoré
       }
     };
-    r.on(RoomEvent.DataReceived, onData);
-    setStatus('connecting');
-    setError(null);
-    (async () => {
-      audio = true;
-      await audioOn();
-      const getToken = httpsCallable<{ room: string; name?: string }, TokenReply>(functions, 'livekitToken');
-      const { data } = await getToken({ room, name: opts.name });
-      if (!alive) return;
-      // aperçu muet (fil d'accueil) : on ne reçoit que les images
-      const videoOnly = opts.audio === false;
-      if (videoOnly) {
-        r.on(RoomEvent.TrackPublished, (pub) => {
-          if (pub.kind === lk!.Track.Kind.Video) pub.setSubscribed(true);
-        });
-      }
-      await r.connect(data.url, data.token, { autoSubscribe: !videoOnly });
-      // on est sorti du live pendant la connexion : on raccroche tout de suite (sinon le son continue)
-      if (!alive) {
-        void r.disconnect();
-        return;
-      }
-      if (videoOnly) {
+    // aperçu muet (fil d'accueil) : on ne reçoit que les images
+    const videoOnly = opts.audio === false;
+    const getToken = httpsCallable<{ room: string; name?: string }, TokenReply>(functions, 'livekitToken');
+    // entrer, et revenir tout seul après une coupure (voir connection.ts)
+    const link = keepConnected<Room, TokenReply>({
+      create: () => {
+        const r = new LKRoom({ adaptiveStream: true, dynacast: true });
+        events.forEach((e) => r.on(e, refresh));
+        r.on(RoomEvent.DataReceived, onData);
+        if (videoOnly) {
+          r.on(RoomEvent.TrackPublished, (pub) => {
+            if (pub.kind === lk!.Track.Kind.Video) pub.setSubscribed(true);
+          });
+        }
+        return r;
+      },
+      prepare: audioOn,
+      token: async () => (await getToken({ room, name: opts.name })).data,
+      connect: async (r, access) => {
+        await r.connect(access.url, access.token, { autoSubscribe: !videoOnly });
+        if (!videoOnly) return;
         r.remoteParticipants.forEach((p) =>
           p.trackPublications.forEach((pub) => {
             if (pub.kind === lk!.Track.Kind.Video) pub.setSubscribed(true);
           }),
         );
-      }
-      setStatus('on');
-    })().catch((e: unknown) => {
-      if (!alive) return;
-      setStatus('error');
-      setError(e instanceof Error ? e.message : String(e));
+      },
+      onRoom: (r) => {
+        roomRef.current = r;
+      },
+      onState: (l) => {
+        setStatus(l.status);
+        setLost(l.lost);
+        setError(l.error);
+        setWhy(l.why);
+      },
+      report: (e) => reportError('vidéo du live', e),
     });
+    const app = AppState.addEventListener('change', (st) => st === 'active' && link.hurry());
     return () => {
-      alive = false;
-      events.forEach((e) => r.off(e, refresh));
-      r.off(RoomEvent.DataReceived, onData);
-      void r.disconnect();
-      roomRef.current = null;
-      if (audio) audioOff();
+      app.remove();
+      link.stop();
+      if (link.prepared) audioOff();
+      setLost(false);
       setStatus('off');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,25 +201,29 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
 
   // caméra et micro suivent ta place : sur scène ou non, chrono en cours ou non
   // (quand l'hôte fait monter quelqu'un, le serveur lui donne le droit d'envoyer : on réessaie alors)
-  const canPublish = status === 'on' && !!roomRef.current?.localParticipant.permissions?.canPublish;
+  const perms = status === 'on' ? roomRef.current?.localParticipant.permissions : undefined;
+  const canPublish = !!perms?.canPublish;
+  // l'hôte a coupé mon micro : le serveur m'a retiré ce droit (2 = micro ; liste vide = tout est permis)
+  const canMic = canPublish && (!perms?.canPublishSources?.length || perms.canPublishSources.some((x) => Number(x) === 2));
   useEffect(() => {
     const r = roomRef.current;
     if (status !== 'on' || !r) return;
     const can = !!r.localParticipant.permissions?.canPublish;
     const wantCam = can && opts.publish && opts.camera !== false;
-    const wantMic = can && opts.publish && opts.mic;
+    const wantMic = can && canMic && opts.publish && opts.mic;
     let off = false;
     void (async () => {
       // Android : on demande l'accès d'abord (et on prévient s'il est bloqué) ; iPhone : le système le demande
       const ok = await askAndroid(wantCam, wantMic);
       if (off) return;
-      r.localParticipant.setCameraEnabled(ok.cam).catch(failed('Caméra'));
+      // de retour après une coupure : la même caméra (avant ou arrière) qu'avant
+      r.localParticipant.setCameraEnabled(ok.cam, ok.cam && facingRef.current === 'environment' ? { facingMode: 'environment' } : undefined).catch(failed('Caméra'));
       r.localParticipant.setMicrophoneEnabled(ok.mic).catch(failed('Micro'));
     })();
     return () => {
       off = true;
     };
-  }, [status, canPublish, opts.publish, opts.mic, opts.camera]);
+  }, [status, canPublish, canMic, opts.publish, opts.mic, opts.camera]);
 
   /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */
   const micOn = (id: string): boolean => {
@@ -320,7 +331,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     };
   };
 
-  return { status, error, cameraOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
+  return { status, error, why, lost, cameraOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */

@@ -31,10 +31,23 @@ service cloud.firestore {
         && !name.matches('.*(zembo|admin|modera|support|officiel|official|staff).*');
     }
     // fichier envoyé par moi dans le stockage de Zembo (pas une image prise ailleurs)
-    // date de naissance « AAAA-MM-JJ » (Zembo : 18 ans et plus, vérifié à l'année près ici, au jour près dans l'app)
+    // date de naissance « AAAA-MM-JJ » : 18 ans révolus aujourd'hui, au jour près (Zembo : 18 ans et plus)
+    function pad(n) { return n < 10 ? '0' + string(n) : string(n); }
     function birthOk(v) {
-      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && int(v[0:4]) >= 1900 && int(v[0:4]) <= request.time.year() - 18;
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && int(v[0:4]) >= 1900
+        && v <= string(request.time.year() - 18) + '-' + pad(request.time.month()) + '-' + pad(request.time.day());
+    }
+    // sanctions/{uid} : suspension et interdiction de live, tenues par le serveur. Un compte suspendu ne peut plus
+    // rien écrire, même si son accès au téléphone est encore valable.
+    function sanction() { return get(/databases/$(database)/documents/sanctions/$(request.auth.uid)); }
+    function notBanned() { return sanction() == null || sanction().data.get('banned', false) == false; }
+    function mayGoLive() {
+      return notBanned() && (sanction() == null || sanction().data.get('liveBlockedUntil', timestamp.value(0)) <= request.time);
+    }
+    // compte en règle : pas suspendu, et 18 ans révolus d'après sa fiche
+    function inOrder() {
+      return signedIn() && notBanned()
+        && birthOk(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('naissance', ''));
     }
     function myFile(url) {
       return url is string
@@ -47,9 +60,9 @@ service cloud.firestore {
       allow read: if isMe(uid) || isAdmin();
       // création : seulement les champs prévus, et le pseudo doit être réservé à mon nom dans /usernames
       allow create: if isMe(uid)
-        && request.resource.data.keys().hasAll(['nom', 'prenom', 'pseudo', 'email'])
+        && request.resource.data.keys().hasAll(['nom', 'prenom', 'pseudo', 'email', 'naissance'])
         && request.resource.data.keys().hasOnly(['nom', 'prenom', 'pseudo', 'email', 'pays', 'telephone', 'naissance', 'createdAt', 'termsAcceptedAt'])
-        && (!('naissance' in request.resource.data) || birthOk(request.resource.data.naissance))
+        && birthOk(request.resource.data.naissance)
         && pseudoOk(request.resource.data.pseudo)
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.pseudo)).data.uid == request.auth.uid
         && request.resource.data.nom is string && request.resource.data.nom.size() <= 40
@@ -64,7 +77,8 @@ service cloud.firestore {
         && (!('prefs' in request.resource.data.diff(resource.data).affectedKeys())
           || (request.resource.data.prefs is map && request.resource.data.prefs.keys().hasOnly(['dm'])
             && request.resource.data.prefs.get('dm', 'friends') in ['everyone', 'friends', 'nobody']))
-        // la date de naissance se donne une seule fois (membres inscrits avant qu'elle soit demandée)
+        // la date de naissance se donne une seule fois (membres inscrits avant qu'elle soit demandée) ;
+        // moins de 18 ans : elle est gardée telle quelle et le compte ne peut plus rien écrire (voir inOrder)
         && (!('naissance' in request.resource.data.diff(resource.data).affectedKeys())
           || (!('naissance' in resource.data) && request.resource.data.naissance is string
             && request.resource.data.naissance.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
@@ -289,7 +303,7 @@ service cloud.firestore {
       }
       match /messages/{mid} {
         allow read: if inChat();
-        allow create: if inChat()
+        allow create: if inChat() && inOrder()
           && request.resource.data.keys().hasOnly(['from', 'text', 'createdAt'])
           && request.resource.data.from == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
@@ -412,7 +426,7 @@ service cloud.firestore {
       }
       match /requests/{uid} {
         allow read: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
-        allow create: if isMe(uid)
+        allow create: if isMe(uid) && inOrder()
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt', 'slot'])
           && pseudoIsMine()
           && (!('slot' in request.resource.data) || request.resource.data.slot is map)
@@ -495,13 +509,13 @@ service cloud.firestore {
     }
     match /onAir/{room} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if inOrder() && mayGoLive()
         && request.resource.data.uid == request.auth.uid
         && room == request.resource.data.format + '-' + request.auth.uid
         && (request.resource.data.pseudo == '' || pseudoIsMine())
         && liveFields()
         && !('viewers' in request.resource.data);
-      allow update: if isMe(resource.data.uid)
+      allow update: if isMe(resource.data.uid) && mayGoLive()
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.format == resource.data.format
         && (request.resource.data.pseudo == resource.data.pseudo || pseudoIsMine())
@@ -510,9 +524,16 @@ service cloud.firestore {
       allow delete: if isMe(resource.data.uid);
 
       // chat du live : chacun écrit les siens ; l'auteur ou l'hôte peut supprimer un message
+      // lu par les membres connectés ; live réservé aux abonnés : seulement eux, l'hôte et l'administration
+      function canWatch() {
+        // l'hôte d'abord : il ouvre son chat au moment même où son live est créé
+        return signedIn() && (request.auth.uid == hostOf(room) || isAdmin()
+          || get(/databases/$(database)/documents/onAir/$(room)).data.get('audience', 'all') == 'all'
+          || exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
+      }
       match /chat/{cid} {
-        allow read: if true;
-        allow create: if signedIn()
+        allow read: if canWatch();
+        allow create: if inOrder()
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'filtered', 'createdAt'])
           && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
@@ -533,17 +554,42 @@ service cloud.firestore {
       }
       // spectateurs présents
       match /viewers/{uid} {
-        allow read: if true;
-        allow create: if isMe(uid) && stampOnly() && exists(/databases/$(database)/documents/onAir/$(room)) && !blockedBy(hostOf(room)) && !bannedFrom(room);
+        allow read: if signedIn();
+        allow create: if isMe(uid) && notBanned() && stampOnly() && exists(/databases/$(database)/documents/onAir/$(room)) && !blockedBy(hostOf(room)) && !bannedFrom(room);
         allow delete: if isMe(uid);
       }
+    }
+
+    // Liste des lives de l'accueil, en un seul document tenu par le serveur (mêmes informations que onAir)
+    match /feeds/lives {
+      allow read: if true;
+      allow write: if false;
+    }
+    // Historique des lives : chacun voit les siens ; les messages gardés (30 jours) sont lus par la modération seulement.
+    match /liveSessions/{sid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+      match /log/{mid} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+    // Sanctions : chacun voit la sienne, seul le serveur écrit
+    match /sanctions/{uid} {
+      allow read: if isMe(uid) || isAdmin();
+      allow write: if false;
+    }
+    // Erreurs remontées par les téléphones (écrites par la fonction clientError)
+    match /clientErrors/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Publications (vidéos et photos) : visibles par tous, chacun ne publie et ne supprime que les siennes.
     // Les compteurs (j'aime, commentaires…) partent de 0 ; l'auteur peut seulement modifier sa légende.
     match /posts/{id} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if inOrder()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.kind in ['video', 'photo']
         // la vidéo / photo et sa miniature sont mes propres fichiers dans le stockage de Zembo
@@ -573,7 +619,7 @@ service cloud.firestore {
       // commentaires : chacun écrit les siens ; l'auteur du commentaire ou de la publication peut le supprimer
       match /comments/{cid} {
         allow read: if true;
-        allow create: if signedIn()
+        allow create: if inOrder()
           && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'name', 'text', 'filtered', 'createdAt'])
           && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
@@ -645,7 +691,7 @@ service cloud.firestore {
     // Invitations dans un live : en mon nom, pour un live en cours, à quelqu'un qui ne m'a pas bloqué.
     // Le serveur prévient la personne puis efface l'invitation (personne ne peut les lire).
     match /invites/{id} {
-      allow create: if signedIn()
+      allow create: if inOrder()
         && request.resource.data.keys().hasOnly(['from', 'to', 'room', 'createdAt'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to is string && request.resource.data.to != request.auth.uid

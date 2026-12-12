@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, test } from 'node:test';
+import { admin, call, calls, closeAll, code, db, fire, fns, jwt, later, livekit, member, pushes, wipe } from './outils.mjs';
+
+const { FieldValue, Timestamp } = admin;
+const HOST = 'hostAAAA1111';
+const VIEW = 'viewBBBB2222';
+const GUEST = 'guesCCCC3333';
+const ROOM = `live-${HOST}`;
+const ADMIN = { email: 'lazoneclient@gmail.com', email_verified: true };
+
+const onAir = (room = ROOM, more = {}) =>
+  db.doc(`onAir/${room}`).set({ uid: HOST, format: room.split('-')[0], title: 'Bonsoir', pseudo: 'hote', name: 'Hôte', startedAt: FieldValue.serverTimestamp(), aliveAt: FieldValue.serverTimestamp(), ...more });
+const start = async (room = ROOM, more) => {
+  await onAir(room, more);
+  const snap = await db.doc(`onAir/${room}`).get();
+  await fire('liveStarted', { room }, snap);
+  return { snap, sid: `${room}_${snap.createTime.toMillis()}` };
+};
+const end = async (snap, room = ROOM) => {
+  const last = await db.doc(`onAir/${room}`).get();
+  await db.doc(`onAir/${room}`).delete();
+  await fire('liveEnded', { room }, last.exists ? last : snap);
+};
+const say = (uid, text) => db.collection(`onAir/${ROOM}/chat`).add({ uid, pseudo: 'x', text, createdAt: FieldValue.serverTimestamp() });
+const enter = async (uid, room = ROOM) => {
+  await db.doc(`onAir/${room}/viewers/${uid}`).set({ createdAt: FieldValue.serverTimestamp() });
+  return fire('viewerJoined', { room, uid });
+};
+
+beforeEach(async () => {
+  await wipe();
+  await Promise.all([member(HOST), member(VIEW), member(GUEST)]);
+});
+after(closeAll);
+
+// ── accès vidéo ──
+test('accès vidéo : l’hôte publie, le spectateur regarde, 10 minutes au plus', async () => {
+  const h = jwt((await call('livekitToken', HOST, { room: ROOM })).token);
+  assert.equal(h.video.canPublish, true);
+  assert.deepEqual(h.video.canPublishSources, ['camera', 'microphone']);
+  assert.ok(h.exp - Math.floor(Date.now() / 1000) <= 600);
+  await onAir();
+  const v = await call('livekitToken', VIEW, { room: ROOM });
+  assert.equal(v.onStage, false);
+  assert.equal(jwt(v.token).video.canPublish, false);
+});
+
+test('accès vidéo : refusé sans compte, hors des salles Zembo, live terminé', async () => {
+  assert.equal(await code(call('livekitToken', null, { room: ROOM })), 'unauthenticated');
+  for (const room of ['n-importe-quoi', 'abcdef', `foo-${HOST}`, '']) assert.equal(await code(call('livekitToken', VIEW, { room })), 'invalid-argument', room);
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'failed-precondition');
+  assert.equal((await db.doc(`lives/${ROOM}`).get()).exists, false);
+});
+
+test('accès vidéo : refusé aux mineurs, aux dates absentes, aux comptes suspendus', async () => {
+  await onAir();
+  await member('kidDDDD4444', { naissance: '2014-01-01' });
+  await member('noEEEE5555', { naissance: FieldValue.delete() }).catch(() => db.doc('users/noEEEE5555').set({ pseudo: 'no' }));
+  assert.equal(await code(call('livekitToken', 'kidDDDD4444', { room: ROOM })), 'permission-denied');
+  assert.equal(await code(call('livekitToken', 'noEEEE5555', { room: ROOM })), 'permission-denied');
+  await db.doc(`sanctions/${VIEW}`).set({ banned: true });
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'permission-denied');
+});
+
+test('accès vidéo : bloqué, exclu, live d’abonnés', async () => {
+  await onAir(ROOM, { audience: 'followers' });
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'permission-denied');
+  await db.doc(`users/${HOST}/followers/${VIEW}`).set({});
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'ok');
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'permission-denied');
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).delete();
+  await db.doc(`users/${VIEW}/blocked/${HOST}`).set({});
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'permission-denied');
+});
+
+test('accès vidéo : 60 demandes en 5 minutes, pas plus', async () => {
+  await onAir();
+  for (let i = 0; i < 60; i++) assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'ok');
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'resource-exhausted');
+});
+
+test('accès vidéo : chaque format de Zembo reste ouvert à son hôte et à ses joueurs', async () => {
+  for (const f of ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke']) {
+    const room = `${f}-${HOST}`;
+    const h = jwt((await call('livekitToken', HOST, { room })).token);
+    assert.equal(h.video.canPublish, true, f);
+    assert.equal(h.video.canPublishSources, undefined, f); // ces formats gardent leurs droits d'avant
+    await onAir(room, { format: f });
+    await db.doc(`lives/${room}`).set({ host: HOST, stage: [GUEST] }, { merge: true });
+    assert.equal(jwt((await call('livekitToken', GUEST, { room })).token).video.canPublish, true, f);
+  }
+});
+
+// ── micro coupé ──
+const change = async (before, after, room = ROOM) => {
+  const mk = (d) => ({ data: () => d });
+  await fire('liveStageChanged', { room }, { before: mk(before), after: mk(after) });
+};
+test('micro coupé par l’hôte : le serveur retire le droit, puis le rend', async () => {
+  await change({ host: HOST, stage: [GUEST], muted: [] }, { host: HOST, stage: [GUEST], muted: [GUEST] });
+  assert.deepEqual(calls.at(-1)[3].permission.canPublishSources, [1]);
+  await change({ host: HOST, stage: [GUEST], muted: [GUEST] }, { host: HOST, stage: [GUEST], muted: [] });
+  assert.deepEqual(calls.at(-1)[3].permission.canPublishSources, [1, 2]);
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: [GUEST], muted: [GUEST] });
+  await onAir();
+  assert.deepEqual(jwt((await call('livekitToken', GUEST, { room: ROOM })).token).video.canPublishSources, ['camera']);
+});
+
+test('autres formats : le micro est coupé par le serveur, sans toucher aux droits', async () => {
+  await change({ host: HOST, stage: [GUEST], muted: [] }, { host: HOST, stage: [GUEST], muted: [GUEST] }, `openmic-${HOST}`);
+  assert.deepEqual(calls, [['mutePublishedTrack', `openmic-${HOST}`, GUEST, 'TR_micro', true]]);
+});
+
+test('descendre de scène retire le droit d’envoyer', async () => {
+  await change({ host: HOST, stage: [GUEST] }, { host: HOST, stage: [''] });
+  assert.equal(calls.at(-1)[3].permission.canPublish, false);
+});
+
+// ── compteur ──
+test('compteur : 60 arrivées en même temps, le chiffre est exact', async () => {
+  const { sid } = await start();
+  await Promise.all(Array.from({ length: 60 }, (_, i) => enter(`vw${String(i).padStart(8, '0')}`)));
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 60);
+  assert.equal((await db.doc(`liveSessions/${sid}`).get()).data().peakViewers, 60);
+});
+
+test('compteur : un départ, et une app fermée brutalement', async () => {
+  await start();
+  await Promise.all([enter(VIEW), enter(GUEST)]);
+  await db.doc(`onAir/${ROOM}/viewers/${VIEW}`).delete();
+  await fire('viewerLeft', { room: ROOM, uid: VIEW });
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 1);
+  // GUEST a disparu de la salle vidéo depuis longtemps : retiré au ménage des 5 minutes
+  await db.doc(`onAir/${ROOM}/viewers/${GUEST}`).set({ createdAt: Timestamp.fromMillis(Date.now() - 600_000) });
+  livekit.participants[ROOM] = [HOST];
+  const real = Date.prototype.getMinutes;
+  Date.prototype.getMinutes = () => 10;
+  try {
+    await fns.cleanStaleLives.run({});
+  } finally {
+    Date.prototype.getMinutes = real;
+  }
+  assert.equal((await db.doc(`onAir/${ROOM}/viewers/${GUEST}`).get()).exists, false);
+});
+
+// ── historique ──
+test('historique : un live terminé laisse sa séance et ses messages', async () => {
+  const { snap, sid } = await start();
+  await Promise.all([enter(VIEW), enter(GUEST)]);
+  await change({ host: HOST, stage: [''] }, { host: HOST, stage: [GUEST] });
+  await say(VIEW, 'Bonsoir !');
+  await say(GUEST, 'Merci');
+  await end(snap);
+  const s = (await db.doc(`liveSessions/${sid}`).get()).data();
+  assert.equal(s.uid, HOST);
+  assert.equal(s.title, 'Bonsoir');
+  assert.equal(s.messages, 2);
+  assert.equal(s.uniqueViewers, 2);
+  assert.equal(s.peakViewers, 2);
+  assert.deepEqual(s.guests, [GUEST]);
+  assert.equal(s.endReason, 'host');
+  assert.ok(s.endedAt && s.seconds >= 0);
+  assert.equal((await db.collection(`liveSessions/${sid}/log`).get()).size, 2);
+  assert.equal((await db.collection(`onAir/${ROOM}/chat`).get()).size, 0);
+  assert.equal((await db.collection(`liveSessions/${sid}/seen`).get()).size, 0);
+  assert.equal((await db.doc(`liveMeta/${ROOM}`).get()).exists, false);
+  assert.deepEqual(calls.at(-1), ['deleteRoom', ROOM]);
+});
+
+test('signal reçu deux fois : la séance n’est pas comptée deux fois', async () => {
+  const { snap, sid } = await start();
+  await say(VIEW, 'un');
+  await end(snap);
+  await fire('liveEnded', { room: ROOM }, snap);
+  await fire('liveStarted', { room: ROOM }, snap);
+  const s = (await db.doc(`liveSessions/${sid}`).get()).data();
+  assert.equal(s.messages, 1);
+  assert.ok(s.endedAt);
+  assert.equal((await db.collection('liveSessions').get()).size, 1);
+});
+
+test('live relancé tout de suite : sa salle et ses nouveaux messages restent', async () => {
+  const { snap, sid } = await start();
+  await say(VIEW, 'ancien');
+  const last = await db.doc(`onAir/${ROOM}`).get();
+  await db.doc(`onAir/${ROOM}`).delete();
+  const endedAt = new Date().toISOString();
+  await later(30);
+  const next = await start();
+  await say(VIEW, 'nouveau');
+  await fire('liveEnded', { room: ROOM }, last, endedAt);
+  assert.equal(calls.filter((c) => c[0] === 'deleteRoom').length, 0);
+  assert.deepEqual((await db.collection(`onAir/${ROOM}/chat`).get()).docs.map((d) => d.data().text), ['nouveau']);
+  assert.notEqual(next.sid, sid);
+  assert.equal((await db.doc(`liveMeta/${ROOM}`).get()).data().sid, next.sid);
+  assert.ok(snap);
+});
+
+test('live signalé : le signalement retrouve la séance, les messages sont gardés plus longtemps', async () => {
+  const { snap, sid } = await start();
+  await say(VIEW, 'message grave');
+  await end(snap);
+  const r = await db.collection('reports').add({ by: VIEW, type: 'live', ref: ROOM, status: 'open' });
+  await fire('reportAdded', { rid: r.id }, await r.get());
+  assert.equal((await r.get()).data().sid, sid);
+  const log = (await db.collection(`liveSessions/${sid}/log`).get()).docs[0].data();
+  assert.equal(log.hold, true);
+  assert.ok(log.expireAt.toMillis() > Date.now() + 170 * 86_400_000);
+});
+
+// ── liste de l'accueil ──
+test('liste : un document, réécrit seulement quand quelque chose change', async () => {
+  const { snap } = await start();
+  const feed = () => db.doc('feeds/lives').get();
+  const one = await feed();
+  assert.deepEqual(one.data().lives.map((l) => l.room), [ROOM]);
+  await db.doc(`onAir/${ROOM}`).update({ aliveAt: FieldValue.serverTimestamp() });
+  livekit.participants[ROOM] = [HOST];
+  await fns.cleanStaleLives.run({});
+  assert.equal((await feed()).updateTime.toMillis(), one.updateTime.toMillis());
+  await end(snap);
+  assert.deepEqual((await feed()).data().lives, []);
+});
+
+test('hôte disparu : live fermé, sauf s’il est encore dans la salle vidéo', async () => {
+  const { sid } = await start();
+  const old = Timestamp.fromMillis(Date.now() - 400_000);
+  await db.doc(`onAir/${ROOM}`).update({ aliveAt: old });
+  livekit.participants[ROOM] = [HOST];
+  await fns.cleanStaleLives.run({});
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).exists, true);
+  await db.doc(`onAir/${ROOM}`).update({ aliveAt: old });
+  livekit.participants[ROOM] = [];
+  const last = await db.doc(`onAir/${ROOM}`).get();
+  await fns.cleanStaleLives.run({});
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).exists, false);
+  await fire('liveEnded', { room: ROOM }, last);
+  assert.equal((await db.doc(`liveSessions/${sid}`).get()).data().endReason, 'lost');
+});
+
+// ── notifications ──
+test('live lancé : 1 200 abonnés prévenus, et une seule fois si le live est relancé', async () => {
+  const w = db.bulkWriter();
+  for (let i = 0; i < 1200; i++) {
+    const id = `fan${String(i).padStart(9, '0')}`;
+    void w.set(db.doc(`users/${HOST}/followers/${id}`), {});
+    void w.set(db.doc(`users/${id}`), { pushTokens: [`tel-${i}`] });
+  }
+  await w.close();
+  const { snap } = await start();
+  assert.equal(new Set(pushes.map((p) => p.to)).size, 1200);
+  await end(snap);
+  await later(20);
+  await start();
+  assert.equal(pushes.length, 1200);
+});
+
+// ── sanctions ──
+test('live arrêté par l’administration : impossible de le relancer avant une heure', async () => {
+  const { sid } = await start();
+  const last = await db.doc(`onAir/${ROOM}`).get();
+  assert.equal(await code(call('adminStopLive', VIEW, { room: ROOM }, { email: 'x@y.fr', email_verified: true })), 'permission-denied');
+  await call('adminStopLive', 'chefFFFF6666', { room: ROOM, reason: 'test' }, ADMIN);
+  await fire('liveEnded', { room: ROOM }, last);
+  assert.equal((await db.doc(`liveSessions/${sid}`).get()).data().endReason, 'moderation');
+  assert.equal(await code(call('livekitToken', HOST, { room: ROOM })), 'permission-denied');
+  const until = (await db.doc(`sanctions/${HOST}`).get()).data().liveBlockedUntil.toMillis();
+  assert.ok(Math.abs(until - Date.now() - 3_600_000) < 10_000);
+  await db.doc(`sanctions/${HOST}`).update({ liveBlockedUntil: Timestamp.fromMillis(Date.now() - 1000) });
+  assert.equal(await code(call('livekitToken', HOST, { room: ROOM })), 'ok');
+});
+
+// ── erreurs ──
+test('erreurs : regroupées, nettoyées, limitées', async () => {
+  for (let i = 0; i < 3; i++) await call('clientError', VIEW, { where: 'vidéo', message: `Echec ${i} pour awa@test.fr`, stack: 'x', platform: 'ios', version: '2' });
+  const all = await db.collection('clientErrors').get();
+  assert.equal(all.size, 1);
+  assert.equal(all.docs[0].data().count, 3);
+  assert.ok(!JSON.stringify(all.docs[0].data()).includes('awa@'));
+  for (let i = 0; i < 17; i++) await call('clientError', VIEW, { message: 'x' });
+  assert.deepEqual(await call('clientError', VIEW, { message: 'trop' }), { ok: false });
+});

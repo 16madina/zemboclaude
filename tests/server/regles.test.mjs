@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, test } from 'node:test';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { admin, closeAll, code, db, member, phone, wipe } from './outils.mjs';
+
+const HOST = 'hostAAAA1111';
+const VIEW = 'viewBBBB2222';
+const ROOM = `live-${HOST}`;
+const day = (years, days = 0) => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear() - years, d.getUTCMonth(), d.getUTCDate() + days)).toISOString().slice(0, 10);
+};
+const air = (uid = HOST, more = {}) => ({ uid, format: 'live', title: '', pseudo: uid.toLowerCase().slice(0, 12), name: 'H', startedAt: serverTimestamp(), aliveAt: serverTimestamp(), comments: 'all', audience: 'all', category: 'Musique', description: '', rules: 'r', ...more });
+const go = (uid = HOST, more) => setDoc(doc(phone(uid), 'onAir', `live-${uid}`), air(uid, more));
+const chat = (uid, room = ROOM) => addDoc(collection(phone(uid), 'onAir', room, 'chat'), { uid, pseudo: uid.toLowerCase().slice(0, 12), text: 'bonjour', createdAt: serverTimestamp() });
+const signUp = (uid, naissance) => {
+  const p = phone(uid);
+  const b = writeBatch(p);
+  b.set(doc(p, 'usernames', uid.toLowerCase()), { uid });
+  b.set(doc(p, 'users', uid), { nom: 'N', prenom: 'P', pseudo: uid.toLowerCase(), email: 'a@b.fr', pays: '', telephone: '', createdAt: serverTimestamp(), ...(naissance ? { naissance } : {}) });
+  return b.commit();
+};
+const NO = 'permission-denied';
+
+beforeEach(async () => {
+  await wipe();
+  await Promise.all([member(HOST), member(VIEW)]);
+});
+after(closeAll);
+
+test('inscription : 18 ans aujourd’hui oui, demain non, sans date non', async () => {
+  assert.equal(await code(signUp('adulte01', day(18))), 'ok');
+  assert.equal(await code(signUp('presque1', day(18, 1))), NO);
+  assert.equal(await code(signUp('enfant01', '2014-05-01')), NO);
+  assert.equal(await code(signUp('sansdate', null)), NO);
+  assert.equal(await code(signUp('bizarre1', '99/99/1990')), NO);
+});
+
+test('lancer un live : adulte oui ; mineur, sans date, suspendu ou interdit de live non', async () => {
+  assert.equal(await code(go()), 'ok');
+  await member('kidCCCC3333', { naissance: day(17) });
+  assert.equal(await code(go('kidCCCC3333')), NO);
+  await db.doc('users/oldDDDD4444').set({ pseudo: 'olddddd4444' });
+  assert.equal(await code(go('oldDDDD4444')), NO);
+  await db.doc(`sanctions/${VIEW}`).set({ banned: true });
+  assert.equal(await code(go(VIEW)), NO);
+  await db.doc(`sanctions/${VIEW}`).set({ banned: false, liveBlockedUntil: Timestamp.fromMillis(Date.now() + 60_000) });
+  assert.equal(await code(go(VIEW)), NO);
+  await db.doc(`sanctions/${VIEW}`).set({ liveBlockedUntil: Timestamp.fromMillis(Date.now() - 60_000) });
+  assert.equal(await code(go(VIEW)), 'ok');
+});
+
+test('un ancien membre qui donne une date de mineur est bloqué, et ne peut plus la changer', async () => {
+  await db.doc('users/oldDDDD4444').set({ nom: 'N', prenom: 'P', pseudo: 'olddddd4444', email: 'a@b.fr' });
+  const me = doc(phone('oldDDDD4444'), 'users', 'oldDDDD4444');
+  assert.equal(await code(updateDoc(me, { naissance: day(15) })), 'ok');
+  assert.equal(await code(updateDoc(me, { naissance: '1990-01-01' })), NO);
+  assert.equal(await code(go('oldDDDD4444')), NO);
+});
+
+test('tous les formats de Zembo peuvent toujours se lancer', async () => {
+  for (const f of ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke', 'live']) {
+    const r = setDoc(doc(phone(HOST), 'onAir', `${f}-${HOST}`), { uid: HOST, format: f, title: 'T', pseudo: 'hostaaaa1111', name: 'H', startedAt: serverTimestamp(), aliveAt: serverTimestamp() });
+    assert.equal(await code(r), 'ok', f);
+  }
+});
+
+test('compte suspendu : plus de message, d’invitation, de demande, de publication ni de spectateur', async () => {
+  await go();
+  assert.equal(await code(chat(VIEW)), 'ok');
+  await db.doc(`sanctions/${VIEW}`).set({ banned: true });
+  const p = phone(VIEW);
+  assert.equal(await code(chat(VIEW)), NO);
+  assert.equal(await code(addDoc(collection(p, 'invites'), { from: VIEW, to: HOST, room: ROOM, createdAt: serverTimestamp() })), NO);
+  assert.equal(await code(setDoc(doc(p, 'lives', ROOM, 'requests', VIEW), { pseudo: 'viewbbbb2222', createdAt: serverTimestamp() })), NO);
+  assert.equal(await code(setDoc(doc(p, 'onAir', ROOM, 'viewers', VIEW), { createdAt: serverTimestamp() })), NO);
+});
+
+test('chat : lu par les membres connectés ; live d’abonnés : seulement les abonnés', async () => {
+  await go();
+  const read = (who, room = ROOM) => getDocs(query(collection(who, 'onAir', room, 'chat'), orderBy('createdAt', 'desc'), limit(30)));
+  assert.equal(await code(read(phone(null))), NO);
+  assert.equal(await code(read(phone(VIEW))), 'ok');
+  await db.doc(`onAir/${ROOM}`).update({ audience: 'followers' });
+  assert.equal(await code(read(phone(VIEW))), NO);
+  assert.equal(await code(read(phone(HOST))), 'ok');
+  await db.doc(`users/${HOST}/followers/${VIEW}`).set({});
+  assert.equal(await code(read(phone(VIEW))), 'ok');
+});
+
+test('chat : l’hôte peut l’écouter avant même que son live soit écrit', async () => {
+  assert.equal(await code(getDocs(query(collection(phone(HOST), 'onAir', ROOM, 'chat'), orderBy('createdAt', 'desc'), limit(30)))), 'ok');
+});
+
+test('spectateurs : liste fermée sans compte, se signaler deux fois est sans effet', async () => {
+  await go();
+  assert.equal(await code(getDocs(collection(phone(null), 'onAir', ROOM, 'viewers'))), NO);
+  const me = doc(phone(VIEW), 'onAir', ROOM, 'viewers', VIEW);
+  assert.equal(await code(setDoc(me, { createdAt: serverTimestamp() })), 'ok');
+  assert.equal(await code(setDoc(me, { createdAt: serverTimestamp() })), NO);
+  assert.equal(await code(deleteDoc(me)), 'ok');
+});
+
+test('historique : visible par son créateur et la modération, modifiable par personne', async () => {
+  const sid = `${ROOM}_1`;
+  await db.doc(`liveSessions/${sid}`).set({ uid: HOST, room: ROOM });
+  await db.doc(`liveSessions/${sid}/log/a`).set({ uid: VIEW, text: 'x' });
+  const boss = phone('chefFFFF6666', { email: 'lazoneclient@gmail.com', email_verified: true });
+  assert.equal(await code(getDoc(doc(phone(HOST), 'liveSessions', sid))), 'ok');
+  assert.equal(await code(getDoc(doc(phone(VIEW), 'liveSessions', sid))), NO);
+  assert.equal(await code(getDocs(collection(phone(HOST), 'liveSessions', sid, 'log'))), NO);
+  assert.equal(await code(getDocs(collection(boss, 'liveSessions', sid, 'log'))), 'ok');
+  assert.equal(await code(updateDoc(doc(phone(HOST), 'liveSessions', sid), { peakViewers: 9999 })), NO);
+});
+
+test('données du serveur : aucun téléphone ne peut les écrire', async () => {
+  const p = phone(HOST);
+  for (const path of [`sanctions/${HOST}`, 'feeds/lives', `liveMeta/${ROOM}`, 'clientErrors/a', `rate/${HOST}_livekit`, 'liveSessions/faux']) {
+    assert.equal(await code(setDoc(doc(p, path), { banned: false })), NO, path);
+  }
+  assert.equal(await code(getDoc(doc(phone(null), 'feeds/lives'))), 'ok');
+  assert.equal(await code(getDoc(doc(phone(VIEW), `sanctions/${HOST}`))), NO);
+});
+
+test('nombre de spectateurs : l’hôte ne peut pas le gonfler', async () => {
+  await go();
+  await db.doc(`onAir/${ROOM}`).update({ viewers: 3 });
+  const me = doc(phone(HOST), 'onAir', ROOM);
+  assert.equal(await code(updateDoc(me, { aliveAt: serverTimestamp() })), 'ok');
+  assert.equal(await code(updateDoc(me, { viewers: 5000 })), NO);
+  assert.ok(admin);
+});

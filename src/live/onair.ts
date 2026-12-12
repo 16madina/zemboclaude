@@ -1,23 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { useHidden } from '../lib/safety';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  Timestamp,
-} from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { filterText, prepare } from '../lib/moderation';
+import { watchLiveList } from './liveList';
+import { onMediaBack } from './reconnect';
 
 // Lives en cours, visibles sur l'accueil.
 // - onAir/{salle} : le live (format, titre, hôte), tenu par l'hôte tant que son live est ouvert ;
@@ -131,7 +119,8 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     audience: d.audience === 'followers' ? 'followers' : 'all',
     category: String(d.category ?? ''),
     startedAt: ms(d.startedAt),
-    aliveAt: ms(d.aliveAt) || Date.now(), // date du serveur pas encore arrivée : c'est tout frais
+    // date du serveur pas encore arrivée : c'est tout frais ; liste du serveur (pas de date) : 0, il fait lui-même le tri
+    aliveAt: 'aliveAt' in d ? ms(d.aliveAt) || Date.now() : 0,
   };
 }
 
@@ -140,11 +129,31 @@ export function useOnAirLives() {
   const [lives, setLives] = useState<OnAirLive[]>([]);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const since = Timestamp.fromMillis(Date.now() - 6 * 3600_000);
-    return onSnapshot(
-      query(collection(db, 'onAir'), where('aliveAt', '>', since), orderBy('aliveAt', 'desc'), limit(30)),
-      (snap) => setLives(snap.docs.map((s) => toLive(s.id, s.data()))),
-      () => {},
+    // une seule écoute pour toute l'app (accueil, Découvrir, messages, profils)
+    return watchLiveList<OnAirLive>(
+      {
+        // la liste tenue par le serveur : un seul document, relu seulement quand un live commence, finit ou change
+        feed: (next, fail) =>
+          onSnapshot(
+            doc(db, 'feeds', 'lives'),
+            (s) => {
+              // hors connexion, « absent » veut seulement dire « pas encore lu »
+              if (!s.exists()) return s.metadata.fromCache ? undefined : fail();
+              const rows = (s.data().lives ?? []) as Record<string, unknown>[];
+              // le serveur retire lui-même les lives sans hôte : ceux de la liste sont en direct
+              next(rows.map((d) => toLive(String(d.room), { ...d, startedAt: Timestamp.fromMillis(Number(d.startedAt) || Date.now()) })));
+            },
+            fail,
+          ),
+        // ancien chemin, si la liste n'existe pas encore sur le serveur
+        direct: (next) =>
+          onSnapshot(
+            query(collection(db, 'onAir'), where('aliveAt', '>', Timestamp.fromMillis(Date.now() - 6 * 3600_000)), orderBy('aliveAt', 'desc'), limit(30)),
+            (snap) => next(snap.docs.map((s) => toLive(s.id, s.data()))),
+            () => {},
+          ),
+      },
+      setLives,
     );
   }, []);
   // on revérifie régulièrement les lives qui ne donnent plus signe de vie
@@ -154,10 +163,7 @@ export function useOnAirLives() {
   }, []);
   // les lives des comptes bloqués (dans un sens ou dans l'autre) n'apparaissent pas
   const hidden = useHidden();
-  return useMemo(
-    () => lives.filter((l) => now - l.aliveAt < STALE && !hidden.has(l.uid)).sort((a, b) => b.startedAt - a.startedAt),
-    [lives, now, hidden],
-  );
+  return useMemo(() => lives.filter((l) => (!l.aliveAt || now - l.aliveAt < STALE) && !hidden.has(l.uid)).sort((a, b) => b.startedAt - a.startedAt), [lives, now, hidden]);
 }
 
 /** Un live précis, en temps réel (null quand il est terminé, undefined tant qu'on ne sait pas) */
@@ -180,19 +186,32 @@ export function useLiveChatFeed(room: string | null, max = 40) {
   const [msgs, setMsgs] = useState<LiveChatMsg[]>([]);
   useEffect(() => {
     if (!room) return setMsgs([]);
-    return onSnapshot(
-      query(collection(db, 'onAir', room, 'chat'), orderBy('createdAt', 'desc'), limit(max)),
-      (snap) =>
-        setMsgs(
-          snap.docs
-            .map((s) => {
-              const d = s.data();
-              return { id: s.id, uid: d.uid, pseudo: d.pseudo, text: d.text, at: ms(d.createdAt) || Date.now() };
-            })
-            .reverse(),
-        ),
-      () => {},
-    );
+    // une écoute refusée ou coupée s'arrête pour de bon : on la relance (3 s, 6 s, 12 s… 1 min au plus)
+    let stop = () => {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tries = 0;
+    const open = () => {
+      stop = onSnapshot(
+        query(collection(db, 'onAir', room, 'chat'), orderBy('createdAt', 'desc'), limit(max)),
+        (snap) =>
+          setMsgs(
+            snap.docs
+              .map((s) => {
+                const d = s.data();
+                return { id: s.id, uid: d.uid, pseudo: d.pseudo, text: d.text, at: ms(d.createdAt) || Date.now() };
+              })
+              .reverse(),
+          ),
+        () => {
+          if (tries < 8) timer = setTimeout(open, Math.min(60_000, 3000 * 2 ** tries++));
+        },
+      );
+    };
+    open();
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
   }, [room, max]);
   // les messages des comptes bloqués sont masqués
   const hidden = useHidden();
@@ -219,8 +238,17 @@ export function useWatching(room: string | null) {
     const uid = auth.currentUser?.uid;
     if (!room || !uid) return;
     const ref = doc(db, 'onAir', room, 'viewers', uid);
-    setDoc(ref, { createdAt: serverTimestamp() }).catch(() => {});
-    return () => void deleteDoc(ref).catch(() => {});
+    // déjà compté : le serveur refuse, sans effet. Après une coupure ou un retour dans l'app, on se signale de nouveau
+    // (le serveur retire ceux qui ont disparu de la salle vidéo)
+    const here = () => void setDoc(ref, { createdAt: serverTimestamp() }).catch(() => {});
+    here();
+    const app = AppState.addEventListener('change', (s) => s === 'active' && here());
+    const back = onMediaBack(here);
+    return () => {
+      app.remove();
+      back();
+      void deleteDoc(ref).catch(() => {});
+    };
   }, [room]);
 }
 

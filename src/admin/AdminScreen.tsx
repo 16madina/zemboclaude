@@ -27,7 +27,7 @@ import { adminAction, getOverview, getUsers, sendPush, stopLive, type AdminActio
 
 // Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
 
-type Tab = 'home' | 'push' | 'reports' | 'support' | 'users' | 'messages' | 'filter';
+type Tab = 'home' | 'push' | 'reports' | 'support' | 'users' | 'messages' | 'filter' | 'errors';
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
   { id: 'push', label: 'Notifications', icon: 'notifications' },
@@ -36,6 +36,7 @@ const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] =
   { id: 'users', label: 'Utilisateurs', icon: 'people' },
   { id: 'messages', label: 'Message dans l’app', icon: 'megaphone' },
   { id: 'filter', label: 'Filtre', icon: 'shield-checkmark' },
+  { id: 'errors', label: 'Erreurs', icon: 'bug' },
 ];
 
 // Modèles de notifications (modifiables avant l'envoi)
@@ -196,6 +197,7 @@ function Body({ onClose }: { onClose: () => void }) {
         {tab === 'users' && <Users onUser={userActions} />}
         {tab === 'messages' && <Messages />}
         {tab === 'filter' && <Filter />}
+        {tab === 'errors' && <Errors />}
       </View>
 
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
@@ -357,6 +359,46 @@ function Reports({ onUser, setSheet }: { onUser: (u: { uid: string; pseudo: stri
           {!!r.details && <Text style={styles.details}>Détails : {r.details}</Text>}
           <Text style={styles.tapHint}>Toucher pour agir</Text>
         </Pressable>
+      )}
+    />
+  );
+}
+
+// ── Erreurs de l'app (remontées par les téléphones, regroupées) ──
+type AppError = { id: string; where: string; message: string; count: number; fatal: boolean; platform: string; version: string; lastAt: number };
+function Errors() {
+  const [items, setItems] = useState<AppError[] | null>(null);
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, 'clientErrors'), orderBy('lastAt', 'desc'), limit(100)),
+        (s) =>
+          setItems(
+            s.docs.map((d) => {
+              const x = d.data();
+              return { id: d.id, where: x.where ?? '', message: x.message ?? '', count: x.count ?? 1, fatal: !!x.fatal, platform: x.platform ?? '', version: x.version ?? '', lastAt: x.lastAt instanceof Timestamp ? x.lastAt.toMillis() : 0 };
+            }),
+          ),
+        () => setItems([]),
+      ),
+    [],
+  );
+  if (!items) return <ActivityIndicator color={colors.gold} style={{ marginTop: 40 }} />;
+  return (
+    <FlatList
+      data={items}
+      keyExtractor={(x) => x.id}
+      contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+      ListEmptyComponent={<Text style={styles.empty}>Aucune erreur remontée.</Text>}
+      renderItem={({ item: x }) => (
+        <View style={styles.report}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.reportReason}>{`${x.fatal ? 'App fermée' : 'Erreur'} · ${x.count} fois`}</Text>
+            <Text style={styles.reportDate}>{date(x.lastAt)}</Text>
+          </View>
+          <Text style={styles.reportType}>{`${x.where} · ${x.platform} · ${x.version}`}</Text>
+          <Text style={styles.details}>{x.message}</Text>
+        </View>
       )}
     />
   );

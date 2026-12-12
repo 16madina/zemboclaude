@@ -9,8 +9,9 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { AccessToken } = require('livekit-server-sdk');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
+const { AccessToken, TrackSource } = require('livekit-server-sdk');
+const { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageSources, cleanError } = require('./live');
 
 initializeApp();
 
@@ -42,36 +43,58 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
     return { url: LIVEKIT_URL, token: await at.toJwt(), onStage: true, host: false };
   }
 
-  // l'hôte est écrit dans le nom de la salle (format-uid) : un spectateur arrivé avant lui
-  // ne peut pas prendre sa place
+  // seulement les salles de Zembo (« format-identifiant de l'hôte ») : personne ne peut en ouvrir d'autres
+  const parsed = parseRoom(room);
+  if (!parsed) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
+  // au plus 60 accès en 5 minutes par compte (les aperçus du fil et les reconnexions comptent)
+  if (!(await withinRate(`${uid}_livekit`, 60, 300))) throw new HttpsError('resource-exhausted', 'Trop de connexions. Réessaie dans quelques minutes.');
+
+  // l'hôte est écrit dans le nom de la salle : un spectateur arrivé avant lui ne peut pas prendre sa place
+  const { owner, format } = parsed;
+  const host = owner === uid;
   const ref = db.doc(`lives/${room}`);
-  const dash = room.indexOf('-');
-  const owner = dash > 0 ? room.slice(dash + 1) : uid;
-  // blocage (dans un sens ou dans l'autre) : pas d'accès au live, même avec le lien
-  if (owner !== uid) {
-    const [a, b, ban] = await db.getAll(
+  const [me, sanction, air] = await db.getAll(db.doc(`users/${uid}`), db.doc(`sanctions/${uid}`), db.doc(`onAir/${room}`));
+  const s = sanction.data() || {};
+  if (s.banned || me.data()?.banned) throw new HttpsError('permission-denied', 'Ton compte est suspendu.');
+  if (!isAdult(me.data()?.naissance)) throw new HttpsError('permission-denied', 'Zembo est réservé aux 18 ans et plus.');
+  if (host && s.liveBlockedUntil && s.liveBlockedUntil.toMillis() > Date.now()) {
+    throw new HttpsError('permission-denied', 'La modération a arrêté ton live. Tu ne peux pas en relancer un pour le moment.');
+  }
+  if (!host) {
+    // blocage (dans un sens ou dans l'autre), exclusion : pas d'accès au live, même avec le lien
+    const [a, b, ban, fan] = await db.getAll(
       db.doc(`users/${owner}/blocked/${uid}`),
       db.doc(`users/${uid}/blocked/${owner}`),
       db.doc(`lives/${room}/bans/${uid}`),
+      db.doc(`users/${owner}/followers/${uid}`),
     );
     if (a.exists || b.exists) throw new HttpsError('permission-denied', 'Tu ne peux plus accéder à ce live.');
     if (ban.exists) throw new HttpsError('permission-denied', 'Tu as été exclu(e) de ce live.');
+    if (!air.exists) throw new HttpsError('failed-precondition', 'Ce live est terminé.');
     // live réservé aux abonnés de l'hôte (réglage « Audience »)
-    const [air, fan] = await db.getAll(db.doc(`onAir/${room}`), db.doc(`users/${owner}/followers/${uid}`));
-    if (air.data()?.audience === 'followers' && !fan.exists) throw new HttpsError('permission-denied', 'Ce live est réservé aux abonnés.');
+    if (air.data().audience === 'followers' && !fan.exists) throw new HttpsError('permission-denied', 'Ce live est réservé aux abonnés.');
   }
   const live = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (snap.exists) return snap.data();
+    if (snap.exists || !host) return snap.data() || {};
     const created = { host: owner, stage: [], createdAt: FieldValue.serverTimestamp() };
     tx.set(ref, created);
     return created;
   });
-  const onStage = live.host === uid || (Array.isArray(live.stage) && live.stage.includes(uid));
+  const onStage = host || (Array.isArray(live.stage) && live.stage.includes(uid));
+  const muted = !host && Array.isArray(live.muted) && live.muted.includes(uid);
 
-  const at = new AccessToken(LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value(), { identity: uid, name, ttl: '3h' });
-  at.addGrant({ room, roomJoin: true, canSubscribe: true, canPublish: onStage, canPublishData: true });
-  return { url: LIVEKIT_URL, token: await at.toJwt(), onStage, host: live.host === uid };
+  // le code sert seulement à entrer : 10 minutes suffisent (une fois dans la salle, LiveKit le renouvelle)
+  const at = new AccessToken(LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value(), { identity: uid, name, ttl: '10m' });
+  at.addGrant({
+    room,
+    roomJoin: true,
+    canSubscribe: true,
+    canPublish: onStage,
+    canPublishData: true,
+    ...(onStage && format === 'live' ? { canPublishSources: stageSources(muted, TrackSource) } : {}),
+  });
+  return { url: LIVEKIT_URL, token: await at.toJwt(), onStage, host };
 });
 
 // Scène d'un live modifiée (lives/{salle}.stage) : les personnes qu'on fait monter reçoivent tout de suite
@@ -82,19 +105,45 @@ const { RoomServiceClient } = require('livekit-server-sdk');
 exports.liveStageChanged = onDocumentUpdated(
   { document: 'lives/{room}', region: 'europe-west1', secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] },
   async (e) => {
-    const ids = (d) => new Set((Array.isArray(d?.stage) ? d.stage : []).filter((x) => typeof x === 'string' && x));
-    const before = ids(e.data?.before.data());
-    const after = ids(e.data?.after.data());
-    const host = e.data?.after.data()?.host;
+    const room = e.params.room;
+    const old = e.data?.before.data() || {};
+    const cur = e.data?.after.data() || {};
+    const ids = (l) => new Set((Array.isArray(l) ? l : []).filter((x) => typeof x === 'string' && x));
+    const before = ids(old.stage);
+    const after = ids(cur.stage);
+    const mutedBefore = ids(old.muted);
+    const muted = ids(cur.muted);
     const up = [...after].filter((x) => !before.has(x));
-    const down = [...before].filter((x) => !after.has(x) && x !== host);
-    if (!up.length && !down.length) return;
-    const svc = new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+    const down = [...before].filter((x) => !after.has(x) && x !== cur.host);
+    // micro coupé ou rendu par l'hôte à une personne déjà sur scène
+    const changed = [...after].filter((x) => before.has(x) && x !== cur.host && mutedBefore.has(x) !== muted.has(x));
+    if (!up.length && !down.length && !changed.length) return;
+    const svc = roomService();
+    // live normal : le serveur retire vraiment le droit d'ouvrir le micro ; une app modifiée ne peut pas passer outre
+    const strict = room.startsWith('live-');
     const set = (identity, canPublish) =>
       svc
-        .updateParticipant(e.params.room, identity, { permission: { canPublish, canSubscribe: true, canPublishData: true } })
+        .updateParticipant(room, identity, {
+          permission: {
+            canPublish,
+            canSubscribe: true,
+            canPublishData: true,
+            ...(strict && canPublish ? { canPublishSources: stageSources(muted.has(identity), TrackSource) } : {}),
+          },
+        })
         .catch(() => {}); // pas encore connecté : il recevra le bon droit à sa connexion
-    await Promise.all([...up.map((x) => set(x, true)), ...down.map((x) => set(x, false))]);
+    // autres formats : le micro ouvert est coupé par le serveur, et l'app le rouvre quand l'hôte rend la parole
+    const silence = async (identity) => {
+      const p = await svc.getParticipant(room, identity).catch(() => null);
+      const mics = (p?.tracks || []).filter((t) => t.source === TrackSource.MICROPHONE && !t.muted);
+      await Promise.all(mics.map((t) => svc.mutePublishedTrack(room, identity, t.sid, true).catch(() => {})));
+    };
+    await Promise.all([
+      ...up.map((x) => set(x, true)),
+      ...down.map((x) => set(x, false)),
+      ...changed.map((x) => (strict ? set(x, true) : muted.has(x) ? silence(x) : null)),
+      up.length ? noteGuests(room, up) : null,
+    ]);
   },
 );
 
@@ -400,31 +449,168 @@ exports.postRemoved = onDocumentDeleted(on('posts/{postId}'), async (e) => {
 
 // ── Lives en cours (onAir/{salle}) : nombre de spectateurs, ménage à la fin du live ──
 
-async function bumpViewers(room, n) {
-  try {
-    await getFirestore().doc(`onAir/${room}`).update({ viewers: FieldValue.increment(n) });
-  } catch {
-    // le live est déjà terminé
-  }
+const sleep = (t) => new Promise((r) => setTimeout(r, t));
+
+/**
+ * Nombre de spectateurs : on recompte la liste au lieu d'ajouter ou retirer 1. Quand mille personnes arrivent
+ * ensemble, les appels se regroupent (un compte commencé après mon arrivée me compte déjà), et le chiffre
+ * finit toujours juste. liveMeta/{salle} : suivi tenu par le serveur (séance, dernier compte, pic).
+ */
+async function recountViewers(room, wait = 1200) {
+  const db = getFirestore();
+  const since = Date.now();
+  if (wait) await sleep(wait);
+  const metaRef = db.doc(`liveMeta/${room}`);
+  const airRef = db.doc(`onAir/${room}`);
+  if (((await metaRef.get()).data()?.countedAt || 0) > since) return;
+  const countedAt = Date.now();
+  const n = (await airRef.collection('viewers').count().get()).data().count;
+  await db.runTransaction(async (tx) => {
+    const [meta, air] = await tx.getAll(metaRef, airRef);
+    const m = meta.data() || {};
+    if (!air.exists || (m.countedAt || 0) >= countedAt) return;
+    if (air.data().viewers !== n) tx.update(airRef, { viewers: n });
+    const peak = Math.max(m.peak || 0, n);
+    tx.set(metaRef, { countedAt, peak }, { merge: true });
+    if (m.sid && peak > (m.peak || 0)) tx.set(db.doc(`liveSessions/${m.sid}`), { peakViewers: peak }, { merge: true });
+  });
 }
-exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, 1));
-exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, -1));
+const sidOf = async (room) => (await getFirestore().doc(`liveMeta/${room}`).get()).data()?.sid || null;
+
+exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), async (e) => {
+  const { room, uid } = e.params;
+  const sid = await sidOf(room);
+  // qui est passé dans ce live : sert à compter les personnes différentes, effacé à la fin
+  if (sid) await getFirestore().doc(`liveSessions/${sid}/seen/${uid}`).set({ at: FieldValue.serverTimestamp() });
+  await recountViewers(room);
+});
+exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => recountViewers(e.params.room));
+
+/** Les personnes montées dans le live pendant cette séance */
+async function noteGuests(room, uids) {
+  const sid = await sidOf(room);
+  if (sid) await getFirestore().doc(`liveSessions/${sid}`).set({ guests: FieldValue.arrayUnion(...uids) }, { merge: true });
+}
+
+/**
+ * feeds/lives : la liste des lives de l'accueil, dans un seul document. Avant, chaque app ouverte relisait chaque
+ * live toutes les 15 secondes ; maintenant elle lit un document, et seulement quand quelque chose change.
+ */
+async function publishLives() {
+  const db = getFirestore();
+  const ref = db.doc('feeds/lives');
+  await db.runTransaction(async (tx) => {
+    const [old, air] = [await tx.get(ref), await tx.get(db.collection('onAir').orderBy('aliveAt', 'desc').limit(60))];
+    const lives = air.docs.map((d) => liveCard(d.id, d.data())).sort((a, b) => b.startedAt - a.startedAt || a.room.localeCompare(b.room));
+    const sig = JSON.stringify(lives);
+    if (old.exists && old.data().sig === sig) return; // rien de nouveau : personne ne relit rien
+    tx.set(ref, { lives, sig, at: FieldValue.serverTimestamp() });
+  });
+}
+
+// ── Séances : liveSessions/{salle_date}, l'historique de chaque live, gardé après sa fin ──
+const LOG_DAYS = 30; // messages du live gardés pour la modération
+const LOG_DAYS_REPORTED = 180; // si le live a été signalé
+const LOG_MAX = 2000;
+
+/** Pourquoi le serveur ferme ce live (modération, hôte disparu) : lu par liveEnded juste après */
+const willEnd = (room, endReason) => getFirestore().doc(`liveMeta/${room}`).set({ endReason }, { merge: true });
+
+async function openSession(room, l, createdMs) {
+  const db = getFirestore();
+  const sid = sessionId(room, createdMs);
+  const ref = db.doc(`liveSessions/${sid}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.data()?.endedAt) return; // la fin est arrivée avant le début (live très court) : on ne rouvre pas
+    tx.set(
+      ref,
+      {
+        room,
+        uid: l.uid,
+        pseudo: l.pseudo || '',
+        format: l.format || '',
+        title: l.title || '',
+        category: l.category || '',
+        audience: l.audience || 'all',
+        startedAt: Timestamp.fromMillis(createdMs),
+        endedAt: null,
+      },
+      { merge: true },
+    );
+    tx.set(db.doc(`liveMeta/${room}`), { sid, peak: 0, countedAt: 0, endReason: FieldValue.delete() }, { merge: true });
+  });
+  return sid;
+}
+
+async function closeSession(room, l, createdMs, endedMs) {
+  const db = getFirestore();
+  const sid = sessionId(room, createdMs);
+  const ref = db.doc(`liveSessions/${sid}`);
+  const metaRef = db.doc(`liveMeta/${room}`);
+  const chat = db.collection(`onAir/${room}/chat`).where('createdAt', '<=', Timestamp.fromMillis(endedMs));
+  const [ses, meta, messages, seen, last] = await Promise.all([
+    ref.get(),
+    metaRef.get(),
+    chat.count().get(),
+    ref.collection('seen').count().get(),
+    chat.orderBy('createdAt', 'desc').limit(LOG_MAX).get(),
+  ]);
+  if (ses.data()?.endedAt) return; // déjà fait (le serveur peut recevoir deux fois le même signal)
+  const mine = meta.data()?.sid === sid ? meta.data() : {};
+  const reported = !!ses.data()?.reported;
+  const expireAt = new Date(endedMs + (reported ? LOG_DAYS_REPORTED : LOG_DAYS) * 86_400_000);
+  // les derniers messages restent lisibles par la modération, puis s'effacent d'eux-mêmes
+  const w = db.bulkWriter();
+  last.docs.forEach((d) => void w.set(ref.collection('log').doc(d.id), { ...d.data(), expireAt, hold: reported }).catch(() => {}));
+  await w.close();
+  await ref.set(
+    {
+      room,
+      uid: l.uid || '',
+      pseudo: l.pseudo || '',
+      format: l.format || '',
+      title: l.title || '',
+      category: l.category || '',
+      audience: l.audience || 'all',
+      startedAt: Timestamp.fromMillis(createdMs),
+      endedAt: Timestamp.fromMillis(endedMs),
+      seconds: Math.max(0, Math.round((endedMs - createdMs) / 1000)),
+      endReason: mine.endReason || 'host',
+      peakViewers: Math.max(Number(ses.data()?.peakViewers) || 0, mine.peak || 0, seen.data().count ? 1 : 0),
+      uniqueViewers: seen.data().count,
+      messages: messages.data().count,
+    },
+    { merge: true },
+  );
+  await db.recursiveDelete(ref.collection('seen'));
+  await db.runTransaction(async (tx) => {
+    if ((await tx.get(metaRef)).data()?.sid === sid) tx.delete(metaRef);
+  });
+}
 
 const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions', karaoke: 'Karaoké Live', live: 'Live' };
 
 /** Un live commence : ses abonnés sont prévenus */
-exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
+exports.liveStarted = onDocumentCreated({ ...on('onAir/{room}'), timeoutSeconds: 300 }, async (e) => {
   const l = e.data?.data() || {};
   if (!l.uid) return;
   l.title = await filterField(e.data.ref, 'title', { ...l, filtered: 0 }, 'Titre de live');
   if (l.description) await filterField(e.data.ref, 'description', { ...l, filtered: 0 }, 'Description de live');
   if (l.rules) await filterField(e.data.ref, 'rules', { ...l, filtered: 0 }, 'Règles de live');
-  const fans = await getFirestore().collection(`users/${l.uid}/followers`).limit(1000).get();
+  await openSession(e.params.room, l, e.data.createTime.toMillis());
+  await publishLives();
+  // un live coupé puis relancé ne prévient pas deux fois (une alerte par quart d'heure)
+  if (!(await withinRate(`${l.uid}_livepush`, 1, 900))) return;
   const label = FORMAT_LABEL[l.format] || 'Live';
   const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
-  const uids = fans.docs.map((d) => d.id);
-  await notify(uids, { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room, from: l.uid } });
-  await addActivityMany(uids, { kind: 'live', from: l.uid, pseudo: l.pseudo || '', text: title, room: e.params.room });
+  // tous les abonnés, par paquets de 1000
+  const all = getFirestore().collection(`users/${l.uid}/followers`).orderBy('__name__').limit(1000);
+  for (let page = await all.get(); page.size; page = page.size === 1000 ? await all.startAfter(page.docs[999]).get() : { size: 0 }) {
+    const uids = page.docs.map((d) => d.id);
+    await notify(uids, { title: `@${l.pseudo || 'Quelqu’un'} est en live 🔴`, body: title, data: { kind: 'live', room: e.params.room, from: l.uid } });
+    await addActivityMany(uids, { kind: 'live', from: l.uid, pseudo: l.pseudo || '', text: title, room: e.params.room });
+  }
 });
 
 /** Quelqu'un demande à monter sur scène : l'hôte est prévenu (la salle se termine par son identifiant) */
@@ -454,11 +640,33 @@ exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (
   await filterField(e.data.ref, 'text', m, 'Chat de live');
 });
 
+/** Un live signalé : le signalement retrouve sa séance, et ses messages sont gardés plus longtemps */
+async function keepEvidence(report, room) {
+  const db = getFirestore();
+  let sid = await sidOf(room);
+  if (!sid) {
+    // déjà terminé : sa dernière séance
+    const past = await db.collection('liveSessions').where('room', '==', room).select('startedAt').get();
+    sid = past.docs.sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis())[0]?.id || null;
+  }
+  if (!sid) return;
+  await Promise.all([report.update({ sid }), db.doc(`liveSessions/${sid}`).set({ reported: true }, { merge: true })]);
+  const log = await db.collection(`liveSessions/${sid}/log`).where('hold', '==', false).get();
+  const expireAt = new Date(Date.now() + LOG_DAYS_REPORTED * 86_400_000);
+  const w = db.bulkWriter();
+  log.docs.forEach((d) => void w.update(d.ref, { hold: true, expireAt }).catch(() => {}));
+  await w.close();
+}
+
 /** Signalements : 10 par heure au plus (au-delà, classés comme abus) */
 exports.reportAdded = onDocumentCreated(on('reports/{rid}'), async (e) => {
   const r = e.data?.data() || {};
   if (!r.by || r.by === 'zembo-auto') return;
-  if (!(await withinRate(`${r.by}_report`, 10, 3600))) await e.data.ref.update({ status: 'spam' });
+  if (!(await withinRate(`${r.by}_report`, 10, 3600))) {
+    await e.data.ref.update({ status: 'spam' });
+    return;
+  }
+  if (r.type === 'live' && parseRoom(r.ref)) await keepEvidence(e.data.ref, r.ref);
 });
 
 /** Message à l'équipe (Aide et contact) : 5 par heure au plus ; l'administration est prévenue sur son téléphone */
@@ -541,19 +749,35 @@ exports.userCreated = onDocumentCreated(on('users/{uid}'), async (e) => {
   });
 });
 
+/** Efface les documents d'une liste créés avant ce moment (le live suivant garde les siens) */
+async function deleteBefore(col, beforeMs) {
+  const old = col.where('createdAt', '<=', Timestamp.fromMillis(beforeMs)).limit(400);
+  for (let page = await old.get(); page.size; page = await old.get()) {
+    const b = getFirestore().batch();
+    page.docs.forEach((d) => b.delete(d.ref));
+    await b.commit();
+  }
+}
+
 /** Live terminé : on efface son chat et sa liste de spectateurs */
 // (seulement les sous-collections : si l'hôte relance aussitôt, son nouveau live reste en place)
 // Live terminé (l'hôte a fini, ou il a disparu : voir cleanStaleLives) : on ferme aussi la salle vidéo LiveKit,
 // ce qui déconnecte tout le monde et arrête la consommation de crédit LiveKit.
-exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
+// Avant d'effacer, on garde la séance (durée, spectateurs, messages) dans l'historique.
+exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 300, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
   const db = getFirestore();
-  await new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value())
-    .deleteRoom(e.params.room)
-    .catch(() => {}); // salle déjà vide ou fermée
-  await db.recursiveDelete(db.collection(`onAir/${e.params.room}/chat`));
-  await db.recursiveDelete(db.collection(`onAir/${e.params.room}/viewers`));
-  // les exclusions ne valent que pour ce live
-  await db.recursiveDelete(db.collection(`lives/${e.params.room}/bans`));
+  const room = e.params.room;
+  const endedMs = Date.parse(e.time) || Date.now();
+  // l'hôte a déjà relancé un live : sa salle vidéo, ses nouveaux messages et ses spectateurs restent en place
+  const again = (await db.doc(`onAir/${room}`).get()).exists;
+  if (!again) await roomService().deleteRoom(room).catch(() => {}); // salle déjà vide ou fermée
+  await closeSession(room, e.data?.data() || {}, e.data?.createTime?.toMillis() || endedMs, endedMs).catch((err) => console.error('séance', room, err));
+  await publishLives();
+  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `lives/${room}/bans`]) {
+    // les exclusions ne valent que pour ce live
+    if (!again) await db.recursiveDelete(db.collection(path));
+    else await deleteBefore(db.collection(path), endedMs);
+  }
 });
 
 /** Compte supprimé : on efface aussi sa fiche publique */
@@ -621,7 +845,16 @@ async function wipeAccount(uid) {
     world.username ? del(db.doc(`worldUsernames/${world.username}`)) : null,
     del(db.doc(`worldProfiles/${uid}`)),
     del(db.doc(`modStrikes/${uid}`)),
+    del(db.doc(`sanctions/${uid}`)),
   ]);
+  // l'historique de ses lives, et ses messages gardés dans ceux des autres (sauf les lives signalés)
+  const sessions = await db.collection('liveSessions').where('uid', '==', uid).get();
+  for (const d of sessions.docs) if (!d.data().reported) await db.recursiveDelete(d.ref);
+  const said = await db.collectionGroup('log').where('uid', '==', uid).get().catch((err) => {
+    console.warn('log', err.message);
+    return { docs: [] };
+  });
+  await Promise.all(said.docs.filter((d) => !d.data().hold).map((d) => del(d.ref)));
   // la fiche et tout ce qu'elle contient (j'aime, enregistrements, avis…), puis la fiche publique
   await db.recursiveDelete(me);
   await del(db.doc(`profiles/${uid}`));
@@ -636,7 +869,6 @@ exports.accountDeleted = functionsV1
 // ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
 // On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,
 // et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
-const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke', 'live'];
 
 /** Sort `who` d'un live : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
 async function kickFromRoom(room, who, svc) {
@@ -690,11 +922,16 @@ exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVE
   const room = String(req.data?.room ?? '');
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
   const reason = String(req.data?.reason ?? '').slice(0, 200);
+  // l'hôte ne peut pas relancer un live tout de suite (1 heure, sauf si l'administration en décide autrement)
+  const hours = Math.min(24 * 30, Math.max(0, Number(req.data?.hours ?? 1) || 0));
   const db = getFirestore();
+  const owner = parseRoom(room)?.owner;
+  if (owner && hours) await db.doc(`sanctions/${owner}`).set({ liveBlockedUntil: Timestamp.fromMillis(Date.now() + hours * 3_600_000), reason }, { merge: true });
+  await willEnd(room, 'moderation');
   await db.doc(`lives/${room}`).set({ stopped: FieldValue.serverTimestamp(), stopReason: reason, stoppedBy: uid }, { merge: true });
   await roomService().deleteRoom(room).catch(() => {});
   await db.doc(`onAir/${room}`).delete().catch(() => {});
-  await logAction(uid, 'stop_live', { room, reason });
+  await logAction(uid, 'stop_live', { room, reason, hours });
   return { ok: true };
 });
 
@@ -840,11 +1077,15 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       if (uid === by) throw new HttpsError('invalid-argument', 'Tu ne peux pas suspendre ton propre compte.');
       await getAuth().updateUser(uid, { disabled: true });
       await getAuth().revokeRefreshTokens(uid);
+      // lu par les règles de la base : le compte ne peut plus rien écrire, même avec un accès encore valable
+      await db.doc(`sanctions/${uid}`).set({ banned: true, reason: text }, { merge: true });
       await db.doc(`users/${uid}`).set({ banned: true, bannedAt: FieldValue.serverTimestamp(), banReason: text }, { merge: true });
       const svc = roomService();
       await Promise.all(
         LIVE_FORMATS.map(async (f) => {
           const room = `${f}-${uid}`;
+          if (!(await db.doc(`onAir/${room}`).get()).exists) return;
+          await willEnd(room, 'moderation');
           await svc.deleteRoom(room).catch(() => {});
           await db.doc(`onAir/${room}`).delete().catch(() => {});
         }),
@@ -855,6 +1096,7 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       needUid();
       await getAuth().updateUser(uid, { disabled: false });
       await db.doc(`users/${uid}`).set({ banned: false }, { merge: true });
+      await db.doc(`sanctions/${uid}`).set({ banned: false, liveBlockedUntil: FieldValue.delete() }, { merge: true });
       break;
     }
     case 'deletePost': {
@@ -1055,32 +1297,77 @@ exports.cleanStaleLives = onSchedule(
   { schedule: 'every 1 minutes', region: REGION, timeoutSeconds: 120, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] },
   async () => {
     const db = getFirestore();
-    const limit = new Date(Date.now() - 3 * 60_000);
-    const stale = await db.collection('onAir').where('aliveAt', '<', limit).limit(100).get();
-    if (!stale.size) return;
-    const svc = new RoomServiceClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+    const limit = Date.now() - 3 * 60_000;
+    const airs = await db.collection('onAir').limit(500).get();
+    const svc = roomService();
+    const sweep = new Date().getMinutes() % 5 === 0;
     let removed = 0;
     let kept = 0;
     await Promise.all(
-      stale.docs.map(async (d) => {
-        // son signal n'arrive plus, mais l'hôte est encore dans la salle vidéo : il est là, on garde le live
-        // (sinon on couperait la vidéo de tout le monde pendant qu'il joue)
-        const host = d.get('uid');
-        const inVideo = await svc
-          .listParticipants(d.id)
-          .then((ps) => ps.some((p) => p.identity === host))
-          .catch(() => false);
-        if (inVideo) {
-          kept += 1;
-          return d.ref.update({ aliveAt: FieldValue.serverTimestamp() }).catch(() => {});
+      airs.docs.map(async (d) => {
+        const stale = (d.get('aliveAt')?.toMillis() || 0) < limit;
+        if (!stale && !sweep) return;
+        const people = await svc.listParticipants(d.id).catch(() => null);
+        if (stale) {
+          // son signal n'arrive plus, mais l'hôte est encore dans la salle vidéo : il est là, on garde le live
+          // (sinon on couperait la vidéo de tout le monde pendant qu'il joue)
+          if (people?.some((p) => p.identity === d.get('uid'))) {
+            kept += 1;
+            await d.ref.update({ aliveAt: FieldValue.serverTimestamp() }).catch(() => {});
+          } else {
+            removed += 1;
+            await willEnd(d.id, 'lost');
+            await d.ref.delete().catch(() => {});
+            return;
+          }
         }
-        removed += 1;
-        return d.ref.delete().catch(() => {});
+        if (sweep && people) await tidyRoom(d.id, people, svc);
       }),
     );
-    console.info('lives sans signal', { retirés: removed, gardés_hôte_en_vidéo: kept });
+    await publishLives();
+    if (removed || kept) console.info('lives sans signal', { retirés: removed, gardés_hôte_en_vidéo: kept });
   },
 );
+
+/** Toutes les 5 minutes : les spectateurs fantômes (app fermée brutalement) ne comptent plus, les exclus ne reviennent pas */
+async function tidyRoom(room, people, svc) {
+  const db = getFirestore();
+  const here = new Set(people.map((p) => p.identity));
+  const [viewers, bans] = await Promise.all([db.collection(`onAir/${room}/viewers`).get(), db.collection(`lives/${room}/bans`).get()]);
+  const old = Date.now() - 90_000;
+  const ghosts = viewers.docs.filter((v) => !here.has(v.id) && (v.get('createdAt')?.toMillis() || 0) < old);
+  await Promise.all([
+    ...ghosts.map((v) => v.ref.delete().catch(() => {})),
+    ...bans.docs.filter((b) => here.has(b.id)).map((b) => kickFromRoom(room, b.id, svc)),
+  ]);
+}
+
+// ── Erreurs des téléphones ──
+// clientErrors/{empreinte} : une ligne par erreur différente, avec le nombre de fois. Ni compte, ni message privé.
+exports.clientError = onCall({ region: REGION, maxInstances: 5 }, async (req) => {
+  const d = req.data || {};
+  const who = req.auth?.uid || `ip_${require('crypto').createHash('sha256').update(String(req.rawRequest?.ip || '')).digest('hex').slice(0, 20)}`;
+  if (!(await withinRate(`${who}_error`, 20, 3600))) return { ok: false };
+  const where = cleanError(d.where, 60) || 'inconnu';
+  const message = cleanError(d.message, 300) || 'Erreur sans message';
+  const stack = cleanError(d.stack, 2000);
+  const id = require('crypto').createHash('sha1').update(`${where}|${message.replace(/\d+/g, '#')}`).digest('hex').slice(0, 24);
+  await getFirestore().doc(`clientErrors/${id}`).set(
+    {
+      where,
+      message,
+      stack,
+      fatal: d.fatal === true,
+      platform: cleanError(d.platform, 40),
+      version: cleanError(d.version, 60),
+      count: FieldValue.increment(1),
+      lastAt: FieldValue.serverTimestamp(),
+      expireAt: new Date(Date.now() + 60 * 86_400_000),
+    },
+    { merge: true },
+  );
+  return { ok: true };
+});
 
 // ── Invitations dans un live ──
 // invites/{id} : quelqu'un dans un live invite une personne qu'il suit (« viens t'asseoir à ma table », « viens jouer »).
