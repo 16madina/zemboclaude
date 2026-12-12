@@ -19,7 +19,7 @@ import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import { LiveShareSheet } from './LiveShareSheet';
 import { GiftDrawer } from './GiftDrawer';
-import { DEFAULT_LAYOUT, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
+import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
@@ -304,7 +304,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const shown = big && layout.id !== 'side' && layout.id !== 'top' ? 'solo' : fitLayout(layout.id, others.length);
   // la hauteur entre le haut et la barre du bas est partagée : les commentaires ont toujours leur place, les cadres prennent le reste
   const avail = H - T - 62 - bottomH;
-  const gridH = Math.max(190, Math.min(avail - Math.max(130, Math.min(H * 0.22, 190)) - 14, shown === 'duo' ? W * 0.85 : H));
+  const gridH = Math.max(190, Math.min(avail - Math.max(130, Math.min(H * 0.22, 190)) - 14, W * FRAME_RATIO[shown]));
   const cells = layoutCells(shown, W - 20, gridH, 6);
   const grid = !!cells;
   // clavier ouvert : les commentaires montent sur un fond sombre, bien séparés des cadres
@@ -314,7 +314,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const rest = big ? [hostPerson, ...others.filter((p) => p !== big)] : others;
   // les cases vides : toutes celles de la disposition ; « Moi en grand » garde une seule case « Inviter » sous les invités
   const empty = shown === 'solo' ? (isHost && others.length && free ? 1 : 0) : Math.max(0, seatsOf(shown) - others.length);
-  const tileH = Math.min(124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
+  // « Latéral droit » : six cases, un peu plus petites pour laisser voir l'hôte
+  const tileW = shown === 'side' ? 80 : 92;
+  const tileH = Math.min(shown === 'side' ? 84 : 124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
   const note = media.status === 'error' ? (media.why ?? 'Connexion à la vidéo impossible pour le moment') : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
 
   const toggleMic = () => (mutedByHost ? toast.show('L’hôte a coupé ton micro') : setMicOn((v) => !v));
@@ -401,7 +403,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
               key={p.uid || 'hote'}
               disabled={!isHost || (p.host && !big)}
               onPress={() => (p.host ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : guestMenu(p.uid, p.name))}
-              style={[styles.tile, cells ? cells[i] : { height: tileH }, p.speaking && p.mic && styles.tileOn]}
+              style={[styles.tile, cells ? cells[i] : { width: tileW, height: tileH }, p.speaking && p.mic && styles.tileOn]}
               accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
             >
               {cam ? (
@@ -435,7 +437,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
                 if (waiting || (!asked && stage.canRequest)) return askRise();
                 toast.show(asked ? 'Ta demande est déjà envoyée' : 'L’hôte n’accepte pas de demande pour le moment');
               }}
-              style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { height: tileH }]}
+              style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { width: tileW, height: tileH }]}
               accessibilityRole="button"
               accessibilityLabel={isHost ? 'Case vide : inviter quelqu’un' : waiting ? 'Demande envoyée, toucher pour annuler' : 'Case vide : demander à monter'}
             >
@@ -449,7 +451,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
 
       {/* en bas : les commentaires, les boutons, la saisie */}
       <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (!!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
-        <View style={[styles.comments, { height: chatH }, !kbOpen && !cells && rest.length + empty > 0 && { marginRight: 92 + 18 }]} pointerEvents="box-none">
+        <View style={[styles.comments, { height: chatH }, !kbOpen && !cells && rest.length + empty > 0 && { marginRight: tileW + 18 }]} pointerEvents="box-none">
           <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={msgMenu} />
         </View>
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>

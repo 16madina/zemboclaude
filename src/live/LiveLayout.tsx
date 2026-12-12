@@ -22,6 +22,8 @@ export const LAYOUTS: { id: LayoutId; name: string; seats: number }[] = [
   { id: 'grid4', name: 'Grille de 4', seats: 3 },
   { id: 'grid6', name: 'Grille de 6', seats: 5 },
 ];
+/** Hauteur des cadres, par rapport à la largeur de l'écran : choisie pour laisser une vraie place aux commentaires */
+export const FRAME_RATIO: Record<LayoutId, number> = { solo: 0, side: 0, top: 0.94, duo: 0.85, grid4: 0.96, grid6: 0.92 };
 export const seatsOf = (id: LayoutId) => LAYOUTS.find((l) => l.id === id)!.seats;
 
 /** Réglage reçu d'un autre téléphone : on n'accepte que ce qu'on connaît */
@@ -45,7 +47,7 @@ export function layoutCells(id: LayoutId, width: number, height: number, gap: nu
   if (id === 'grid4') return Array.from({ length: 4 }, () => ({ width: part(2, width), height: part(2, height) }));
   if (id === 'grid6') return Array.from({ length: 6 }, () => ({ width: part(2, width), height: part(3, height) }));
   if (id === 'top') {
-    const big = Math.floor(height * 0.46);
+    const big = Math.floor(height * 0.545);
     const small = { width: part(3, width), height: part(2, height - big - gap) };
     return [{ width, height: big }, ...Array.from({ length: 6 }, () => small)];
   }
