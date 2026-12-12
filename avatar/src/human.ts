@@ -1,16 +1,26 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Gesture, Mood } from './protocol';
+import { CartoonMouth } from './mouth';
+import { CartoonLid } from './lids';
 
 // Deena et Yves (MakeHuman, squelette Mixamo, 22 visèmes Microsoft, 52 expressions ARKit), animés par le code :
 // marche, respiration, salut, pointer les candidats, applaudir, oui/non, clignements, sourire, lèvres qui suivent la voix.
 // Les mouvements sont « procéduraux » (calculés) en attendant les animations Mixamo (plus naturelles),
 // qui se brancheront sur le même squelette.
 
-const MARK_X = -0.25;
-const SIDE_X = -4.6;
+/** sa place sur le plateau, face à la caméra */
+const MARK = { x: -0.25, z: 0 };
+/** d'où il arrive : hors champ, au fond à gauche. Il vient vers la caméra de trois quarts, comme sur un plateau télé */
+const ENTRY = { x: -2.7, z: -2.6 };
+/** vitesse de marche quand l'animation ne permet pas de la mesurer (mouvements calculés) */
 const WALK_SPEED = 1.25;
+/** à cette distance de sa place, il commence à se tourner vers la caméra, tout en marchant */
+const TURN_DISTANCE = 1.1;
 const HEIGHT = 2.1;
+/** écart d'angle le plus court (un demi-tour ne passe jamais par le grand côté) */
+const angleDelta = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const smooth = (k: number) => k * k * (3 - 2 * k);
 
 const B = {
   hips: 'Hips',
@@ -93,9 +103,28 @@ export class HumanHost {
   private bones = new Map<BoneKey, THREE.Bone>();
   private rest = new Map<BoneKey, THREE.Quaternion>();
   private faces: THREE.Mesh[] = [];
-  private x = SIDE_X;
-  private walkTarget: number | null = null;
+  /** personnage sans formes de bouche (Meshy) : bouche dessinée, collée au visage */
+  private cartoon: CartoonMouth | null = null;
+  /** et paupières dessinées (yeux peints) */
+  private lids: CartoonLid[] = [];
+  /** diagnostic : paupières forcées (0 ouvertes … 1 fermées), null = clignements normaux */
+  lidTest: number | null = null;
+  private x = ENTRY.x;
+  private z = ENTRY.z;
+  private walkTarget: { x: number; z: number } | null = null;
   private walkDone: (() => void) | null = null;
+  /** vitesse à cet instant : il démarre et s'arrête en douceur */
+  private speed = 0;
+  /** vitesse à laquelle l'animation de marche avance vraiment : à cette vitesse, les pieds ne glissent pas */
+  private walkSpeed = WALK_SPEED;
+  private eyes: THREE.Bone[] = [];
+  /** os qui reçoivent des petits mouvements par-dessus l'animation → leur rotation donnée par l'animation seule */
+  private layered = new Map<THREE.Bone, THREE.Quaternion>();
+  // vie du visage : regard qui bouge par petites saccades, accents de la voix
+  private gaze = new THREE.Vector2();
+  private gazeTarget = new THREE.Vector2();
+  private nextGaze = 1;
+  private emphasis = 0;
   private walkPhase = 0;
   private walkAmount = 0;
   private yaw = Math.PI / 2;
@@ -165,10 +194,14 @@ export class HumanHost {
       }
       if ((o as THREE.Bone).isBone) {
         const name = o.name.replace(/^mixamorig[:_]?/, '');
+        if (name === 'LeftEye' || name === 'RightEye') this.eyes.push(o as THREE.Bone);
         for (const [k, v] of Object.entries(B)) if (v === name) this.bones.set(k as BoneKey, o as THREE.Bone);
       }
     });
     for (const [k, b] of this.bones) this.rest.set(k, b.quaternion.clone());
+    for (const bone of [this.bones.get('spine1'), this.bones.get('spine2'), this.bones.get('neck'), this.bones.get('head'), ...this.eyes]) {
+      if (bone) this.layered.set(bone, bone.quaternion.clone());
+    }
     // la tête d'abord (c'est elle qui a le plus de formes)
     const forms = (f: THREE.Mesh) => Object.keys(f.morphTargetDictionary ?? {}).length;
     this.faces.sort((a, b) => forms(b) - forms(a));
@@ -177,6 +210,14 @@ export class HumanHost {
       if (m) this.visemeName.set(Number(m[1]), name);
     }
     this.arkitMouth = !this.visemeName.size && this.faces.some((f) => 'jawOpen' in f.morphTargetDictionary!);
+    const mouthAnchor = this.model.getObjectByName('MouthAnchor');
+    if (mouthAnchor && !this.faces.length) this.cartoon = new CartoonMouth(mouthAnchor);
+    if (!this.faces.length) {
+      for (const name of ['EyeAnchorL', 'EyeAnchorR']) {
+        const eye = this.model.getObjectByName(name);
+        if (eye) this.lids.push(new CartoonLid(eye));
+      }
+    }
     // pose de livraison : de combien faut-il baisser les bras pour qu'ils tombent le long du corps ?
     const arm = this.bones.get('lArm');
     const fore = this.bones.get('lFore');
@@ -186,8 +227,6 @@ export class HumanHost {
       this.armDrop = Math.max(0, ARMS_DOWN - Math.asin(THREE.MathUtils.clamp(-dir.y, -1, 1)));
     }
     this.root.add(this.model);
-    this.root.position.set(this.x, 0, 0);
-    this.root.rotation.y = this.yaw;
     this.baseY = this.bones.get('hips')?.position.y ?? 0;
     if (gltf.animations.length) {
       this.mixer = new THREE.AnimationMixer(this.model);
@@ -195,7 +234,8 @@ export class HumanHost {
         const a = this.mixer.clipAction(clip);
         if (!['idle', 'walk', 'talk'].includes(clip.name)) {
           // le salut Mixamo dure une demi-seconde : on le répète ; les applaudissements deux fois
-          const reps = clip.name === 'wave' ? 3 : clip.name === 'clap' ? 2 : 1;
+          // (les applaudissements Meshy durent déjà 3 secondes : une seule fois)
+          const reps = clip.name === 'wave' ? 3 : clip.name === 'clap' && clip.duration < 2 ? 2 : 1;
           a.setLoop(reps > 1 ? THREE.LoopRepeat : THREE.LoopOnce, reps);
           a.clampWhenFinished = true;
         }
@@ -203,10 +243,51 @@ export class HumanHost {
       }
       this.mixer.addEventListener('finished', () => {
         this.playingOnce = false;
-        this.fadeTo(this.baseName(), 0.45);
+        this.fadeTo(this.baseName(), 0.5);
       });
+      this.walkSpeed = this.measureWalkSpeed();
       this.fadeTo('idle', 0);
     }
+    this.root.position.set(this.x, 0, this.z);
+    this.root.rotation.y = this.yaw;
+  }
+
+  /**
+   * À quelle vitesse l'animation de marche avance-t-elle ? On regarde le pied posé au sol : il recule sous le corps
+   * à la vitesse de la marche. Déplacer le personnage à cette vitesse exactement supprime le glissement des pieds.
+   */
+  private measureWalkSpeed() {
+    const walk = this.actions.get('walk');
+    const left = this.bones.get('lFoot');
+    const right = this.bones.get('rFoot');
+    const hips = this.bones.get('hips');
+    if (!this.mixer || !walk || !left || !right || !hips) return WALK_SPEED;
+    const duration = walk.getClip().duration;
+    const steps = 48;
+    const speeds: number[] = [];
+    const l = new THREE.Vector3();
+    const r = new THREE.Vector3();
+    const h = new THREE.Vector3();
+    let before: number | null = null;
+    let beforeFoot = '';
+    walk.reset().play();
+    for (let i = 0; i <= steps; i++) {
+      walk.time = (duration * i) / steps;
+      this.mixer.update(0);
+      this.root.updateMatrixWorld(true);
+      left.getWorldPosition(l);
+      right.getWorldPosition(r);
+      hips.getWorldPosition(h);
+      const foot = l.y < r.y ? 'l' : 'r';
+      const ahead = (foot === 'l' ? l.z : r.z) - h.z;
+      if (before !== null && foot === beforeFoot) speeds.push((before - ahead) / (duration / steps));
+      before = ahead;
+      beforeFoot = foot;
+    }
+    walk.stop();
+    speeds.sort((a, b) => a - b);
+    const median = speeds[Math.floor(speeds.length / 2)] ?? WALK_SPEED;
+    return median > 0.5 && median < 3.5 ? median : WALK_SPEED;
   }
 
   private baseName() {
@@ -223,8 +304,14 @@ export class HumanHost {
   private playOnce(name: string) {
     const a = this.actions.get(name);
     if (!a) return false;
-    a.reset().setEffectiveWeight(1).fadeIn(0.3).play();
-    if (this.base && this.base !== a) this.base.fadeOut(0.3);
+    // le salut Mixamo est très court : joué un peu plus lentement, il a l'air moins mécanique
+    a.reset()
+      .setEffectiveWeight(1)
+      // la révérence Meshy dure près de 8 secondes : un peu plus vive
+      .setEffectiveTimeScale(name === 'wave' ? 0.8 : name === 'bow' ? 1.5 : 1)
+      .fadeIn(0.4)
+      .play();
+    if (this.base && this.base !== a) this.base.fadeOut(0.4);
     this.base = a;
     this.playingOnce = true;
     return true;
@@ -235,6 +322,11 @@ export class HumanHost {
   }
   get position() {
     return this.root.position;
+  }
+  /** diagnostic : vitesse de marche mesurée sur l'animation, et position des pieds (pour mesurer leur glissement) */
+  get gait() {
+    const at = (k: BoneKey) => this.bones.get(k)?.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3));
+    return { walkSpeed: +this.walkSpeed.toFixed(2), speed: +this.speed.toFixed(2), left: at('lFoot'), right: at('rFoot') };
   }
   /** diagnostic : l'animation en cours (nom et dose de chacune) */
   get playing() {
@@ -252,22 +344,29 @@ export class HumanHost {
     );
   }
 
-  walkTo(x: number) {
-    this.walkTarget = x;
-    this.yawTarget = x > this.x ? Math.PI / 2 : -Math.PI / 2;
+  /** marche jusqu'à un point du plateau ; il arrive face à la caméra */
+  walkTo(x: number, z = MARK.z) {
+    this.walkDone?.();
+    this.walkTarget = { x, z };
     return new Promise<void>((done) => (this.walkDone = done));
   }
   faceCamera() {
     this.yawTarget = 0;
   }
+  /** entrée : il arrive du fond du plateau, vient vers la caméra, s'arrête à sa place, sourit et salue */
   async enter() {
-    this.x = SIDE_X;
-    this.root.position.x = this.x;
-    this.yaw = this.yawTarget = Math.PI / 2;
-    await this.walkTo(MARK_X);
-    this.faceCamera();
-    await new Promise((r) => setTimeout(r, 500));
-    this.gesture('wave');
+    this.x = ENTRY.x;
+    this.z = ENTRY.z;
+    this.speed = 0;
+    this.root.position.set(this.x, 0, this.z);
+    this.yaw = this.yawTarget = Math.atan2(MARK.x - ENTRY.x, MARK.z - ENTRY.z);
+    this.root.rotation.y = this.yaw;
+    await this.walkTo(MARK.x, MARK.z);
+    this.mood = 'happy';
+    this.moodUntil = this.time + 4;
+    await new Promise((r) => setTimeout(r, 350));
+    // les personnages Meshy ont un vrai salut de scène (révérence) ; sinon, salut de la main
+    if (!(this.mixer && this.playOnce('bow'))) this.gesture('wave');
   }
   gesture(g: Gesture) {
     if (g === 'point') this.lookTarget = 0.45;
@@ -398,24 +497,77 @@ export class HumanHost {
     bone.quaternion.premultiply(pw.clone().invert().multiply(world).multiply(pw));
   }
 
+  /**
+   * Ce qui fait qu'un personnage a l'air vivant, ajouté par-dessus l'animation : il respire, sa tête n'est jamais
+   * tout à fait immobile, elle accompagne les accents de sa voix, et ses yeux bougent par petites saccades.
+   */
+  private alive(dt: number, level: number) {
+    const t = this.time;
+    // accent de la voix : monte vite sur une syllabe forte, retombe doucement
+    this.emphasis += (Math.min(1, level * 1.8) - this.emphasis) * Math.min(1, dt * (level > this.emphasis ? 14 : 3));
+    const breath = Math.sin(t * 1.45);
+    const spine1 = this.bones.get('spine1');
+    const spine2 = this.bones.get('spine2');
+    if (spine1) this.addBone(spine1, [breath * 0.008, 0, 0]);
+    if (spine2) this.addBone(spine2, [breath * 0.01 + Math.sin(t * 1.45 + 0.6) * 0.004, 0, 0]);
+    // tête : lente dérive (deux rythmes qui ne tombent jamais ensemble), petit hochement sur les accents
+    const driftPitch = Math.sin(t * 0.61) * 0.012 + Math.sin(t * 1.37 + 1.3) * 0.007;
+    const driftYaw = Math.sin(t * 0.47 + 2.1) * 0.018 + Math.sin(t * 1.11) * 0.009;
+    const driftRoll = Math.sin(t * 0.33 + 0.7) * 0.012;
+    const nod = this.emphasis * 0.045;
+    const neck = this.bones.get('neck');
+    const head = this.bones.get('head');
+    if (neck) this.addBone(neck, [nod * 0.4, this.look * 0.3 + driftYaw * 0.4, 0]);
+    if (head) this.addBone(head, [driftPitch + nod * 0.6, this.look * 0.6 + driftYaw, driftRoll]);
+    // regard : il se pose quelque part, reste une à trois secondes, puis saute ailleurs (souvent avec un clignement)
+    this.nextGaze -= dt;
+    if (this.nextGaze <= 0) {
+      const wide = Math.random() < 0.25;
+      this.gazeTarget.set((Math.random() - 0.5) * (wide ? 0.22 : 0.08), (Math.random() - 0.5) * (wide ? 0.1 : 0.05));
+      this.nextGaze = 0.9 + Math.random() * 2.4;
+      if (wide && Math.random() < 0.6) this.blink = 1;
+    }
+    this.gaze.lerp(this.gazeTarget, Math.min(1, dt * 22));
+    // les yeux partent un peu avant la tête quand il se tourne vers un candidat
+    const side = this.gaze.x + (this.lookTarget - this.look) * 0.5;
+    for (const eye of this.eyes) this.addBone(eye, [this.gaze.y, side, 0]);
+  }
+
   /** `viseme` : la forme de bouche donnée par Azure à cet instant (sinon, la bouche suit le volume) */
   update(dt: number, level: number, viseme: number | null = null) {
     this.time += dt;
     // déplacement sur le plateau
     if (this.walkTarget !== null) {
-      const dir = Math.sign(this.walkTarget - this.x);
-      this.x += dir * WALK_SPEED * dt;
-      this.walkPhase += dt * WALK_SPEED * 5.2;
-      if ((dir > 0 && this.x >= this.walkTarget) || (dir < 0 && this.x <= this.walkTarget) || dir === 0) {
-        this.x = this.walkTarget;
+      const dx = this.walkTarget.x - this.x;
+      const dz = this.walkTarget.z - this.z;
+      const distance = Math.hypot(dx, dz);
+      // il prend de la vitesse en une demi-seconde, et ralentit à l'approche pour s'arrêter sans à-coup
+      const top = this.walkSpeed;
+      const brake = top / 0.55;
+      const wanted = Math.min(top, Math.sqrt(2 * brake * distance) + 0.1);
+      this.speed += THREE.MathUtils.clamp(wanted - this.speed, -brake * 1.5 * dt, (top / 0.5) * dt);
+      const step = this.speed * dt;
+      this.walkPhase += dt * this.speed * 4.2;
+      if (distance <= Math.max(step, 0.02)) {
+        this.x = this.walkTarget.x;
+        this.z = this.walkTarget.z;
         this.walkTarget = null;
+        this.speed = 0;
+        this.yawTarget = 0;
         const done = this.walkDone;
         this.walkDone = null;
         done?.();
+      } else {
+        this.x += (dx / distance) * step;
+        this.z += (dz / distance) * step;
+        // il regarde où il va ; sur les derniers pas, il se tourne vers la caméra sans s'arrêter de marcher
+        const heading = Math.atan2(dx, dz);
+        const turn = distance < TURN_DISTANCE ? smooth(1 - distance / TURN_DISTANCE) : 0;
+        this.yawTarget = heading + angleDelta(heading, 0) * turn;
       }
-      this.root.position.x = this.x;
+      this.root.position.set(this.x, 0, this.z);
     }
-    this.yaw += (this.yawTarget - this.yaw) * Math.min(1, dt * 5);
+    this.yaw += angleDelta(this.yaw, this.yawTarget) * Math.min(1, dt * 4.5);
     this.root.rotation.y = this.yaw;
     this.look += (this.lookTarget - this.look) * Math.min(1, dt * 6);
     // petit rebond du bassin en marchant
@@ -431,13 +583,16 @@ export class HumanHost {
         this.silentFor += dt;
         if (this.silentFor > 0.7) this.speakFor = 0;
       }
-      if (!this.playingOnce) this.fadeTo(this.baseName(), 0.4);
+      if (!this.playingOnce) this.fadeTo(this.baseName(), 0.45);
+      // les pas suivent la vitesse réelle : plus lents au démarrage et à l'arrêt, jamais de pieds qui patinent
+      if (this.walkTarget !== null) this.actions.get('walk')?.setEffectiveTimeScale(THREE.MathUtils.clamp(this.speed / this.walkSpeed, 0.25, 1.1));
+      // on retire d'abord ce qu'on avait ajouté à l'image précédente : l'animation ne réécrit pas un os dont la valeur
+      // n'a pas changé (et jamais les yeux), et les petits mouvements s'additionneraient sans fin
+      for (const [bone, q] of this.layered) bone.quaternion.copy(q);
       this.mixer.update(dt);
+      for (const [bone, q] of this.layered) q.copy(bone.quaternion);
       this.root.updateMatrixWorld(true);
-      const head = this.bones.get('head');
-      const neck = this.bones.get('neck');
-      if (neck) this.addBone(neck, [0, this.look * 0.3, 0]);
-      if (head) this.addBone(head, [0, this.look * 0.6, 0]);
+      this.alive(dt, level);
     } else {
       const pose = this.pose(dt, level);
       this.root.updateMatrixWorld(true);
@@ -451,13 +606,17 @@ export class HumanHost {
     this.nextBlink -= dt;
     if (this.nextBlink <= 0) {
       this.blink = 1;
-      this.nextBlink = 2.2 + Math.random() * 3;
+      // de temps en temps, deux clignements rapprochés
+      this.nextBlink = Math.random() < 0.15 ? 0.22 : 2.2 + Math.random() * 3;
     }
     this.blink = Math.max(0, this.blink - dt * 7);
     const moodOn = this.time < this.moodUntil;
     const happy = moodOn && (this.mood === 'happy' || this.mood === 'excited') ? 0.75 : 0.18; // sourire léger par défaut
     const sad = moodOn && this.mood === 'sad' ? 0.6 : 0;
     this.mouth += (Math.min(1, level * 2.4) - this.mouth) * Math.min(1, dt * 20);
+    this.cartoon?.update(dt, viseme, this.mouth, sad ? 0 : happy);
+    // paupières : clignement, un peu tombantes quand il est déçu
+    for (const lid of this.lids) lid.update(this.lidTest ?? Math.max(this.blink, sad ? 0.3 : 0));
     this.visemeT -= dt;
     if (this.visemeT <= 0) {
       this.viseme = (this.viseme + 1 + Math.floor(Math.random() * 3)) % TALK_VISEMES.length;
@@ -493,7 +652,23 @@ export class HumanHost {
       set('mouthSmileRight', happy);
       set('mouthFrownLeft', sad);
       set('mouthFrownRight', sad);
-      set('browInnerUp', sad * 0.8 + (moodOn && this.mood === 'surprised' ? 0.8 : 0));
+      // les sourcils se lèvent un peu sur les accents de la voix
+      set('browInnerUp', sad * 0.8 + (moodOn && this.mood === 'surprised' ? 0.8 : 0) + this.emphasis * 0.16);
+      set('browOuterUpLeft', this.emphasis * 0.14);
+      set('browOuterUpRight', this.emphasis * 0.14);
+      // regard : les personnages sans os pour les yeux le font avec les formes du visage
+      if (!this.eyes.length) {
+        const side = this.gaze.x / 0.6;
+        const down = this.gaze.y / 0.6;
+        set('eyeLookOutLeft', Math.max(0, side));
+        set('eyeLookInRight', Math.max(0, side));
+        set('eyeLookInLeft', Math.max(0, -side));
+        set('eyeLookOutRight', Math.max(0, -side));
+        set('eyeLookDownLeft', Math.max(0, down));
+        set('eyeLookDownRight', Math.max(0, down));
+        set('eyeLookUpLeft', Math.max(0, -down));
+        set('eyeLookUpRight', Math.max(0, -down));
+      }
     }
   }
 }

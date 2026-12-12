@@ -11,3 +11,5 @@ public/models/*.anims.json
 characters/*.png
 characters/mixamo/
 .env.local
+# Deena et Yves « dessin animé » créés sur Meshy.ai (characters/build_meshy.py) : licence privée, trop lourds pour Git
+public/models/*-meshy.glb

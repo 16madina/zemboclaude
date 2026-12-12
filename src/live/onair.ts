@@ -26,7 +26,7 @@ import { filterText, prepare } from '../lib/moderation';
 // L'hôte « signe » toutes les 30 s : un live qui ne signe plus depuis 90 s n'est plus montré
 // (téléphone éteint, app fermée de force…).
 
-export type LiveFormat = 'table' | 'slam' | 'openmic' | 'lettres' | 'motdor' | 'champions';
+export type LiveFormat = 'table' | 'slam' | 'openmic' | 'lettres' | 'motdor' | 'champions' | 'karaoke' | 'live';
 
 export const FORMAT_LABEL: Record<LiveFormat, string> = {
   table: 'Zembo Table',
@@ -35,10 +35,14 @@ export const FORMAT_LABEL: Record<LiveFormat, string> = {
   lettres: 'Lettres d’Or',
   motdor: 'Mot d’Or',
   champions: 'Le Défi des Champions',
+  karaoke: 'Karaoké Live',
+  live: 'Live',
 };
 
 /** Qui peut écrire dans le chat d'un live */
 export type CommentsMode = 'all' | 'followers' | 'none';
+/** Qui peut regarder un live : tout le monde, ou seulement les abonnés de l'hôte */
+export type AudienceMode = 'all' | 'followers';
 /** Ce que l'hôte remplit avant de lancer un Talk Show (titre, description, commentaires, règles) */
 export type TalkConfig = {
   title: string;
@@ -63,6 +67,9 @@ export type OnAirLive = {
   description: string;
   rules: string;
   comments: CommentsMode;
+  audience: AudienceMode;
+  /** sujet choisi par l'hôte (live normal) */
+  category: string;
   /** live d'exemple (fictif) : montre à quoi ressemblera l'accueil, ouvre la démonstration */
   demo?: boolean;
   /** image de fond de la carte (exemples) */
@@ -121,6 +128,8 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     description: String(d.description ?? ''),
     rules: String(d.rules ?? ''),
     comments: d.comments === 'followers' || d.comments === 'none' ? d.comments : 'all',
+    audience: d.audience === 'followers' ? 'followers' : 'all',
+    category: String(d.category ?? ''),
     startedAt: ms(d.startedAt),
     aliveAt: ms(d.aliveAt) || Date.now(), // date du serveur pas encore arrivée : c'est tout frais
   };
@@ -199,6 +208,11 @@ export async function sendLiveMessage(room: string, pseudo: string, text: string
   await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), createdAt: serverTimestamp() });
 }
 
+/** L'hôte change, pendant le live, qui peut commenter (tout le monde, ses abonnés, personne) */
+export async function setLiveComments(room: string, comments: CommentsMode) {
+  await updateDoc(doc(db, 'onAir', room), { comments });
+}
+
 /** Je regarde ce live : je compte parmi les spectateurs tant que l'écran est ouvert */
 export function useWatching(room: string | null) {
   useEffect(() => {
@@ -224,7 +238,7 @@ export function useHostOnAir(
     name?: string;
     onMessage?: (m: LiveChatMsg) => void;
     /** Talk Show : ce que l'hôte a rempli avant de lancer */
-    config?: Omit<TalkConfig, 'title'>;
+    config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string };
   },
 ) {
   const uid = auth.currentUser?.uid ?? null;
@@ -249,6 +263,8 @@ export function useHostOnAir(
             description: filterText(c.description.trim().slice(0, 300)),
             rules: filterText((c.rules.trim() || DEFAULT_RULES).slice(0, 200)),
             comments: c.comments,
+            ...(c.audience ? { audience: c.audience } : {}),
+            ...(c.category ? { category: c.category.slice(0, 40) } : {}),
           }
         : {}),
       pseudo: opts.pseudo ?? '',

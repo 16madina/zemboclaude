@@ -8,7 +8,16 @@ import { WORDS_PER_SEC } from './rules';
 export type PublicQ = { id: string; text: string; kind: 'oral' | 'qcm'; choices?: string[]; category: Category };
 
 /** Une réponse jugée (la bonne réponse n'est rendue publique qu'ici) */
-export type Result = { uid: string | null; ok: boolean; answer: string; given?: string; fact?: string; points?: number };
+export type Result = {
+  uid: string | null;
+  ok: boolean;
+  answer: string;
+  given?: string;
+  fact?: string;
+  points?: number;
+  /** pas de réponse dans le temps imparti */
+  late?: boolean;
+};
 
 export const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 

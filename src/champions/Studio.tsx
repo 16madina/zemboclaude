@@ -61,24 +61,51 @@ const PANELS = [
   { x: 846, y: 490, w: 95, h: 380 },
 ];
 
+/**
+ * Cadrage du décor : l'image couvre tout l'écran.
+ * - `wallTop` : le grand mur LED du fond commence à cette hauteur (Grand Buzz : la question s'affiche sur le mur) ;
+ * - sinon `floorY` : la rangée de projecteurs de la scène tombe juste au-dessus de la carte de la question.
+ */
+export function studioFraming(W: number, H: number, opts: { floorY?: number; wallTop?: number }) {
+  let s: number;
+  let oy: number;
+  if (opts.wallTop !== undefined) {
+    s = Math.max(H / IMG.h, W / IMG.w, opts.wallTop / WALL.y);
+    oy = Math.max(H - IMG.h * s, Math.min(0, opts.wallTop - WALL.y * s));
+  } else {
+    const floor = opts.floorY ?? H * 0.5;
+    s = Math.max(H / IMG.h, W / IMG.w, (H - floor) / (IMG.h - STAGE_Y));
+    oy = Math.max(H - IMG.h * s, Math.min(0, floor - 6 - STAGE_Y * s));
+  }
+  const ox = (W - IMG.w * s) / 2;
+  return {
+    s,
+    ox,
+    oy,
+    /** le mur LED du fond, en points d'écran */
+    wall: { left: ox + WALL.x * s, top: oy + WALL.y * s, width: WALL.w * s, height: WALL.h * s },
+    /** le pied du mur (la rangée de petits projecteurs) */
+    stageY: oy + STAGE_Y * s,
+  };
+}
+
 /** Le décor, sur tout l'écran. `floorY` : le haut de la carte de la question (le sol de la scène commence là). */
 export function StudioBackdrop({
   flash,
   floorY,
+  wallTop,
   tone = 'buzz',
 }: {
   flash?: 'good' | 'wrong' | 'buzz' | null;
   floorY?: number;
+  /** Grand Buzz : le mur LED commence à cette hauteur (la question s'y affiche) */
+  wallTop?: number;
   stageRight?: number;
   /** ambiance lumineuse de la manche : bleu et or (Grand Buzz), or (Série d'Or), bleu contre rouge (Face-à-face) */
   tone?: 'buzz' | 'serie' | 'duel';
 }) {
   const { width: W, height: H } = useWindowDimensions();
-  // cadrage : l'image couvre tout l'écran, et la rangée de projecteurs de la scène tombe juste au-dessus de la carte
-  const floor = floorY ?? H * 0.5;
-  const s = Math.max(H / IMG.h, W / IMG.w, (H - floor) / (IMG.h - STAGE_Y));
-  const oy = Math.max(H - IMG.h * s, Math.min(0, floor - 6 - STAGE_Y * s));
-  const ox = (W - IMG.w * s) / 2;
+  const { s, ox, oy } = studioFraming(W, H, { floorY, wallTop });
   const X = (px: number) => ox + px * s;
   const Y = (py: number) => oy + py * s;
 

@@ -104,7 +104,7 @@ const failed = (what: string) => (e: unknown) => {
   if (/permission|notallowed|denied|not allowed/i.test(msg)) warnBlocked(what);
 };
 
-export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean }) {
+export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; }) {
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -299,10 +299,16 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return r.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track?.mediaStreamTrack?.id ?? null;
   })();
   /** Envoie un petit message à tout le live (rapide, sans garantie : pour des infos qui se renouvellent) */
-  const sendData = (topic: string, data: unknown, reliable = false) => {
+  /** `onlyTo` : seulement aux participants dont l'identifiant commence ainsi (ex. « agent ») ; false s'il n'y en a pas */
+  const sendData = (topic: string, data: unknown, reliable = false, onlyTo?: string) => {
     const r = roomRef.current;
-    if (!r || status !== 'on') return;
-    r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(data)), { reliable, topic }).catch(() => {});
+    if (!r || status !== 'on') return false;
+    const to = onlyTo ? [...r.remoteParticipants.values()].map((p) => p.identity).filter((id) => id.startsWith(onlyTo)) : undefined;
+    if (to && !to.length) return false;
+    r.localParticipant
+      .publishData(new TextEncoder().encode(JSON.stringify(data)), { reliable, topic, ...(to ? { destinationIdentities: to } : {}) })
+      .catch(() => {});
+    return true;
   };
   /** Écoute les messages d'un sujet ; renvoie de quoi arrêter */
   const subscribeData = (topic: string, cb: (data: unknown, from: string) => void) => {

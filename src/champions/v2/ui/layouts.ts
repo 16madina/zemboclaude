@@ -22,15 +22,27 @@ export function frame(s: Screen) {
   };
 }
 
-/** Manche 1 : les candidats en colonne à droite, la boîte de question en bas sur toute la largeur */
-export function layoutBuzz(s: Screen, n: number, boxH: number) {
+/**
+ * Manche 1 (maquette « Le Grand Buzz ») : les 4 candidats en ligne en haut, chacun avec son buzzer en dessous
+ * (bleu, rouge quand il a buzzé). La question s'affiche sur le grand mur LED du fond du décor, qui commence à `wallTop`
+ * (le décor est cadré pour ça : voir studioFraming). Sous le mur : le narrateur et le chrono.
+ */
+export function layoutBuzz(s: Screen, n: number) {
   const f = frame(s);
-  const boxTop = f.playBottom - boxH;
-  const tileW = Math.min(118, s.W * 0.28);
-  const gap = 7;
-  const tileH = Math.min(tileW * 0.82, (boxTop - 14 - f.playTop - gap * 3) / Math.max(4, n));
-  const tiles: Rect[] = Array.from({ length: n }, (_, i) => ({ left: s.W - 8 - tileW, top: f.playTop + i * (tileH + gap), width: tileW, height: tileH }));
-  return { ...f, tiles, box: { left: 12, top: boxTop, width: s.W - 24, height: boxH }, stage: { left: 0, top: f.playTop, width: s.W - tileW - 16, height: boxTop - f.playTop } };
+  const cols = Math.max(4, n);
+  const side = 6;
+  const gap = 5;
+  const tileW = (s.W - side * 2 - gap * (cols - 1)) / cols;
+  // grandes vignettes, juste sous la barre de la manche (petits écrans : un peu moins hautes pour garder le mur)
+  const top = f.roundBar.top + f.roundBar.height + 6;
+  const tileH = Math.max(84, Math.min(tileW * 1.32, (f.playBottom - top) * 0.3));
+  // le buzzer (maquette) : un dôme sur un socle doré, presque aussi large que la vignette
+  const buzzW = tileW * 0.96;
+  const buzzH = buzzW * 0.62;
+  const buzzTop = top + tileH + 2;
+  const tiles: Rect[] = Array.from({ length: n }, (_, i) => ({ left: side + i * (tileW + gap), top, width: tileW, height: tileH }));
+  const buzzers: Rect[] = tiles.map((t) => ({ left: t.left + (t.width - buzzW) / 2, top: buzzTop, width: buzzW, height: buzzH }));
+  return { ...f, tiles, buzzers, wallTop: buzzTop + buzzH + 6 };
 }
 
 /** Manche 2 : trois vignettes en ligne, le candidat en jeu au centre et plus grand ; le chrono en dessous */
@@ -54,22 +66,34 @@ export function layoutSerie(s: Screen) {
   };
 }
 
-/** Manche 3 : les deux finalistes face à face, le panneau de définition et l'échelle 4-3-2-1, le grand bouton BUZZ */
+/**
+ * Manche 3 (maquette du Face-à-face) : deux grandes caméras côte à côte, les 4 cases au milieu le long de leurs bords
+ * intérieurs, la définition dessous, puis « Main à … » et le bouton BUZZ.
+ */
 export function layoutDuel(s: Screen) {
   const f = frame(s);
-  const tileW = Math.min(150, s.W * 0.37);
-  const tileH = Math.min(150, tileW * 1.02);
-  const top = f.playTop + 10;
-  const buzz = 92;
-  const panelTop = top + tileH + 30;
+  const gap = 8;
+  const tileW = (s.W - 16 - gap) / 2;
+  const avail = f.playBottom - f.playTop;
+  const barH = 62;
+  const panelH = Math.min(132, Math.max(100, avail * 0.26));
+  const tileH = Math.max(150, Math.min(tileW * 1.32, avail - panelH - barH - 34));
+  const top = f.playTop + 2;
+  const panelTop = top + tileH + 16;
+  const barTop = Math.min(panelTop + panelH + 10, f.playBottom - barH);
+  const buzzW = Math.min(170, (s.W - 24) * 0.42);
   return {
     ...f,
     tiles: [
-      { left: 14, top, width: tileW, height: tileH },
-      { left: s.W - 14 - tileW, top, width: tileW, height: tileH },
+      { left: 8, top, width: tileW, height: tileH },
+      { left: 8 + tileW + gap, top, width: tileW, height: tileH },
     ] as [Rect, Rect],
-    vs: { left: (s.W - 70) / 2, top: top + tileH / 2 - 34, width: 70, height: 68 },
-    panel: { left: 12, top: panelTop, width: s.W - 24, height: Math.max(150, f.playBottom - buzz - 8 - panelTop) },
-    buzz: { left: (s.W - buzz * 1.6) / 2, top: f.playBottom - buzz, width: buzz * 1.6, height: buzz },
+    /** colonne des 4 cases, centrée entre les caméras */
+    cases: { cx: s.W / 2, top: top + 10, height: tileH - 20 },
+    panel: { left: 12, top: panelTop, width: s.W - 24, height: panelH },
+    /** candidat : « Main à … » à gauche, BUZZ à droite ; spectateur : « Main à … » sur toute la largeur */
+    hand: { left: 12, top: barTop, width: s.W - 24 - buzzW - 10, height: barH },
+    handWide: { left: 12, top: barTop, width: s.W - 24, height: barH },
+    buzz: { left: s.W - 12 - buzzW, top: barTop - 4, width: buzzW, height: barH + 8 },
   };
 }

@@ -24,12 +24,17 @@ import { TalkShowPicker } from './src/talk/TalkShowPicker';
 import { SlamTherapie } from './src/talk/SlamTherapie';
 import { MicroOuvert } from './src/talk/MicroOuvert';
 import type { TalkFormat } from './src/talk/TalkShowPicker';
+import { KaraokeSetup } from './src/karaoke/KaraokeSetup';
+import { KaraokeLive } from './src/karaoke/KaraokeRoom';
+import type { KaraokeRoomConfig } from './src/karaoke/types';
 import { TalkSetup } from './src/talk/TalkSetup';
 import type { TalkConfig } from './src/live/onair';
 import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
 import { ChampionsSetup, type ChampStart } from './src/champions/ChampionsSetup';
 import { ChampionsShow } from './src/champions/ChampionsShow';
+import { MillionSetup } from './src/million/MillionSetup';
+import { SimpleLive } from './src/live/SimpleLive';
 import { forgetSeat, lastSeat } from './src/games/presence';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
@@ -86,11 +91,18 @@ function Main() {
   const [talk, setTalk] = useState<TalkFormat | null>(null);
   const [talkSetup, setTalkSetup] = useState<TalkFormat | null>(null);
   const [talkConfig, setTalkConfig] = useState<TalkConfig | null>(null);
+  // Karaoké Live : création de la salle, puis le live
+  const [karaokeSetup, setKaraokeSetup] = useState(false);
+  const [karaoke, setKaraoke] = useState<KaraokeRoomConfig | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
   const [motOpen, setMotOpen] = useState(false);
   // Le Défi des Champions : choix de l'animateur et réglages, puis l'émission
   const [champSetup, setChampSetup] = useState(false);
   const [champ, setChamp] = useState<ChampStart | null>(null);
+  // Le Million d'Or : réglages puis la partie (un candidat, 15 questions, 3 jokers)
+  const [millionOpen, setMillionOpen] = useState(false);
+  // « Lancer un live » : le live normal (caméra plein écran, invités qui montent)
+  const [liveOpen, setLiveOpen] = useState(false);
   // l'hôte rouvre l'app après une coupure (batterie, app fermée) : sa partie en live l'attend encore
   const [resumeGame, setResumeGame] = useState<'lettres' | 'motdor' | null>(null);
   const resumeAsked = useRef('');
@@ -201,7 +213,7 @@ function Main() {
         <View style={styles.content}>
           {/* L'accueil reste monté pour garder la position dans le fil */}
           <HomeScreen
-            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !gameOpen && !motOpen && !champSetup && !champ && !publish}
+            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !karaokeSetup && !karaoke && !gameOpen && !motOpen && !champSetup && !champ && !millionOpen && !liveOpen && !publish}
             jumpTop={homeTop}
             openRoom={liveToOpen}
             onSearch={() => {
@@ -255,6 +267,8 @@ function Main() {
           else if (kind === 'game') setTimeout(() => setGameOpen(true), 350);
           else if (kind === 'motdor') setTimeout(() => setMotOpen(true), 350);
           else if (kind === 'champions') setTimeout(() => setChampSetup(true), 350);
+          else if (kind === 'live') setTimeout(() => setLiveOpen(true), 350);
+          else if (kind === 'million') setTimeout(() => setMillionOpen(true), 350);
           else setTimeout(() => setSetupOpen(true), 350);
         }}
       />
@@ -275,8 +289,8 @@ function Main() {
         onClose={() => setTalkOpen(false)}
         onPick={(f) => {
           setTalkOpen(false);
-          // avant le live : le formulaire (titre, description, commentaires, règles)
-          setTimeout(() => setTalkSetup(f), 400);
+          // avant le live : le formulaire (titre, description, commentaires, règles) ; le karaoké a le sien
+          setTimeout(() => (f === 'karaoke' ? setKaraokeSetup(true) : setTalkSetup(f)), 400);
         }}
       />
       <TalkSetup
@@ -290,6 +304,15 @@ function Main() {
       />
       <SlamTherapie open={talk === 'slam'} config={talkConfig} onClose={() => setTalk(null)} />
       <MicroOuvert open={talk === 'open-mic'} config={talkConfig} onClose={() => setTalk(null)} />
+      <KaraokeSetup
+        open={karaokeSetup}
+        onClose={() => setKaraokeSetup(false)}
+        onStart={(c) => {
+          setKaraokeSetup(false);
+          setTimeout(() => setKaraoke(c), 400);
+        }}
+      />
+      <KaraokeLive config={karaoke} onClose={() => setKaraoke(null)} />
       <LettresDor
         open={gameOpen}
         resume={resumeGame === 'lettres'}
@@ -298,15 +321,10 @@ function Main() {
           setResumeGame(null);
         }}
       />
-      <ChampionsSetup
-        open={champSetup}
-        onClose={() => setChampSetup(false)}
-        onStart={(c) => {
-          setChampSetup(false);
-          setTimeout(() => setChamp(c), 400);
-        }}
-      />
+      <ChampionsSetup open={champSetup} onClose={() => setChampSetup(false)} />
       <ChampionsShow start={champ} onClose={() => setChamp(null)} />
+      <SimpleLive open={liveOpen} onClose={() => setLiveOpen(false)} />
+      <MillionSetup open={millionOpen} onClose={() => setMillionOpen(false)} />
       <MotDor
         open={motOpen}
         resume={resumeGame === 'motdor'}

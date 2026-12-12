@@ -10,21 +10,26 @@
 // (un téléphone ne peut pas prouver l'heure à laquelle il a buzzé sans pouvoir tricher).
 
 import { useEffect, useRef, useState } from 'react';
-import { doc, onSnapshot, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 
 export type BuzzResult = 'won' | 'late' | 'closed' | 'error';
 
-/** Le candidat buzze ; « late » : quelqu'un a été plus rapide (ou les buzzers sont fermés) */
+/**
+ * Le candidat buzze. « late » : quelqu'un a été plus rapide ; « closed » : le serveur ne connaît pas encore
+ * (ou plus) cette question — par exemple un buzz très rapide, juste avant que la question ouverte n'arrive au serveur.
+ */
 export async function sendBuzz(room: string, key: string, uid: string): Promise<BuzzResult> {
+  const ref = doc(db, 'lives', room, 'buzz', key);
   try {
-    await setDoc(doc(db, 'lives', room, 'buzz', key), { uid, at: serverTimestamp() });
+    await setDoc(ref, { uid, at: serverTimestamp() });
     return 'won';
   } catch (e) {
     const code = (e as { code?: string })?.code ?? '';
-    // refusé : le document existe déjà (quelqu'un a buzzé avant) ou la clé n'est plus ouverte
-    if (code === 'permission-denied') return 'late';
-    return 'error';
+    if (code !== 'permission-denied') return 'error';
+    // refusé : quelqu'un a-t-il vraiment buzzé avant ?
+    const won = await getDoc(ref).catch(() => null);
+    return won?.exists() ? 'late' : 'closed';
   }
 }
 
@@ -61,6 +66,8 @@ export function useBuzzButton(room: string | null, key: string | null, uid: stri
     sentFor.current = key;
     setState('sending');
     const r = await sendBuzz(room, key, uid);
+    // personne n'a buzzé (question pas encore arrivée au serveur, réseau) : on peut réessayer
+    if (r === 'closed' || r === 'error') sentFor.current = null;
     setState(r);
     return r;
   };

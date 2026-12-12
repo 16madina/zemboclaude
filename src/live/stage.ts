@@ -70,6 +70,8 @@ type LiveDoc = {
   capacity?: number;
   perf?: Perf | null;
   since?: Timestamp;
+  /** Défi des Champions : les spectateurs prennent eux-mêmes une place libre */
+  open?: boolean;
 };
 
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : 0);
@@ -78,7 +80,10 @@ const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : 0);
  * `slots` : nombre de places à côté de l'hôte (Table : places - 1, Micro Ouvert : 4, Mic d'Or : 1).
  * Côté hôte, la scène est remise à zéro à l'ouverture.
  */
-export function useStage(room: string | null, opts: { host: boolean; slots: number; pseudo?: string; capacity?: number; seating?: Seating }) {
+export function useStage(
+  room: string | null,
+  opts: { host: boolean; slots: number; pseudo?: string; capacity?: number; seating?: Seating; open?: boolean },
+) {
   const me = auth.currentUser?.uid ?? '';
   const [live, setLive] = useState<LiveDoc | null>(null);
   const [requests, setRequests] = useState<StageRequest[]>([]);
@@ -110,6 +115,8 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
           perf: null,
           queue: [],
           seating: opts.seating ?? OPEN,
+          // seulement le Défi des Champions (les autres lives n'ont pas ce réglage)
+          ...(opts.open !== undefined ? { open: opts.open } : {}),
           since: serverTimestamp(),
         },
         { merge: true },
@@ -129,6 +136,12 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     updateDoc(doc(db, 'lives', room), { seating: { friends: opts.seating.friends, invited: opts.seating.invited.slice(0, 20) } }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, opts.host, ready, seatingKey]);
+
+  // l'hôte ouvre ou ferme les places aux spectateurs pendant le live
+  useEffect(() => {
+    if (!room || !opts.host || !ready || opts.open === undefined) return;
+    updateDoc(doc(db, 'lives', room), { open: opts.open }).catch(() => {});
+  }, [room, opts.host, ready, opts.open]);
 
   useEffect(() => {
     if (!room) return;
@@ -221,6 +234,28 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     const next = Array.from({ length: stage.length || opts.slots }, (_, i) => list[i] ?? '');
     await updateDoc(ref(), { stage: next, ...Object.fromEntries(people.map((p) => [`names.${p.uid}`, p.pseudo.slice(0, 40)])) });
     await Promise.all(people.map((p) => deleteDoc(doc(db, 'lives', room, 'requests', p.uid)).catch(() => {})));
+  };
+
+  /** L'hôte installe des personnes à des places précises (les autres places ne bougent pas) */
+  const placeAt = async (people: { slot: number; uid: string; pseudo: string }[]) => {
+    if (!room) return;
+    const next = stage.length ? [...stage] : Array.from({ length: opts.slots }, () => '');
+    const placed = people.filter((p) => next[p.slot] === '' && !next.includes(p.uid));
+    for (const p of placed) next[p.slot] = p.uid;
+    if (!placed.length) return;
+    await updateDoc(ref(), { stage: next, ...Object.fromEntries(placed.map((p) => [`names.${p.uid}`, p.pseudo.slice(0, 40)])) });
+  };
+
+  /** Je prends moi-même une place libre (quand l'hôte a ouvert les places) */
+  const sit = async (pseudo: string, slot?: number) => {
+    if (!room || !me || onStage || !live?.open) return false;
+    const i = slot !== undefined && stage[slot] === '' ? slot : stage.indexOf('');
+    if (i < 0) return false;
+    const next = [...stage];
+    next[i] = me;
+    await updateDoc(ref(), { stage: next, [`names.${me}`]: pseudo.slice(0, 40) });
+    await deleteDoc(doc(db, 'lives', room, 'requests', me)).catch(() => {});
+    return true;
   };
 
   /** Je descends de la scène */
@@ -320,6 +355,10 @@ export function useStage(room: string | null, opts: { host: boolean; slots: numb
     seating: live?.seating ?? OPEN,
     /** je peux demander à monter (table ou partie entre amis : seulement les invités) */
     canRequest: !(live?.seating?.friends ?? false) || (live?.seating?.invited ?? []).includes(me),
+    /** Défi des Champions : les spectateurs peuvent prendre une place libre */
+    open: !!live?.open,
+    sit,
+    placeAt,
     perf: live?.perf ?? null,
     requests,
     me,

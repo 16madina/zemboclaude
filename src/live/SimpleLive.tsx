@@ -1,0 +1,656 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, goldGradient } from '../theme';
+import { auth } from '../lib/firebase';
+import { useKeyboardOpen } from '../lib/keyboard';
+import { Avatar } from '../lib/profiles';
+import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
+import { useSession } from '../lib/session';
+import { AwayBadge } from '../games/presence';
+import { FILTERS } from '../post/edit';
+import { setFollow, useFollows } from '../post/social';
+import { ChatInput, LiveBadge, LiveChat, LiveSlide, OptionRow, Pill, Sheet, TINTS, Toast, liveStyles as L, tap, useFloaters, useToast, type LiveMsg } from '../talk/LiveKit';
+import { useTalkAbsences } from '../talk/TalkExtras';
+import { useChatAccess } from './chatAccess';
+import { InviteSheet } from './InviteSheet';
+import { LiveEndedScreen } from './LiveEnded';
+import { LiveShareSheet } from './LiveShareSheet';
+import { GiftDrawer } from './GiftDrawer';
+import { DEFAULT_LAYOUT, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
+import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
+import { LivePrepare, type LiveConfig } from './LivePrepare';
+import { LookPanel, LookTools, type LookTool } from './LookTools';
+import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
+import {
+  HOST_GONE_MS,
+  roomOf,
+  sendLiveMessage,
+  useHostOnAir,
+  useHostSilence,
+  useLiveChatFeed,
+  useOnAirLive,
+  useWatching,
+  type OnAirLive,
+} from './onair';
+import { useStage } from './stage';
+
+// « Lancer un live » : le live normal, comme sur TikTok.
+// 1. l'hôte se prépare (LivePrepare : titre, catégorie, audience…) ;
+// 2. il passe en direct : sa caméra remplit l'écran, les commentaires montent en bas ;
+// 3. les spectateurs demandent à monter (ou sont invités) : jusqu'à 6 personnes, caméra et micro ouverts,
+//    dans la disposition choisie par l'hôte (LiveLayout).
+
+const SLOTS = MAX_GUESTS;
+/** une rose envoyée : elle s'envole sur tous les téléphones du live (gratuit, rien n'est enregistré) */
+const ROSE_TOPIC = 'zembo-rose';
+
+/** Côté hôte : la préparation, puis le live */
+export function SimpleLive({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <LiveSlide open={open}>
+      <HostFlow onClose={onClose} />
+    </LiveSlide>
+  );
+}
+
+function HostFlow({ onClose }: { onClose: () => void }) {
+  const [config, setConfig] = useState<LiveConfig | null>(null);
+  return config ? <SimpleLiveRoom config={config} onClose={onClose} /> : <LivePrepare onClose={onClose} onStart={setConfig} />;
+}
+
+// ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
+
+/** `hostRoom` : j'entre dans le live de quelqu'un ; sans lui, c'est mon live (réglé par `config`) */
+export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
+  const insets = useSafeAreaInsets();
+  const { width: W, height: H } = useWindowDimensions();
+  const T = insets.top;
+  const fly = useFloaters();
+  const toast = useToast();
+  const kbOpen = useKeyboardOpen();
+  const safety = useSafety();
+  const { profile } = useSession();
+  const me = auth.currentUser?.uid ?? '';
+  const pseudo = profile?.pseudo ?? '';
+  const isHost = !hostRoom;
+  const room = hostRoom ?? (me ? roomOf('live', me) : null);
+
+  // ── à l'antenne, et la scène partagée ──
+  // répétition : la vidéo marche, mais rien n'est écrit dans les lives en cours (aucune notification, personne ne le voit)
+  const rehearsal = !!config?.rehearsal;
+  const hostAir = useHostOnAir('live', {
+    active: isHost && !rehearsal,
+    title: config?.title ?? '',
+    pseudo,
+    name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
+    config: { description: '', comments: config?.comments ?? 'all', rules: '', audience: config?.audience, category: config?.category },
+  });
+  useEffect(() => {
+    if (hostAir.stopped) onClose();
+  }, [hostAir.stopped, onClose]);
+  const air = useOnAirLive(room);
+  const silent = useHostSilence(isHost ? null : air);
+  const ended = !isHost && (air === null || silent > HOST_GONE_MS);
+  const stage = useStage(room, { host: isHost, slots: SLOTS, pseudo, capacity: SLOTS + 1 });
+  const role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
+  const asked = stage.role === 'requested';
+  const mutedByHost = stage.muted.includes(me);
+
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(config?.mode !== 'audio');
+  // live réservé aux abonnés : on entre dès qu'on est abonné (l'abonnement doit d'abord être enregistré)
+  const following = useFollows(me, stage.hostUid);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), 1200);
+    return () => clearTimeout(t);
+  }, []);
+  const allowed = isHost || (air ?? start)?.audience !== 'followers' || (following && !followBusy);
+  const follow = (on: boolean) => {
+    tap();
+    setFollowBusy(true);
+    setFollow(me, stage.hostUid, on)
+      .catch(() => toast.show('Action impossible pour le moment'))
+      .finally(() => setFollowBusy(false));
+  };
+  useWatching(isHost || ended || !allowed ? null : room);
+  const media = useLiveMedia(ended || !allowed ? null : room, { publish: role !== 'viewer', camera: camOn, mic: micOn && !mutedByHost, name: pseudo });
+
+  // l'apparence et la disposition choisies par l'hôte, envoyées à tout le live (et redite, pour ceux qui arrivent)
+  const [look, setLook] = useState<Look>(NO_LOOK);
+  const [layout, setLayout] = useState<LiveLayout>(config?.mode === 'multi' ? { id: 'side', big: '' } : DEFAULT_LAYOUT);
+  const [tool, setTool] = useState<LookTool | null>(null);
+  const [bottomH, setBottomH] = useState(200);
+  const sendData = useRef(media.sendData);
+  useEffect(() => {
+    sendData.current = media.sendData;
+  });
+  useEffect(() => {
+    if (!isHost || media.status !== 'on') return;
+    const say = () => {
+      sendData.current(LOOK_TOPIC, look, true);
+      sendData.current(LAYOUT_TOPIC, layout, true);
+    };
+    say();
+    const t = setInterval(say, 4000);
+    return () => clearInterval(t);
+  }, [isHost, media.status, look, layout]);
+  const hostUid = useRef('');
+  useEffect(() => {
+    hostUid.current = stage.hostUid;
+  }, [stage.hostUid]);
+  const subscribe = media.subscribeData;
+  useEffect(() => {
+    if (isHost) return;
+    const offLayout = subscribe(LAYOUT_TOPIC, (data, from) => {
+      if (from !== hostUid.current) return;
+      const next = readLayout(data);
+      if (next) setLayout((l) => (l.id === next.id && l.big === next.big ? l : next));
+    });
+    const offLook = subscribe(LOOK_TOPIC, (data, from) => {
+      if (from !== hostUid.current) return;
+      const next = readLook(data, FILTERS);
+      if (next) setLook((l) => (l.filter === next.filter && l.light === next.light && l.effect === next.effect ? l : next));
+    });
+    return () => {
+      offLayout();
+      offLook();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost]);
+  const addFloater = useRef(fly.add);
+  useEffect(() => {
+    addFloater.current = fly.add;
+  });
+  useEffect(() => subscribe(ROSE_TOPIC, () => addFloater.current('🌹')), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const lastRose = useRef(0);
+  const sendRose = () => {
+    if (Date.now() - lastRose.current < 250) return;
+    lastRose.current = Date.now();
+    fly.add('🌹');
+    media.sendData(ROSE_TOPIC, 1);
+  };
+  const speakers = media.speakers();
+  const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
+  const hostCam = role === 'host' ? media.cameraOf('me') : media.cameraOf(stage.hostUid);
+  const title = (isHost ? config?.title : air?.title || start?.title) || 'Live';
+
+  const guests = stage.stage
+    .filter(Boolean)
+    .map((uid) => ({ uid, me: uid === me, name: stage.names[uid] || 'Invité', mic: !stage.muted.includes(uid) && !(uid === me && !micOn), speaking: speakers.has(uid === me ? 'me' : uid) }));
+  const free = SLOTS - guests.length;
+
+  // ── commentaires ──
+  const feed = useLiveChatFeed(room, 30);
+  const msgMenu = useMessageMenu(room, isHost);
+  const access = useChatAccess(air ?? start, isHost);
+  const msgs: LiveMsg[] = useMemo(
+    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
+    [feed, me],
+  );
+  const send = (t: string) => {
+    if (rehearsal) return toast.show('Répétition : les commentaires sont coupés');
+    if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => toast.show('Message non envoyé'));
+  };
+
+  // un invité qui perd le réseau ou prend un appel garde sa place 2 minutes
+  const awayEnds = useTalkAbsences({
+    isHost,
+    room,
+    hostUid: stage.hostUid,
+    media,
+    people: guests.map((g) => ({ id: g.uid, name: g.name })),
+    onStage: role === 'guest',
+    say: send,
+    remove: (uid) => void stage.remove(uid).catch(() => {}),
+  });
+
+  // quelqu'un demande à monter : l'hôte le voit tout de suite
+  const waitingCount = useRef(0);
+  const lastRequest = stage.requests[stage.requests.length - 1];
+  useEffect(() => {
+    if (isHost && stage.requests.length > waitingCount.current && lastRequest) toast.show(`${lastRequest.pseudo || 'Quelqu’un'} veut monter : touche « Invités »`);
+    waitingCount.current = stage.requests.length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage.requests.length]);
+
+  // arrivées sur scène
+  const before = useRef<string[] | null>(null);
+  const stageKey = stage.stage.filter(Boolean).join(',');
+  useEffect(() => {
+    const cur = stageKey ? stageKey.split(',') : [];
+    const old = before.current;
+    before.current = cur;
+    const up = old && cur.find((u) => !old.includes(u));
+    if (up) toast.show(up === me ? 'Tu es en direct : ta caméra et ton micro sont ouverts' : `${stage.names[up] || 'Un invité'} rejoint le live`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageKey]);
+
+  const [sheet, setSheet] = useState<'guests' | 'invite' | 'more' | 'gifts' | null>(config?.mode === 'multi' && !config.rehearsal ? 'guests' : null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const close = () => setSheet(null);
+  // en répétition, personne ne peut entrer : ni invitation, ni partage
+  const alone = () => {
+    if (rehearsal) toast.show('Répétition : tu es hors antenne, personne ne peut entrer');
+    return rehearsal;
+  };
+  /** depuis le menu « Plus » : il se ferme, puis l'action se fait (`cam` : il faut que la caméra soit allumée) */
+  const fromMore = (action: () => void, cam = false) => {
+    close();
+    setTimeout(() => (cam && !camOn ? toast.show('Allume d’abord ta caméra') : action()), 260);
+  };
+  const openInvite = () => {
+    if (!alone()) setSheet('invite');
+  };
+  const openShare = () => {
+    if (!alone()) setShareOpen(true);
+  };
+  const run = (p: Promise<unknown>) => void p.catch(() => toast.show('Action impossible pour le moment'));
+
+  const promote = (uid: string, name: string) => {
+    if (!free) return toast.show(`Les ${SLOTS} places sont prises : fais descendre quelqu’un d’abord`);
+    run(stage.accept(uid, name));
+  };
+  const guestMenu = (uid: string, name: string) => {
+    tap();
+    const quiet = stage.muted.includes(uid);
+    showMenu(name, [
+      layout.big === uid
+        ? { label: 'Me remettre en grand', onPress: () => setLayout((l) => ({ ...l, big: '' })) }
+        : { label: 'Agrandir', onPress: () => setLayout((l) => ({ ...l, big: uid })) },
+      { label: quiet ? 'Rouvrir son micro' : 'Couper son micro', onPress: () => run(stage.toggleMute(uid)) },
+      { label: 'Faire descendre', onPress: () => run(stage.remove(uid)) },
+      { label: 'Exclure du live', destructive: true, onPress: () => room && safety.exclude(room, uid, name) },
+    ]);
+  };
+  const askRise = () => {
+    if (asked) {
+      run(stage.cancelRequest());
+      return toast.show('Demande annulée');
+    }
+    run(stage.request(pseudo));
+    toast.show('Demande envoyée : l’hôte doit accepter');
+  };
+  const leaveStage = () => {
+    run(stage.leave());
+    toast.show('Tu n’es plus à l’écran');
+  };
+  const askClose = () => {
+    if (!isHost) return onClose();
+    if (rehearsal) return onClose();
+    Alert.alert('Terminer le live ?', 'Le live s’arrête pour tout le monde.', [
+      { text: 'Continuer', style: 'cancel' },
+      { text: 'Terminer', style: 'destructive', onPress: onClose },
+    ]);
+  };
+
+  // ── qui est affiché où (disposition choisie par l'hôte) ──
+  type Person = { uid: string; me: boolean; name: string; mic: boolean; speaking: boolean; host: boolean };
+  const hostPerson: Person = {
+    uid: stage.hostUid || (isHost ? me : ''),
+    me: isHost,
+    name: hostName,
+    mic: !isHost || micOn,
+    speaking: speakers.has(isHost ? 'me' : stage.hostUid),
+    host: true,
+  };
+  const others: Person[] = guests.map((g) => ({ ...g, host: false }));
+  const big = others.find((p) => p.uid === layout.big) ?? null;
+  // un invité agrandi depuis une grille passe en plein écran (« Latéral droit » et « Moi en haut » gardent leur forme)
+  const shown = big && layout.id !== 'side' && layout.id !== 'top' ? 'solo' : fitLayout(layout.id, others.length);
+  // la hauteur entre le haut et la barre du bas est partagée : les commentaires ont toujours leur place, les cadres prennent le reste
+  const avail = H - T - 62 - bottomH;
+  const gridH = Math.max(190, Math.min(avail - Math.max(130, Math.min(H * 0.22, 190)) - 14, shown === 'duo' ? W * 0.85 : H));
+  const cells = layoutCells(shown, W - 20, gridH, 6);
+  const grid = !!cells;
+  // clavier ouvert : les commentaires montent sur un fond sombre, bien séparés des cadres
+  const chatH = kbOpen ? 120 : cells ? Math.max(110, Math.min(avail - gridH - 14, H * 0.32)) : H * 0.32;
+  const main = big ?? hostPerson;
+  const mainCam = big ? media.cameraOf(big.me ? 'me' : big.uid) : hostCam;
+  const rest = big ? [hostPerson, ...others.filter((p) => p !== big)] : others;
+  // les cases vides : toutes celles de la disposition ; « Moi en grand » garde une seule case « Inviter » sous les invités
+  const empty = shown === 'solo' ? (isHost && others.length && free ? 1 : 0) : Math.max(0, seatsOf(shown) - others.length);
+  const tileH = Math.min(124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
+  const note = media.status === 'error' ? 'Connexion à la vidéo impossible pour le moment' : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
+
+  const toggleMic = () => (mutedByHost ? toast.show('L’hôte a coupé ton micro') : setMicOn((v) => !v));
+  // à droite du champ (maquette) : invités, rose, cadeau, partage, trois points
+  const buttons = (
+    <View style={styles.buttons}>
+      {role === 'host' && <BarButton icon="people-outline" label="Invités" badge={stage.requests.length} onPress={() => setSheet('guests')} />}
+      {role === 'viewer' && stage.canRequest && <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Annuler ma demande' : 'Demander à monter'} on={asked} onPress={askRise} />}
+      {role === 'guest' && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
+      <BarButton emoji="🌹" label="Envoyer une rose" onPress={sendRose} />
+      <BarButton emoji="🎁" label="Cadeaux" onPress={() => setSheet('gifts')} />
+      <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />
+      <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
+    </View>
+  );
+
+  return (
+    <View style={styles.root}>
+      {/* en grand : l'hôte, ou l'invité agrandi ; en grille, chacun a sa case */}
+      <LinearGradient colors={['#3A2B10', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
+      {grid ? null : mainCam ? (
+        <CameraFeed trackRef={mainCam} mirror={main.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
+      ) : (
+        <View style={[StyleSheet.absoluteFill, styles.center, { gap: 12, paddingBottom: 120, paddingRight: rest.length + empty ? 90 : 0 }]}>
+          <Avatar uid={main.uid} name={main.name} size={110} />
+          <Text style={styles.note}>{note ?? (main.me ? (camOn ? 'Ta caméra s’allume…' : 'Ta caméra est coupée') : `${main.name} est en direct, sans caméra`)}</Text>
+        </View>
+      )}
+      {!grid && !big && !!mainCam && <LookColors look={look} />}
+      <LinearGradient colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.65)']} locations={[0, 0.18, 0.55, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      {/* toucher l'écran : un cœur */}
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={(e) => {
+          tap();
+          fly.add('❤️', e.nativeEvent.locationX, e.nativeEvent.locationY);
+        }}
+      />
+
+      {/* en haut : l'hôte, les spectateurs, fermer */}
+      <View style={[styles.top, { top: T + 6 }]} pointerEvents="box-none">
+        <View style={styles.hostChip}>
+          <Avatar uid={stage.hostUid || (isHost ? me : '')} name={hostName} size={34} />
+          <View style={{ flexShrink: 1 }}>
+            <Text style={styles.hostName} numberOfLines={1}>
+              {hostName}
+            </Text>
+            <Text style={styles.liveTitle} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
+          {!isHost && !!me && !!stage.hostUid && (
+            <Pressable
+              onPress={() => follow(!following)}
+              style={following ? L.followOn : L.followOff}
+            >
+              <Text style={following ? L.followTextOn : L.followTextOff}>{following ? 'Suivi' : 'Suivre'}</Text>
+            </Pressable>
+          )}
+        </View>
+        <View style={{ flex: 1 }} />
+        {rehearsal ? (
+          <View style={styles.rehearsal}>
+            <Text style={styles.rehearsalText}>RÉPÉTITION</Text>
+          </View>
+        ) : (
+          <LiveBadge />
+        )}
+        <Pill>
+          <Ionicons name="eye" size={12} color={colors.text} />
+          <Text style={L.pillText}>{air?.viewers ?? 0}</Text>
+        </Pill>
+        <Pressable onPress={askClose} style={L.round} hitSlop={8} accessibilityRole="button" accessibilityLabel={isHost ? 'Terminer le live' : 'Quitter le live'}>
+          <Ionicons name="close" size={19} color={colors.text} />
+        </Pressable>
+      </View>
+
+      {/* les personnes dans le live : en cases à droite (panneau) ou en grille */}
+      <View style={[grid ? styles.grid : styles.guests, { top: T + 62 }]} pointerEvents="box-none">
+        {(grid ? [main, ...rest] : rest).map((p, i) => {
+          const cam = media.cameraOf(p.me ? 'me' : p.uid);
+          return (
+            <Pressable
+              key={p.uid || 'hote'}
+              disabled={!isHost || (p.host && !big)}
+              onPress={() => (p.host ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : guestMenu(p.uid, p.name))}
+              style={[styles.tile, cells ? cells[i] : { height: tileH }, p.speaking && p.mic && styles.tileOn]}
+              accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
+            >
+              {cam ? (
+                <CameraFeed trackRef={cam} mirror={p.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
+              ) : (
+                <View style={[StyleSheet.absoluteFill, styles.center]}>
+                  <Avatar uid={p.uid} name={p.name} size={cells ? Math.min(64, cells[i].height * 0.45) : Math.min(46, tileH * 0.5)} />
+                </View>
+              )}
+              {p.host && !!cam && <LookColors look={look} />}
+              {!!awayEnds[p.uid] && !p.me && <AwayBadge endsAt={awayEnds[p.uid]} compact />}
+              <View style={styles.tileFoot}>
+                {!p.mic && <Ionicons name="mic-off" size={11} color="#FF8A80" />}
+                <Text style={styles.tileName} numberOfLines={1}>
+                  {p.me ? 'Toi' : p.name}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+        {/* les cases vides : l'hôte invite, un spectateur demande à monter */}
+        {Array.from({ length: empty }, (_, i) => {
+          const waiting = asked && i === 0;
+          return (
+            <Pressable
+              key={`vide-${i}`}
+              disabled={role === 'guest'}
+              onPress={() => {
+                tap();
+                if (isHost) return stage.requests.length ? setSheet('guests') : openInvite();
+                if (waiting || (!asked && stage.canRequest)) return askRise();
+                toast.show(asked ? 'Ta demande est déjà envoyée' : 'L’hôte n’accepte pas de demande pour le moment');
+              }}
+              style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { height: tileH }]}
+              accessibilityRole="button"
+              accessibilityLabel={isHost ? 'Case vide : inviter quelqu’un' : waiting ? 'Demande envoyée, toucher pour annuler' : 'Case vide : demander à monter'}
+            >
+              <Ionicons name={waiting ? 'time-outline' : 'add'} size={cells ? 28 : 22} color={waiting ? colors.goldLight : '#fff'} />
+              <Text style={styles.inviteText}>{isHost ? 'Inviter' : waiting ? 'En attente' : role === 'guest' ? 'Libre' : 'Demander'}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <LookEffect look={look} />
+
+      {/* en bas : les commentaires, les boutons, la saisie */}
+      <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (!!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
+        <View style={[styles.comments, { height: chatH }, !kbOpen && !cells && rest.length + empty > 0 && { marginRight: 92 + 18 }]} pointerEvents="box-none">
+          <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={msgMenu} />
+        </View>
+        <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
+        {!kbOpen && !!tool && (
+          <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+            <LookPanel look={look} tool={tool} onLook={setLook} onClose={() => setTool(null)} />
+          </View>
+        )}
+        {!kbOpen && role !== 'viewer' && (!micOn || mutedByHost) && (
+          <Pressable onPress={() => (tap(), toggleMic())} style={styles.muted} accessibilityRole="button">
+            <Ionicons name="mic-off" size={14} color="#FF8A80" />
+            <Text style={styles.mutedText}>{mutedByHost ? 'L’hôte a coupé ton micro' : 'Micro coupé · touche pour le rouvrir'}</Text>
+          </Pressable>
+        )}
+        {access.canChat ? (
+          <ChatInput onSend={send} placeholder="Commenter…" smileyEnd right={kbOpen ? null : buttons} />
+        ) : (
+          <View style={[styles.closedRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+            <Text style={styles.closed} numberOfLines={2}>
+              {access.note}
+            </Text>
+            {buttons}
+          </View>
+        )}
+        </View>
+      </KeyboardAvoidingView>
+
+      {fly.layer}
+      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${hostName}`} />
+      <Toast text={toast.text} top={T + 70} />
+
+      {/* l'hôte : qui veut monter, qui est déjà là */}
+      <Sheet open={sheet === 'guests'} onClose={close} title="Invités" subtitle={free ? `${free} place(s) libre(s) sur ${SLOTS}` : `Les ${SLOTS} places sont prises`}>
+        <LayoutPicker
+          layout={layout}
+          guests={guests.length}
+          onPick={(id, fits) => {
+            close();
+            if (!fits) return toast.show(`Vous êtes trop nombreux pour cette disposition : ${guests.length} invités en ce moment`);
+            setLayout({ id, big: '' });
+          }}
+        />
+        <ScrollView style={{ maxHeight: H * 0.26 }}>
+          {stage.requests.map((r) => (
+            <View key={r.uid} style={L.rowCard}>
+              <Avatar uid={r.uid} name={r.pseudo || 'Invité'} size={38} />
+              <View style={{ flex: 1 }}>
+                <Text style={L.name}>{r.pseudo || 'Invité'}</Text>
+                <Text style={L.sub}>veut monter</Text>
+              </View>
+              <Pressable onPress={() => (tap(), run(stage.decline(r.uid)))} style={[L.smallBtn, styles.refuse]}>
+                <Text style={L.smallDimText}>Refuser</Text>
+              </Pressable>
+              <Pressable onPress={() => (tap(), promote(r.uid, r.pseudo || 'Invité'))}>
+                <LinearGradient colors={goldGradient} style={L.smallBtn}>
+                  <Text style={L.smallGoldText}>Accepter</Text>
+                </LinearGradient>
+              </Pressable>
+            </View>
+          ))}
+          {guests.map((g) => (
+            <View key={g.uid} style={L.rowCard}>
+              <Avatar uid={g.uid} name={g.name} size={38} />
+              <View style={{ flex: 1 }}>
+                <Text style={L.name}>{g.name}</Text>
+                <Text style={L.sub}>{g.mic ? 'dans le live' : 'dans le live · micro coupé'}</Text>
+              </View>
+              <Pressable onPress={() => (tap(), run(stage.remove(g.uid)))} style={[L.smallBtn, styles.refuse]}>
+                <Text style={L.smallDimText}>Faire descendre</Text>
+              </Pressable>
+            </View>
+          ))}
+          {!stage.requests.length && !guests.length && <Text style={[L.sub, { marginBottom: 10 }]}>Personne n’a encore demandé à monter. Les spectateurs touchent une case vide pour demander.</Text>}
+        </ScrollView>
+        <Pressable
+          onPress={() => {
+            close();
+            setTimeout(openInvite, 260);
+          }}
+          style={{ marginTop: 8 }}
+        >
+          <LinearGradient colors={goldGradient} style={[styles.go, { height: 48 }]}>
+            <Ionicons name="person-add" size={18} color="#1D1405" />
+            <Text style={[styles.goText, { fontSize: 15 }]}>Inviter des amis</Text>
+          </LinearGradient>
+        </Pressable>
+      </Sheet>
+      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
+      <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
+        {role !== 'viewer' && (
+          <LookTools
+            look={look}
+            host={isHost}
+            mic={micOn && !mutedByHost}
+            cam={camOn}
+            onMic={toggleMic}
+            onCam={() => setCamOn((v) => !v)}
+            onTool={(t) => fromMore(() => setTool(t), true)}
+            onFlip={() => fromMore(() => void media.flipCamera(), true)}
+            say={(text) => fromMore(() => toast.show(text))}
+          />
+        )}
+        {(isHost
+          ? [
+              { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList, danger: false },
+              { emoji: '⏹', title: 'Terminer le live', sub: 'Il s’arrête pour tout le monde', action: askClose, danger: true },
+            ]
+          : [
+              { emoji: '👋', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: openInvite, danger: false },
+              { emoji: '🚩', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: () => safety.report({ type: 'live', ref: room ?? 'live', uid: stage.hostUid, pseudo: hostName }), danger: false },
+              { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
+            ]
+        ).map((it) => (
+          <OptionRow
+            key={it.title}
+            emoji={it.emoji}
+            title={it.title}
+            sub={it.sub}
+            danger={it.danger}
+            onPress={() => {
+              close();
+              setTimeout(it.action, 240);
+            }}
+          />
+        ))}
+      </Sheet>
+      <LiveShareSheet open={shareOpen} onClose={() => setShareOpen(false)} room={room} hostUid={stage.hostUid || (isHost ? me : '')} hostPseudo={hostName} title={title} gold={colors.gold} />
+
+      {!ended && !allowed && settled && (
+        <View style={styles.gate}>
+          <Avatar uid={stage.hostUid || start?.uid} name={hostName} size={84} />
+          <Text style={styles.gateTitle}>Live réservé aux abonnés</Text>
+          <Text style={styles.gateText}>Abonne-toi à @{hostName} pour entrer dans ce live.</Text>
+          <Pressable onPress={() => follow(true)} disabled={followBusy || !stage.hostUid} style={{ alignSelf: 'stretch', opacity: followBusy ? 0.6 : 1 }} accessibilityRole="button">
+            <LinearGradient colors={goldGradient} style={styles.go}>
+              <Text style={styles.goText}>S’abonner et entrer</Text>
+            </LinearGradient>
+          </Pressable>
+          <Pressable onPress={onClose} hitSlop={10}>
+            <Text style={styles.gateText}>Retour</Text>
+          </Pressable>
+        </View>
+      )}
+      {ended && <LiveEndedScreen host={hostName} onClose={onClose} />}
+    </View>
+  );
+}
+
+function BarButton({ icon, emoji, label, onPress, on, badge }: { icon?: keyof typeof Ionicons.glyphMap; emoji?: string; label: string; onPress: () => void; on?: boolean; badge?: number }) {
+  return (
+    <Pressable onPress={() => (tap(), onPress())} hitSlop={4} style={({ pressed }) => [styles.barBtn, pressed && { transform: [{ scale: 0.88 }] }]} accessibilityRole="button" accessibilityLabel={badge ? `${label}, ${badge} demande(s)` : label}>
+      {emoji ? <Text style={styles.barEmoji}>{emoji}</Text> : <Ionicons name={icon} size={25} color={on ? colors.goldLight : '#fff'} style={styles.barIcon} />}
+      {!!badge && (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{badge}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000' },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  note: { color: 'rgba(255,255,255,0.8)', fontSize: 13.5, fontWeight: '700', textAlign: 'center', paddingHorizontal: 40 },
+
+  go: { height: 54, borderRadius: 27, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  goText: { color: '#1D1405', fontSize: 17, fontWeight: '900' },
+
+  top: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hostChip: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 3, paddingRight: 10, paddingVertical: 3, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)' },
+  hostName: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
+  liveTitle: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600' },
+
+  guests: { position: 'absolute', right: 10, gap: 8 },
+  grid: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tile: { width: 92, borderRadius: 14, overflow: 'hidden', backgroundColor: '#1A1410', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.35)' },
+  tileOn: { borderColor: colors.gold },
+  tileFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 4, backgroundColor: 'rgba(0,0,0,0.5)' },
+  tileName: { flex: 1, color: '#fff', fontSize: 11, fontWeight: '800' },
+
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  bottomDark: { backgroundColor: 'rgba(12,9,5,0.95)', borderTopWidth: 1, borderTopColor: 'rgba(243,210,122,0.35)', paddingTop: 8 },
+  comments: { justifyContent: 'flex-end', overflow: 'hidden' },
+  chat: { width: '100%', paddingRight: 12, gap: 8, marginBottom: 10 },
+  buttons: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  barBtn: { width: 35, height: 42, alignItems: 'center', justifyContent: 'center' },
+  barIcon: { textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
+  barEmoji: { fontSize: 24 },
+  muted: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginLeft: 12, marginBottom: 8, paddingHorizontal: 12, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.55)' },
+  mutedText: { color: '#FF8A80', fontSize: 12, fontWeight: '800' },
+  closedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  badge: { position: 'absolute', top: 0, right: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#FF2D55', alignItems: 'center', justifyContent: 'center' },
+  badgeText: { color: '#fff', fontSize: 10.5, fontWeight: '900' },
+  inviteTile: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderColor: 'rgba(243,210,122,0.7)' },
+  inviteText: { color: '#fff', fontSize: 11.5, fontWeight: '800' },
+  rehearsal: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.gold },
+  rehearsalText: { color: '#1D1405', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.5 },
+  gate: { ...StyleSheet.absoluteFill, zIndex: 90, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 34, backgroundColor: 'rgba(8,6,4,0.95)' },
+  gateTitle: { color: '#fff', fontSize: 21, fontWeight: '900', textAlign: 'center' },
+  gateText: { color: 'rgba(255,255,255,0.75)', fontSize: 14, textAlign: 'center' },
+  refuse: { backgroundColor: 'rgba(255,255,255,0.08)' },
+  closed: { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700', flex: 1 },
+});

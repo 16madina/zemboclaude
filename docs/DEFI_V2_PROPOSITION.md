@@ -24,7 +24,7 @@ ce qui manque, et comment je propose de le construire.
 
 1. **Trois manches différentes** : aujourd'hui, toutes les manches suivent la même règle (N questions, élimination du dernier).
    - Grand Buzz : +1 point, objectif 9 points, les 3 premiers à 9 sont qualifiés et ne jouent plus, 5 s pour commencer à répondre.
-   - Série d'Or : chacun son tour, 40 s de questions rapides, « Je passe », sans buzzer.
+   - Série d'Or : choix des thèmes par classement, puis chacun son tour 40 s de questions sur son thème, sans buzzer (voir « Manche 2 » plus bas).
    - Face-à-face : définitions en 4 indices (4-3-2-1 points), possession de la main, 12 points pour gagner.
 2. **L'arbitre sur le serveur** : aujourd'hui, c'est le téléphone de l'hôte qui calcule les scores (le buzzer, lui, est déjà arbitré par le serveur).
 3. **La reconnaissance vocale dans le Défi** : elle existe pour Mic d'Or, pas encore branchée sur le candidat qui a la parole.
@@ -153,7 +153,7 @@ arbitre sur le serveur (étape 4), animateur en voix + sous-titres pour l'instan
 | `src/champions/definitions.ts` | 12 premières définitions en 4 indices (vérifiées) |
 | `src/champions/v2/__tests__/match.test.ts` | 14 tests, dont 700 parties complètes simulées |
 
-Tests : `npx tsx --test src/champions/v2/__tests__/match.test.ts` — 14/14 réussis. Partie simulée moyenne : ~14 min.
+Tests : `npx tsx --test src/champions/v2/__tests__/match.test.ts` — 16/16 réussis. Partie simulée moyenne : ~15 min.
 
 ### Étape 2 — Écrans des 3 maquettes : faite
 
@@ -172,7 +172,7 @@ L'écran du Défi (`src/champions/ChampionsShow.tsx`) tourne maintenant sur le n
 
 Vérifié dans le simulateur (iPhone 17 Pro), partie de démo complète : les 3 manches, les annonces, le buzz et la réponse
 du joueur, le blocage après une erreur, la main qui passe, l'écran du champion, la nouvelle partie avec le champion en place,
-le bilan de fin de manche (« Les finalistes »), la zone « Réponds vite ! » avec « Je passe » pendant la Série du joueur.
+le bilan de fin de manche, la zone « Réponds vite ! » pendant la Série du joueur.
 Non confirmé à l'écran : l'envoi d'une réponse tapée pendant la Série (trop rapide à tester à distance ; la logique est couverte par les tests).
 
 Écran de réglages (`src/champions/ChampionsSetup.tsx`) mis à jour : les anciens réglages (candidats, manches, questions par manche,
@@ -184,3 +184,52 @@ d'annonce les lisent de là.
 
 Reste à faire dans les étapes suivantes : le contenu (étape 3), l'arbitre sur le serveur et les réponses orales (étape 4).
 Sur les petits iPhone (SE), le Face-à-face est serré : les indices déjà lus passent sur une ligne.
+
+## Manche 2 — La Série d'Or (version demandée le 11/11)
+
+1. **Choix des thèmes.** 3 thèmes tirés au hasard (parmi ceux qui ont assez de questions courtes), quelle que soit la
+   catégorie choisie pour la manche 1. Le 1er de la manche 1 choisit parmi les 3, le 2e parmi les 2 qui restent, le 3e prend
+   le dernier sans choisir. 12 s pour choisir (`rules.serie.pickSec`), sinon le premier thème libre est pris pour lui.
+   Les candidats virtuels choisissent seuls. En live, le choix d'un candidat arrive par `sendMove({ pick })`.
+   Si la partie commence à la manche 2 (3 candidats), l'ordre de choix suit l'ordre des places sur scène.
+2. **La série.** Chacun son tour, 40 s sur SON thème. Il doit répondre : bonne réponse +1, mauvaise 0.
+   Plus de « Je passe », plus de limite de 8 s par question : seul le chrono de 40 s compte.
+   Ordre de passage inchangé : le moins bien classé joue en premier, le meilleur en dernier.
+3. **Fin de manche.** Les 3 vidéos côte à côte (« Qui va au Face-à-face ? »), les 2 finalistes s'illuminent (« Finaliste »),
+   la vidéo de l'éliminé tremble, tombe et disparaît, puis il redescend parmi les spectateurs (4,6 s après le début du bilan,
+   `ELIMINATION.removeAfter` dans `ui/Elimination.tsx`).
+
+Vérifié dans le simulateur (démo) : choix par 3 candidats virtuels, choix de « Toi » (écran « À toi de choisir ton thème ! »
+puis choix automatique au bout de 12 s), séries sur chaque thème, animation de fin, Face-à-face et champion.
+Non vérifié à l'écran : le toucher d'une carte de thème par « Toi » (les 12 s passent avant que l'outil de test réagisse ;
+le même chemin que les candidats virtuels est couvert par les tests).
+
+
+## Manche 3 — Le Face-à-face (cahier des charges du 11/11)
+
+Moteur : `src/champions/v2/duel.ts` (règles chiffrées dans `rules.ts` : zones 8/6/4/2 s, 4/3/2/1 points, 5 s pour choisir la main,
+5 s pour commencer à répondre, 12 points). Écran : `ui/DuelPanel.tsx` + `layoutDuel` (maquette).
+
+- Avant chaque définition : thème annoncé, le candidat désigné choisit « Prendre la main » / « Laisser la main » (5 s, sinon il la prend).
+  1er choix : le meilleur de la Série d'Or (à égalité : classement de la manche 1), puis le choix alterne.
+- « Attention… TOP ! » : celui qui commence a les zones 4 et 2, l'autre les zones 3 et 1. Un segment d'indices par zone,
+  envoyé seulement quand il est lu ; il s'affiche au rythme de la voix (en entier au plus tard à la fin de sa zone).
+- Buzz : seulement celui qui a la main ; chronomètre arrêté pendant la réponse ; buzz pile au changement de zone → refusé.
+- Erreur ou silence : bloqué pour la définition, la main passe avec la même case et le temps restant (« Aïcha, la main est à toi ! »
+  ne consomme pas le chronomètre), la lecture reprend là où elle s'était arrêtée. Les deux bloqués → réponse révélée.
+- Bonne réponse : la case s'illumine, vole vers le score, « +N », le score change à l'arrivée. 12 points ou plus → champion.
+- Régie : « masquer les commentaires aux finalistes pendant les définitions » (activé par défaut).
+
+Tests (`match.test.ts`, 23 au total) : scénarios 1 à 15 du cahier des charges, pause/reprise au temps exact, départ d'un finaliste,
+premier choix au meilleur de la Série d'Or, et 500 parties complètes simulées (un candidat bloqué n'a jamais la main).
+Vérifié en démo dans le simulateur : choix de la main, TOP, cases (vidage, glissement, case expirée), blocage, temps de réponse
+écoulé, bonne réponse (+N), réponse révélée, commentaires masqués, champion.
+
+Pas encore fait (étapes suivantes) :
+- **Arbitre sur le serveur (étape 4)** : le moteur est écrit pour y tourner tel quel, mais aujourd'hui c'est le téléphone de l'hôte
+  qui le fait tourner (le buzz, lui, est déjà arbitré par le serveur). Historique d'événements et numéro de version d'état : avec l'étape 4.
+- **Réponses orales reconnues automatiquement (étape 4)** : en attendant, l'hôte juge avec « Bonne / Mauvaise » dans la régie
+  (en démo, on tape la réponse).
+- **Coupure réseau d'un finaliste** : une coupure ne fait pas perdre (seul quitter la scène compte), mais il n'y a pas encore
+  de mise en pause automatique pendant la reconnexion.
+- **Textes des définitions (étape 3)** : les segments actuels sont trop longs pour les zones de 4 s et 2 s ; à raccourcir.

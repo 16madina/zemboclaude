@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,12 +6,13 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { useSafety } from '../lib/safety';
+import { useChatList } from '../chat/chat';
 import { useFriendList } from '../games/GameSetup';
 import { colors } from '../theme';
 
 // Le bouton « Partager » d'un live (flèche dans la barre du bas), comme sur TikTok :
-// 1. « Envoyer à » : la photo de mes amis ; un toucher leur envoie le live (notification + bandeau dans l'app)
-// 2. les réseaux : Facebook, WhatsApp, Messenger, SMS, copier le lien, « Plus » (toutes les applis du téléphone)
+// 1. « Envoyer à » : la photo de mes amis, d'abord ceux à qui je parle d'habitude ; un toucher leur envoie le live (notification + bandeau dans l'app)
+// 2. le partage du téléphone (toutes ses applis), puis des raccourcis : WhatsApp, Facebook, Messenger, SMS
 // 3. en bas, une ligne de petits boutons : signaler le live, bloquer l'hôte (pas dans mon propre live)
 
 const LINK = 'https://zembo-claude.web.app';
@@ -38,7 +39,10 @@ export function LiveShareSheet({
   const insets = useSafeAreaInsets();
   const me = auth.currentUser?.uid ?? null;
   const mine = hostUid === me;
-  const { list, loading } = useFriendList(open);
+  const { list: friends, loading } = useFriendList(open);
+  const chats = useChatList(open ? me : null);
+  // mes conversations récentes en tête, puis mes autres amis
+  const list = useMemo(() => [...new Set([...(chats ?? []).map((c) => c.with), ...friends])].filter((u) => u !== me && u !== hostUid), [chats, friends, me, hostUid]);
   const safety = useSafety();
   const [sent, setSent] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -81,7 +85,7 @@ export function LiveShareSheet({
           {loading ? (
             <Text style={styles.empty}>…</Text>
           ) : list.length === 0 ? (
-            <Text style={styles.empty}>Abonne-toi à des membres pour leur envoyer tes lives.</Text>
+            <Text style={styles.empty}>Tes amis apparaîtront ici dès que tu leur auras écrit ou que tu les suivras.</Text>
           ) : !room ? (
             <Text style={styles.empty}>Tu pourras l’envoyer à tes amis dès que le live sera en direct.</Text>
           ) : (
@@ -92,15 +96,17 @@ export function LiveShareSheet({
             </ScrollView>
           )}
 
-          {/* 2. les réseaux sociaux */}
+          {/* 2. le partage du téléphone, et les raccourcis */}
           <View style={styles.sep} />
+          <Pressable onPress={more} style={({ pressed }) => [styles.native, { backgroundColor: gold }, pressed && { opacity: 0.8 }]} accessibilityRole="button">
+            <Ionicons name="share-outline" size={20} color="#1a1300" />
+            <Text style={styles.nativeText}>Partager avec mon téléphone</Text>
+          </Pressable>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
             <Option icon="logo-facebook" tint="#1877F2" label="Facebook" onPress={() => openApp(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(LINK)}&quote=${encodeURIComponent(message)}`)} />
             <Option icon="logo-whatsapp" tint="#25D366" label="WhatsApp" onPress={() => openApp(`whatsapp://send?text=${encodeURIComponent(message)}`)} />
             <Option icon="chatbubbles" tint="#A033FF" label="Messenger" onPress={() => openApp(`fb-messenger://share?link=${encodeURIComponent(LINK)}`)} />
             <Option icon="chatbubble-ellipses" tint="#34C759" label="SMS" onPress={() => openApp(`sms:&body=${encodeURIComponent(message)}`)} />
-            <Option icon="link" tint="#5AC8FA" label="Copier le lien" onPress={more} />
-            <Option icon="share-outline" tint="#8E8E93" label="Plus" onPress={more} />
           </ScrollView>
 
           {/* 3. petits boutons : signaler, bloquer */}
@@ -189,7 +195,8 @@ const styles = StyleSheet.create({
   check: { position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   friendName: { color: colors.text, fontSize: 11.5, fontWeight: '700', marginTop: 5 },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: 12 },
-  row: { flexDirection: 'row', justifyContent: 'space-between' },
+  native: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: 24, marginBottom: 14 },
+  nativeText: { color: '#1a1300', fontSize: 15, fontWeight: '900' },
   option: { width: 74, alignItems: 'center' },
   smallRow: { flexDirection: 'row', gap: 12 },
   smallIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },

@@ -5,27 +5,23 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 
-export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions';
+export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions' | 'million' | 'live';
 
-type Option = { id: LoungeKind; title: string; desc: string; image: number };
+type Option = { id: LoungeKind; title: string; desc: string; /** photo de la carte ; sans photo, la carte est dessinée (Lancer un live) */ image?: number; /** photo large à deux personnes : chaque moitié est recadrée sur un visage */ duo?: [string, string] };
 
-// 3 cartes en haut, 2 plus grandes en bas
-const TOP: Option[] = [
+// Le menu, volontairement court : le live normal et la Table, puis les trois jeux.
+const LIVES: Option[] = [
+  { id: 'live', title: 'Lancer un live', desc: 'Passe en direct et fais monter du monde avec toi.' },
   { id: 'table', title: 'Zembo Table', desc: 'Un live autour d’une table de 2 à 8 personnes.', image: require('../../assets/create/table.jpg') },
-  { id: 'talk', title: 'Talk Show', desc: 'Mic d’Or Thérapie ou Micro Ouvert.', image: require('../../assets/create/talk.jpg') },
-  { id: 'game', title: 'Lettres d’Or', desc: 'Le jeu des lettres et des chiffres en live, 4 joueurs sur scène.', image: require('../../assets/create/lettres.jpg') },
 ];
-const BOTTOM: Option[] = [
-  { id: 'motdor', title: 'Mot d’Or', desc: 'Trouve le mot caché en 6 essais, de 4 à 9 lettres. Le champion reste sur scène.', image: require('../../assets/create/motdor.jpg') },
-  { id: 'world', title: 'Zembo Meet', desc: 'Rencontre des gens du monde entier. Le monde est à un Hello.', image: require('../../assets/create/world.jpg') },
+const GAMES: Option[] = [
+  { id: 'game', title: 'Lettres d’Or', desc: 'Le jeu des lettres et des chiffres, 4 joueurs sur scène.', image: require('../../assets/create/lettres.jpg') },
+  { id: 'motdor', title: 'Mot d’Or', desc: 'Trouve le mot caché en 6 essais, de 4 à 9 lettres.', image: require('../../assets/create/motdor.jpg') },
+  { id: 'champions', title: 'Défi des Champions', desc: 'Quiz télé : 4 candidats, un buzzer.', image: require('../../assets/create/champions.jpg'), duo: ['18%', '84%'] },
 ];
-
-const CHAMPIONS: Option = {
-  id: 'champions',
-  title: 'Le Défi des Champions',
-  desc: 'Quiz télé en live : 4 candidats, un buzzer, et Yves ou Deena, ton animateur IA.',
-  image: require('../../assets/create/champions.jpg'),
-};
+// Cachés pour l'instant (décision de Madina, décembre 2026), à rajouter plus tard dans des bulles :
+// Zembo Meet ('world'), Le Million d'Or ('million'), Talk Show ('talk' : Mic d'Or Thérapie, Micro Ouvert, Karaoké Live).
+// Leurs écrans restent branchés dans App.tsx : il suffit de remettre une entrée ici.
 
 // Menu du bouton « + » : choisir le type de live à lancer
 export function CreateSheet({
@@ -57,23 +53,17 @@ export function CreateSheet({
           <PublishButton icon="videocam" label="Vidéo" sub="60 s max" onPress={() => onPublish('video')} />
           <PublishButton icon="image" label="Photo" sub="Galerie ou caméra" onPress={() => onPublish('photo')} />
         </View>
-        <Text style={styles.section}>LANCER UN LIVE</Text>
+        <Text style={styles.section}>EN DIRECT</Text>
         <View style={styles.row}>
-          {TOP.map((o) => (
+          {LIVES.map((o) => (
+            <Card key={o.id} o={o} w={bigW} imageH={bigW * 0.72} onPress={() => onPick(o.id)} />
+          ))}
+        </View>
+        <Text style={styles.section}>JEUX EN LIVE</Text>
+        <View style={styles.row}>
+          {GAMES.map((o) => (
             <Card key={o.id} o={o} w={smallW} imageH={smallW * 0.82} small onPress={() => onPick(o.id)} />
           ))}
-        </View>
-        <View style={[styles.row, { marginTop: 10 }]}>
-          {BOTTOM.map((o) => (
-            <Card key={o.id} o={o} w={bigW} imageH={bigW * 0.62} onPress={() => onPick(o.id)} />
-          ))}
-        </View>
-        {/* nouveau : l'émission de quiz présentée par un animateur IA */}
-        <View style={{ marginTop: 10 }}>
-          <Card o={CHAMPIONS} w={inner} imageH={inner * 0.36} onPress={() => onPick('champions')} />
-          <View style={styles.newBadge}>
-            <Text style={styles.newText}>NOUVEAU</Text>
-          </View>
         </View>
       </View>
     </Modal>
@@ -98,15 +88,42 @@ function PublishButton({ icon, label, sub, onPress }: { icon: keyof typeof Ionic
   );
 }
 
+/** La carte « Lancer un live », dessinée : une caméra dorée et la pastille LIVE */
+function LiveArt() {
+  return (
+    <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+      <LinearGradient colors={['#7A1532', '#3A0E3F', '#16141E']} style={StyleSheet.absoluteFill} />
+      <View style={styles.liveRing}>
+        <LinearGradient colors={['#F6DF94', '#E9B949', '#B8862B']} style={styles.liveCam}>
+          <Ionicons name="videocam" size={30} color="#1A1408" />
+        </LinearGradient>
+      </View>
+      <View style={styles.livePill}>
+        <Text style={styles.livePillText}>LIVE</Text>
+      </View>
+    </View>
+  );
+}
+
 function Card({ o, w, imageH, small, onPress }: { o: Option; w: number; imageH: number; small?: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.card, { width: w }, pressed && { transform: [{ scale: 0.97 }], opacity: 0.9 }]}>
       <View style={{ height: imageH }}>
-        <Image source={o.image} style={StyleSheet.absoluteFill} contentFit="cover" />
+        {o.image && o.duo ? (
+          <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+            {o.duo.map((left) => (
+              <Image key={left} source={o.image} style={{ flex: 1 }} contentFit="cover" contentPosition={{ left: left as `${number}%`, top: 0 }} />
+            ))}
+          </View>
+        ) : o.image ? (
+          <Image source={o.image} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : (
+          <LiveArt />
+        )}
         <LinearGradient colors={['transparent', 'rgba(22,20,30,0.95)']} locations={[0.55, 1]} style={StyleSheet.absoluteFill} />
       </View>
       <View style={[styles.text, small && { paddingHorizontal: 6 }]}>
-        <Text style={[styles.cardTitle, small && { fontSize: 15 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <Text style={[styles.cardTitle, small && { fontSize: 15 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}>
           {o.title}
         </Text>
         <Text style={[styles.cardDesc, small && { fontSize: 11 }]} numberOfLines={small ? 4 : 3}>
@@ -149,7 +166,9 @@ const styles = StyleSheet.create({
   },
   text: { alignItems: 'center', paddingHorizontal: 10, paddingBottom: 12, marginTop: -6 },
   cardTitle: { color: '#fff', fontSize: 19, fontWeight: '900', textAlign: 'center' },
-  newBadge: { position: 'absolute', top: 10, left: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: '#FF2D55' },
-  newText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  liveRing: { width: 78, height: 78, borderRadius: 39, borderWidth: 2, borderColor: 'rgba(246,223,148,0.45)', alignItems: 'center', justifyContent: 'center', marginTop: -12 },
+  liveCam: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center' },
+  livePill: { position: 'absolute', top: 10, left: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: '#FF2D55' },
+  livePillText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
   cardDesc: { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, textAlign: 'center', marginTop: 4, lineHeight: 16 },
 });

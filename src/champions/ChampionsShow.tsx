@@ -9,6 +9,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -35,13 +36,16 @@ import {
   DEFAULT_RULES as LIVE_RULES,
   HOST_GONE_MS,
   sendLiveMessage,
+  setLiveComments,
   useHostOnAir,
   useHostSilence,
   useLiveChatFeed,
   useOnAirLive,
   useWatching,
+  type CommentsMode,
   type OnAirLive,
 } from '../live/onair';
+import { useChatAccess } from '../live/chatAccess';
 import { LiveShareSheet } from '../live/LiveShareSheet';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
@@ -49,18 +53,26 @@ import { useStage } from '../live/stage';
 import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mood } from './engine';
 import { HOSTS, MOOD_OF, lineFor, type HostEvent } from './hosts';
 import { useBuzzButton } from './buzz';
-import { GOLD, HostCaption, StudioBackdrop } from './Studio';
+import { useNarrator, type Speech } from './narrator';
+import { useSendSeatInvites } from '../games/GameSetup';
+import { useSpokenAnswers } from './listen';
+import { GOLD, HostCaption, StudioBackdrop, studioFraming } from './Studio';
 import type { ChampStart } from './ChampionsSetup';
-import { answerKey, lockedNow, openBuzzKey, speaker, type Match, type Reign } from './v2/match';
-import { serieCurrent, serieLeft } from './v2/serie';
-import { CATEGORY_LABEL, serieTheme } from './v2/content';
+import { answerKey, clockOf, lockedNow, openBuzzKey, speaker, type Match, type Reign } from './v2/match';
+import { serieCurrent, serieLeft, seriePicker, serieThemeOf } from './v2/serie';
+import { CATEGORY_LABEL } from './v2/content';
+import type { Category } from './questionBank';
 import { useHostMatch } from './v2/useHostMatch';
 import type { Vars } from './v2/narration';
 import { frame, layoutBuzz, layoutDuel, layoutSerie, type Rect } from './v2/ui/layouts';
 import { Tile } from './v2/ui/Tile';
-import { BuzzBox, boxHeight } from './v2/ui/BuzzBox';
-import { SerieQuestion, SeriesRow, TimerRing } from './v2/ui/SeriePanel';
-import { DefinitionPanel, DuelBuzz, Podium, VersusMark } from './v2/ui/DuelPanel';
+import { boxHeight } from './v2/ui/BuzzBox';
+import { Buzzer, type BuzzerState } from './v2/ui/Buzzer';
+import { WallQuestion, buzzSecs } from './v2/ui/WallQuestion';
+import { HeardBubble, NarratorPill, TimerBubble } from './v2/ui/Narrator';
+import { SerieQuestion, SeriesRow, ThemePick, TimerRing } from './v2/ui/SeriePanel';
+import { ELIMINATION, EliminationScene } from './v2/ui/Elimination';
+import { DefinitionBox, DuelBuzz, HandBar, ScorePop, ZoneCases } from './v2/ui/DuelPanel';
 import { ChampionOverlay, Lobby, RoundBar, RoundEndPanel, RoundIntro } from './v2/ui/Overlays';
 
 // Le Défi des Champions en direct — trois manches : Le Grand Buzz, La Série d'Or, Le Face-à-face.
@@ -80,8 +92,16 @@ type Remote = {
   title: string;
   gifts: boolean;
   queue: boolean;
+  /** Face-à-face : commentaires masqués aux finalistes pendant une définition */
+  hideFinal?: boolean;
+  /** l'hôte joue : les réponses sont tapées et vérifiées par l'app (il ne doit pas voir les réponses) */
+  hostPlays?: boolean;
+  /** heure de départ automatique de la partie (les 4 places sont prises) */
+  startsAt?: number;
   seats: number;
   line: Line | null;
+  /** la voix du narrateur : les dernières répliques à dire */
+  speech?: Speech[];
   hostMuted: boolean;
   names: Record<string, string>;
   buzzKey: string | null;
@@ -111,6 +131,11 @@ export function ChampionsShow({ start, follow, onClose }: { start: ChampStart | 
       <SafeAreaProvider>{open && <Stage start={start} follow={follow ?? null} onClose={onClose} />}</SafeAreaProvider>
     </Modal>
   );
+}
+
+/** La partie elle-même, sans fenêtre autour (le formulaire de départ l'affiche à sa place, sans repasser par l'accueil) */
+export function ChampionsStage({ start, onClose }: { start: ChampStart; onClose: () => void }) {
+  return <Stage start={start} follow={null} onClose={onClose} />;
 }
 
 /** Une horloge qui avance (chronomètres, lecture mot à mot) */
@@ -144,9 +169,57 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const room = isHost ? liveRoom : ended ? null : follow!.room;
   useWatching(follow && !ended ? follow.room : null);
 
+  // réglages que l'hôte change pendant le live (régie) : commentaires, cadeaux, places ouvertes aux spectateurs
+  const [commentsMode, setCommentsMode] = useState<CommentsMode>(cfg.comments);
+  const [giftsOn, setGiftsOn] = useState(cfg.gifts);
+  const [seatsOpen, setSeatsOpen] = useState(cfg.queue);
+  // anti-triche : les deux finalistes ne voient pas les commentaires pendant une définition
+  const [hideFinal, setHideFinal] = useState(true);
+  useEffect(() => {
+    if (liveRoom) void setLiveComments(liveRoom, commentsMode).catch(() => {});
+  }, [liveRoom, commentsMode]);
   const friends = useFriendList(isHost && cfg.visibility === 'amis');
   const invited = useMemo(() => friends.list.filter((u) => friends.friends.has(u)).slice(0, 20), [friends.list, friends.friends]);
-  const st = useStage(room, { host: isHost, slots: 4, pseudo, seating: isHost ? { friends: cfg.visibility === 'amis', invited } : undefined });
+  const st = useStage(room, {
+    host: isHost,
+    slots: 4,
+    pseudo,
+    seating: isHost ? { friends: cfg.visibility === 'amis', invited } : undefined,
+    open: isHost ? seatsOpen : undefined,
+  });
+  // façon de jouer choisie au départ (Duo, Entre amis, Tournoi) : les amis choisis reçoivent une invitation ;
+  // l'hôte prend la première place, et en Duo deux candidats virtuels s'installent aux places 3 et 4
+  useSendSeatInvites(liveRoom, start?.seatPlan ?? [], isHost && !demo && !!liveRoom);
+  // (on réessaie quelques fois tant qu'il n'est pas assis : la scène vient d'être ouverte, l'écriture peut arriver trop tôt)
+  const seatedAtStart = useRef(false);
+  const seatTries = useRef(0);
+  const [seatTick, setSeatTick] = useState(0);
+  const placeAt = st.placeAt;
+  const stageKey = st.stage.join(',');
+  useEffect(() => {
+    if (!isHost || demo || !liveRoom || !st.ready || seatedAtStart.current || !start?.play) return;
+    const people = [
+      ...(start.hostPlays ? [{ slot: 0, uid: me, pseudo: pseudo || 'Hôte' }] : []),
+      ...DEMO_BOTS.slice(0, start.autoBots ?? 0).map((b, i) => ({ slot: 2 + i, uid: b.id, pseudo: b.name })),
+    ].filter((x) => !st.stage.includes(x.uid));
+    if (!people.length || seatTries.current >= 6) {
+      seatedAtStart.current = true;
+      return;
+    }
+    const t = setTimeout(
+      () => {
+        seatTries.current += 1;
+        void placeAt(people)
+          .catch((e) => {
+            if (__DEV__) console.log('[scène] place refusée', String(e));
+          })
+          .finally(() => setSeatTick((n) => n + 1));
+      },
+      seatTries.current ? 1200 : 0,
+    );
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, demo, liveRoom, st.ready, stageKey, seatTick, start, me, pseudo]);
 
   // ── état publié par l'hôte (candidats et spectateurs) ──
   const remote = useGameState<Remote>(follow && !ended ? follow.room : null);
@@ -178,21 +251,52 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const [hostMuted, setHostMuted] = useState(false);
   const hostCmd = useRef<(c: HostCmd) => void>(() => {});
   const host: HostId = isHost ? cfg.host : (remote?.host ?? 'yves');
-  const cue = useMemo(
-    () => ({
-      say: (ev: HostEvent, vars: Vars = {}) => {
+  // la voix du narrateur : les dernières répliques à dire (publiées avec la partie, jouées sur chaque téléphone)
+  const [speech, setSpeech] = useState<Speech[]>([]);
+  const speechSeq = useRef(0);
+  // la partie attend le narrateur : dernière réplique demandée, et où en est sa voix (branché plus bas)
+  const askedSeq = useRef(0);
+  const voiceSettled = useRef<() => number>(() => 0);
+  const lineTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => lineTimers.current.forEach(clearTimeout), []);
+  const cue = useMemo(() => {
+    const speak = (text: string, cut = false, extra: Pick<Speech, 'startAt' | 'wps' | 'read'> = {}) => {
+      const seq = ++speechSeq.current;
+      if (text) askedSeq.current = seq;
+      setSpeech((list) => [...list.slice(-7), { seq, text, at: Date.now(), ...(cut ? { cut: true } : {}), ...extra }]);
+    };
+    return {
+      say: (ev: HostEvent, vars: Vars = {}, delay = 0) => {
         const text = lineFor(cfg.host, ev, vars);
-        setLine({ text, mood: MOOD_OF[ev], at: Date.now() });
-        hostCmd.current(sayCmd(text, MOOD_OF[ev]));
+        // « Question ! » n'est pas dit : la voix lit directement la question, en même temps que le texte à l'écran
+        if (ev !== 'question') speak(text);
+        // le sous-titre d'une deuxième phrase s'affiche un peu après (la voix, elle, enchaîne dans l'ordre)
+        const show = () => {
+          setLine({ text, mood: MOOD_OF[ev], at: Date.now() });
+          hostCmd.current(sayCmd(text, MOOD_OF[ev]));
+        };
+        if (delay) lineTimers.current.push(setTimeout(show, delay));
+        else show();
       },
-      read: (text: string) => hostCmd.current({ type: 'read', text }),
-      stop: (seat: number | null) => hostCmd.current({ type: 'stop', seat: seat ?? undefined }),
-    }),
-    [cfg.host],
-  );
+      read: (text: string, at?: number, wps?: number) => {
+        speak(text, false, { read: true, ...(at ? { startAt: at } : {}), ...(wps ? { wps } : {}) });
+        hostCmd.current({ type: 'read', text });
+      },
+      // buzz : la voix se tait net
+      stop: (seat: number | null) => {
+        lineTimers.current.forEach(clearTimeout);
+        lineTimers.current = [];
+        speak('', true);
+        hostCmd.current({ type: 'stop', seat: seat ?? undefined });
+      },
+    };
+  }, [cfg.host]);
 
   // ── la partie (côté hôte) ──
   const [reign, setReign] = useState<Reign | null>(null);
+  // l'hôte assis sur scène joue comme les autres ; départ automatique quand les 4 places sont prises
+  const hostSeated = isHost && !demo && st.stage.includes(me);
+  const [autoAt, setAutoAt] = useState(0);
   const names = useMemo(() => Object.fromEntries(cands.map((c) => [c.id, c.name])), [cands]);
   const g = useHostMatch({
     active: isHost,
@@ -203,36 +307,63 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     // démo : les 3 candidats virtuels ; live : ceux que l'hôte a fait monter
     bots: (demo ? DEMO_BOTS : DEMO_BOTS.filter((b) => st.stage.includes(b.id))).map((b) => ({ id: b.id, skill: Math.min(1, b.skill * 0.85) })),
     onStage: st.stage.filter(Boolean) as string[],
+    // l'hôte qui joue ne tranche pas les réponses « presque » justes (il est candidat)
+    autoJudge: hostSeated,
     nameOf,
     cue,
-    extra: { host: cfg.host, title: cfg.title, gifts: cfg.gifts, queue: cfg.queue, seats: 4, line, hostMuted, names },
+    // tant que le narrateur n'a pas fini sa phrase (ou commencé à lire la question), la partie attend
+    busy: () => askedSeq.current > voiceSettled.current(),
+    speechSeq: speech.length ? speech[speech.length - 1].seq : 0,
+    extra: { host: cfg.host, title: cfg.title, gifts: giftsOn, queue: seatsOpen, hideFinal, hostPlays: hostSeated, startsAt: autoAt, seats: 4, line, speech, hostMuted, names },
   });
   const m: Match | null = isHost ? g.m : (remote?.m ?? null);
   const shownLine = isHost ? line : (remote?.line ?? null);
   const muteAi = isHost ? hostMuted : !!remote?.hostMuted;
-  const gifts = isHost ? cfg.gifts : (remote?.gifts ?? true);
-  const queueOn = isHost ? cfg.queue : (remote?.queue ?? true);
+  // la voix du narrateur (sans avatar) ; coupée quand l'hôte coupe l'animateur
+  // ailleurs que chez l'hôte : la lecture d'une question part quand son texte part (null : la partie attend encore)
+  const mRef = useRef<Match | null>(null);
+  mRef.current = m;
+  const readGate = useCallback(() => {
+    const x = mRef.current;
+    if (!x) return 0;
+    if (x.hold || x.paused) return null;
+    return x.play?.kind === 'buzz' && x.play.phase === 'reading' ? x.play.readAt : 0;
+  }, []);
+  const narrator = useNarrator(isHost ? speech : remote?.speech, host, muteAi, () => (isHost ? 0 : skew.current), isHost ? undefined : readGate);
+  voiceSettled.current = narrator.settled;
+  const narrating = narrator.speaking;
+  const gifts = isHost ? giftsOn : (remote?.gifts ?? true);
+  const queueOn = isHost ? seatsOpen : st.open;
+  // qui peut écrire dans le chat (réglé par l'hôte dans la régie)
+  const chatAccess = useChatAccess(followAir, isHost);
   const playing = !!m && (m.stage === 'play' || m.stage === 'tiebreak');
   const now = useNow(!!m && m.stage !== 'champion', 150);
   const hostNow = isHost ? now : now - skew.current;
+  // l'heure du jeu : elle s'arrête pendant une pause, et pendant que le narrateur parle
+  const clock = m ? clockOf(m, hostNow) : hostNow;
 
-  // les éliminés redescendent parmi les spectateurs (live)
+  // les éliminés redescendent parmi les spectateurs (live) ; après la Série d'Or, une fois sa vidéo tombée
   const removed = useRef(new Set<string>());
+  const stRef = useRef(st);
+  stRef.current = st;
   useEffect(() => {
     if (!isHost || !liveRoom || !m) return;
+    const wait = m.stage === 'roundEnd' && m.round === 2 ? ELIMINATION.removeAfter : 0;
     for (const uid of m.justOut) {
       if (removed.current.has(`${m.game}-${uid}`)) continue;
       removed.current.add(`${m.game}-${uid}`);
-      void st.remove(uid).catch(() => {});
+      setTimeout(() => void stRef.current.remove(uid).catch(() => {}), wait);
     }
-  }, [isHost, liveRoom, m, st]);
+  }, [isHost, liveRoom, m]);
 
   // ── buzzer et réponses du candidat (moi) ──
-  const onStageMe = !!follow && st.stage.includes(me);
+  // l'hôte peut s'asseoir et jouer comme les autres candidats
+  const onStageMe = !demo && st.stage.includes(me);
+  const hostPlays = isHost && onStageMe;
   const amPlayer = !!m?.players.includes(me);
   const buzzKeyNow = m ? (isHost ? openBuzzKey(m) : (remote?.buzzKey ?? null)) : null;
   const lockedList = m ? (isHost ? lockedNow(m) : (remote?.locked ?? [])) : [];
-  const buzzBtn = useBuzzButton(follow && !ended ? follow.room : null, buzzKeyNow, me);
+  const buzzBtn = useBuzzButton(room, buzzKeyNow, me);
   const canBuzz = !!m && amPlayer && !m.paused && !!buzzKeyNow && !lockedList.includes(me) && (demo || buzzBtn.canPress);
   const pressBuzz = async () => {
     if (!canBuzz) return;
@@ -245,13 +376,42 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const send = (move: Record<string, unknown>) => {
     if (follow && m) void sendMove(follow.room, { seq: ++seq.current, key: answerKey(m), ...move });
   };
-  const answerChoice = (c: string) => (demo ? g.answerChoice(me, c) : send({ choice: c }));
+  // l'hôte (démo, ou hôte qui joue) fait tourner la partie sur son téléphone : ses réponses y vont directement
+  const answerChoice = (c: string) => (isHost ? g.answerChoice(me, c) : send({ choice: c }));
   const answerText = (t: string) => {
     if (!t.trim()) return;
-    if (demo) g.answerText(me, t);
+    if (isHost) g.answerText(me, t);
     else send({ text: t.slice(0, 80) });
   };
-  const passMe = () => (demo ? g.pass(me) : send({ pass: true }));
+  const pickTheme = (c: Category) => (isHost ? g.choose(me, c) : send({ pick: c }));
+  const chooseHand = (take: boolean) => (isHost ? g.chooseHand(me, take) : send({ hand: take ? 'take' : 'leave' }));
+  /** L'hôte touche une place libre : il s'assoit pour jouer, ou fait monter un candidat virtuel */
+  const hostSeat = (slot?: number) => {
+    const bots = () => setDeck(true);
+    if (onStageMe) return bots();
+    Alert.alert('Place libre', 'Tu veux jouer ? Ta caméra et ton micro seront visibles par tout le live.', [
+      { text: 'M’asseoir et jouer', onPress: () => void st.accept(me, pseudo || 'Hôte', { slot }).catch(() => {}) },
+      { text: 'Faire monter un candidat virtuel', onPress: bots },
+      { text: 'Annuler', style: 'cancel' },
+    ]);
+  };
+  /** Monter sur scène : une place libre si l'hôte les a ouvertes (avant la partie), sinon une demande à l'hôte */
+  const joinStage = (slot?: number) => {
+    if (isHost || onStageMe) return;
+    const free = !m && st.open && st.stage.some((x) => !x) && st.canRequest;
+    if (!free) return void (st.role === 'requested' ? st.cancelRequest() : st.request(pseudo)).catch(() => {});
+    Alert.alert('Monter sur scène ?', 'Tu joues la prochaine partie. Ta caméra et ton micro seront visibles par tout le live.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Monter',
+        onPress: () =>
+          void st
+            .sit(pseudo, slot)
+            .then((ok) => !ok && Alert.alert('Place prise', 'Quelqu’un a été plus rapide. Essaie une autre place libre.'))
+            .catch(() => Alert.alert('Impossible de monter', 'Réessaie dans un instant.')),
+      },
+    ]);
+  };
   const [myAnswer, setMyAnswer] = useState('');
   const turnKey = m ? answerKey(m) : '';
   useEffect(() => setMyAnswer(''), [turnKey]);
@@ -261,10 +421,27 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     const ids = cands.slice(0, 4).map((c) => c.id);
     // le champion en titre garde sa place
     if (reign && !ids.includes(reign.uid) && cands.some((c) => c.id === reign.uid)) ids.splice(0, 1, reign.uid);
-    if (ids.length < 2) return Alert.alert('Pas assez de candidats', 'Il faut au moins 2 candidats sur scène pour lancer la partie.');
+    // une partie se joue toujours à 4, à partir de la manche 1
+    if (ids.length < 4)
+      return Alert.alert(
+        'Il faut 4 joueurs',
+        `${ids.length}/4 sur scène. Attends d’autres joueurs, ou fais monter un candidat virtuel depuis la régie pour compléter.`,
+      );
     hostCmd.current({ type: 'enter' });
     g.start(ids, reign && ids.includes(reign.uid) ? reign : null);
   };
+  // les 4 places sont prises : la partie démarre toute seule après un court compte à rebours
+  const startRef = useRef(startGame);
+  startRef.current = startGame;
+  const full = isHost && !demo && !m && cands.length >= 4;
+  useEffect(() => setAutoAt(full ? Date.now() + 5000 : 0), [full]);
+  useEffect(() => {
+    if (!autoAt) return;
+    const t = setTimeout(() => startRef.current(), Math.max(0, autoAt - Date.now()));
+    return () => clearTimeout(t);
+  }, [autoAt]);
+  const lobbyNow = useNow(!m, 250);
+  const startsIn = (at: number) => (at ? Math.max(0, Math.ceil((at - lobbyNow) / 1000)) : 0);
   const newGame = () => {
     if (m?.champion) setReign({ uid: m.champion, streak: m.streak });
     g.reset();
@@ -275,7 +452,8 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       { text: 'Annuler', style: 'cancel' },
       { text: 'Terminer', onPress: g.end },
     ]);
-  const leave = () => (isHost && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
+  // (démo : on laisse la régie se fermer d'abord ; deux fenêtres fermées au même instant laissent un écran noir sur iPhone)
+  const leave = () => (isHost && liveRoom ? confirmEndLive(() => setHostEnded(true)) : void setTimeout(onClose, 450));
   useEffect(() => {
     if (hostEnded) onClose();
   }, [hostEnded, onClose]);
@@ -286,7 +464,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     title: cfg.title,
     pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
-    config: { description: cfg.description, comments: cfg.comments, rules: LIVE_RULES },
+    config: { description: '', comments: cfg.comments, rules: LIVE_RULES },
   });
   useEffect(() => {
     if (onAir.stopped) onClose();
@@ -297,7 +475,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     publish: isHost || onStageMe,
     camera: onStageMe,
     // pendant le jeu, seul le candidat qui a la parole (ou qui joue sa série) a son micro ouvert
-    mic: isHost ? hostMic : onStageMe && !st.muted.includes(me) && (!playing || talker === me),
+    mic: isHost && !onStageMe ? hostMic : onStageMe && (!isHost || hostMic) && !st.muted.includes(me) && (!playing || talker === me),
     name: pseudo,
   });
   const hostMutedRef = useRef(hostMuted);
@@ -308,6 +486,45 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     };
   });
   const aiStage = demo ? null : media.cameraOf(AVATAR_ID);
+
+  // ── réponses dites à voix haute : l'agent écoute le joueur qui a la parole, le jeu compare à la bonne réponse ──
+  const pl = m?.play ?? null;
+  const listenTarget = (() => {
+    // pendant que le narrateur parle (« Awa ? »), on n'écoute pas : sa voix ne doit pas être prise pour une réponse
+    if (!isHost || demo || !liveRoom || !m || !pl || m.hold || m.paused) return null;
+    // les réponses possibles de la question (la bonne, ses variantes, les propositions) : indices pour la reconnaissance
+    const item = pl.kind === 'duel' ? (pl.def ? g.content.definitionById(pl.def.id) : null) : pl.q ? g.content.questionById(pl.q.id) : null;
+    const hints = item
+      ? [item.answer, ...item.accept, ...(pl.kind === 'buzz' && pl.q?.kind === 'qcm' ? (pl.q.choices ?? []) : [])].filter((t, i, all) => t && all.indexOf(t) === i).slice(0, 10)
+      : [];
+    if ((pl.kind === 'buzz' || pl.kind === 'duel') && pl.phase === 'answer' && pl.floor && !botOf(pl.floor)) {
+      return { u: pl.floor, k: `${m.game}-${pl.kind}-${pl.kind === 'buzz' ? pl.qNo : pl.defNo}-${pl.attempt}-${pl.floor}`, hints };
+    }
+    if (pl.kind === 'serie' && pl.phase === 'running' && pl.q) {
+      const u = serieCurrent(pl);
+      if (u && !botOf(u)) return { u, k: `${m.game}-serie-${pl.turn}-${pl.qNo}`, hints };
+    }
+    return null;
+  })();
+  const spoken = useSpokenAnswers({
+    media,
+    hostLive: isHost && !demo && !!liveRoom && !!m,
+    target: listenTarget,
+    onHeard: (h) => {
+      // la même réponse écrite autrement (« 11 » / « onze ») : une seule bonne suffit
+      if (h.f) for (const a of Array.isArray(h.alt) ? h.alt : []) if (typeof a === 'string') g.answerSpoken(h.u, a, false);
+      g.answerSpoken(h.u, h.t, h.f);
+    },
+  });
+  // sa voix est détectée dans le live : il a commencé à répondre, il garde la parole le temps que la reconnaissance suive
+  const floorTalking = !!listenTarget && pl?.kind !== 'serie' && media.speakers().has(listenTarget.u === me ? 'me' : listenTarget.u);
+  const markSpoke = g.markSpoke;
+  useEffect(() => {
+    if (floorTalking && listenTarget) markSpoke(listenTarget.u);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [floorTalking, listenTarget?.k, markSpoke]);
+  // ce qui vient d'être entendu, affiché quelques secondes pour tout le live
+  const heardNow = spoken.heard && now - spoken.heard.at < 5000 ? spoken.heard : null;
 
   // ── chat, cadeaux, partage ──
   const feed = useLiveChatFeed(room, 20);
@@ -325,6 +542,13 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     return () => clearInterval(t);
   }, [demo, cfg.host]);
   const chat = (demo ? demoChat : feed).slice(-3);
+  const hideFinalNow = isHost ? hideFinal : (remote?.hideFinal ?? true);
+  const chatHidden =
+    hideFinalNow &&
+    (demo || onStageMe) &&
+    m?.play?.kind === 'duel' &&
+    m.play.players.includes(me) &&
+    ['top', 'clue', 'answer', 'handover'].includes(m.play.phase);
   const [draft, setDraft] = useState('');
   const [emoji, setEmoji] = useState(false);
   const sendChat = () => {
@@ -384,6 +608,9 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const p = m?.play ?? null;
   const round = m?.round ?? 1;
   // la disposition suit la manche : en annonce, celle de la manche qui commence ; en bilan, celle qui vient de finir
+  // avant la partie : l'encadré d'attente est posé dans le grand écran du fond, là où s'afficheront les questions
+  const lobbyWall = studioFraming(width, height, { wallTop: layoutBuzz(screen, 4).wallTop }).wall;
+  const lobbyRect = { left: Math.max(8, lobbyWall.left + 4), top: lobbyWall.top + 4, width: Math.min(width - 16, lobbyWall.width - 8), height: lobbyWall.height - 8 };
   const view: 'buzz' | 'serie' | 'duel' = !m
     ? 'buzz'
     : p && (m.stage === 'play' || m.stage === 'tiebreak' || m.stage === 'roundEnd')
@@ -403,16 +630,20 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const onScene = !m ? lobbyIds : m.stage === 'roundEnd' ? [...m.players, ...m.justOut] : m.stage === 'champion' ? [] : m.players;
   const score = (id: string) => (p && (p.kind !== 'buzz' || m?.stage !== 'tiebreak') ? (p.scores[id] ?? 0) : 0);
 
-  const tileFor = (id: string, rect: Rect, extra: Partial<React.ComponentProps<typeof Tile>> = {}) => {
+  const tileFor = (id: string, rect: Rect, extra: Partial<React.ComponentProps<typeof Tile>> = {}) => (
+    <Slot key={id} rect={rect}>
+      {tileEl(id, rect.width, rect.height, extra)}
+    </Slot>
+  );
+  function tileEl(id: string, w: number, h: number, extra: Partial<React.ComponentProps<typeof Tile>> = {}) {
     const c = candOf(id);
     return (
-      <Slot key={id} rect={rect}>
         <Tile
           refFn={(v) => {
             if (v) tiles.current.set(id, v);
           }}
-          width={rect.width}
-          height={rect.height}
+          width={w}
+          height={h}
           name={nameOf(id)}
           uid={c?.bot ? undefined : id}
           photo={c?.photo}
@@ -425,43 +656,70 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           dim={!!m && m.stage === 'roundEnd' && m.justOut.includes(id)}
           {...extra}
         />
-      </Slot>
     );
-  };
+  }
 
-  // ── manche 1 et départages ──
+  // ── manche 1 et départages (maquette du Grand Buzz) : les candidats en haut avec leur buzzer, la question sur le mur ──
   const renderBuzz = () => {
     const ids = onScene;
-    const L = layoutBuzz(screen, Math.max(ids.length, !m ? 4 : ids.length), boxHeight(boxW));
+    const L = layoutBuzz(screen, Math.max(ids.length, 4));
+    const fr = studioFraming(width, height, { wallTop: L.wallTop });
     const b = p?.kind === 'buzz' ? p : null;
+    const buzzerOf = (id: string): BuzzerState => {
+      if (b?.purpose === 'main' && b.qualified.includes(id)) return 'qualified';
+      if (m?.stage === 'tiebreak' && b && !b.players.includes(id)) return 'qualified';
+      if (b && ((b.phase === 'answer' && b.floor === id) || (b.phase === 'reveal' && b.result?.ok && b.result.uid === id))) return 'buzzed';
+      if (b && (b.phase === 'reading' || b.phase === 'answer') && lockedList.includes(id)) return 'locked';
+      return 'open';
+    };
+    const rowTop = Math.min(fr.stageY + 8, L.playBottom - 50);
+    const timerSize = 54;
     return (
       <>
         {ids.map((id, i) =>
           tileFor(id, L.tiles[i], {
             highlight: b?.phase === 'answer' && b.floor === id ? 'floor' : null,
-            badge:
-              b?.phase === 'answer' && b.floor === id
-                ? 'BUZZ !'
-                : b?.purpose === 'main' && b.qualified.includes(id)
-                  ? 'QUALIFIÉ'
-                  : m?.stage === 'tiebreak' && b && !b.players.includes(id)
-                    ? 'QUALIFIÉ'
-                    : null,
             dim:
               (!!b && (b.phase === 'reading' || b.phase === 'answer') && lockedList.includes(id) && !(b.purpose === 'main' && b.qualified.includes(id))) ||
               (m?.stage === 'roundEnd' && m.justOut.includes(id)),
           }),
         )}
+        {ids.map((id, i) => {
+          const r = L.buzzers[i];
+          if (!r) return null;
+          // ton propre buzzer se touche pour buzzer
+          const mine = id === me && amCandidate && amPlayer && playing && !!b && canBuzz;
+          return (
+            <View key={`bz${id}`} style={[styles.abs, { left: r.left, top: r.top, zIndex: 12 }]}>
+              <Buzzer state={b ? buzzerOf(id) : 'open'} width={r.width} height={r.height} onPress={mine ? () => void pressBuzz() : undefined} />
+            </View>
+          );
+        })}
         {!m &&
           Array.from({ length: Math.max(0, 4 - ids.length) }).map((_, i) => (
-            <View key={`e${i}`} style={[styles.empty, L.tiles[ids.length + i]]}>
+            <Pressable
+              key={`e${i}`}
+              // l'hôte ouvre la régie (candidats virtuels) ; un spectateur monte à cette place
+              onPress={() => (isHost ? !demo && hostSeat(nthFree(st.stage, i)) : joinStage(nthFree(st.stage, i)))}
+              style={[styles.empty, L.tiles[ids.length + i]]}
+              accessibilityLabel="Place libre"
+            >
               <Ionicons name="person-add-outline" size={22} color="rgba(243,210,122,0.6)" />
               <Text style={styles.emptyText}>Place libre</Text>
-            </View>
+              {!isHost && queueOn && !onStageMe && <Text style={styles.emptySub}>Touche pour monter</Text>}
+              {isHost && !demo && <Text style={styles.emptySub}>{onStageMe ? 'Faire monter' : 'Touche pour t’asseoir'}</Text>}
+            </Pressable>
           ))}
-        {b && b.q && (
-          <View style={[styles.abs, { left: L.box.left, top: L.box.top, zIndex: 30 }]}>
-            <BuzzBox b={b} width={boxW} now={hostNow} me={me} target={m!.rules.buzz.target} nameOf={nameOf} onChoice={answerChoice} />
+        {b && b.q && <WallQuestion b={b} wall={fr.wall} now={clock} me={me} target={m!.rules.buzz.target} nameOf={nameOf} onChoice={answerChoice} />}
+        {heardNow && (
+          <View style={[styles.abs, styles.heard, { top: fr.wall.top + fr.wall.height - 22 }]} pointerEvents="none">
+            <HeardBubble name={nameOf(heardNow.u)} text={heardNow.t} />
+          </View>
+        )}
+        {m && m.stage !== 'roundIntro' && m.stage !== 'roundEnd' && m.stage !== 'champion' && (
+          <View style={[styles.abs, styles.narrRow, { left: 12, right: 12, top: rowTop, zIndex: 25 }]} pointerEvents="none">
+            <NarratorPill speaking={narrating && !muteAi} width={Math.min(250, width * 0.6)} />
+            {b && b.q && <TimerBubble secs={b.phase === 'reveal' ? '✓' : `${buzzSecs(b, clock)}s`} size={timerSize} urgent={b.phase === 'answer' && buzzSecs(b, clock) <= 3} />}
           </View>
         )}
       </>
@@ -473,70 +731,126 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     const L = layoutSerie(screen);
     const s = p?.kind === 'serie' ? p : null;
     const ids = onScene;
-    const current = s ? (serieCurrent(s) ?? (s.phase === 'done' ? (s.qualified[0] ?? ids[0]) : ids[0])) : ids[0];
+    // fin de la manche : les trois vidéos, les deux finalistes, la chute de l'éliminé
+    if (s && m?.stage === 'roundEnd') {
+      return (
+        <EliminationScene
+          ids={s.order.filter((x) => ids.includes(x))}
+          out={m.justOut}
+          area={{ left: 10, top: f.playTop, width: width - 20, height: f.playBottom - f.playTop }}
+          scoreOf={(id) => s.scores[id] ?? 0}
+          nameOf={nameOf}
+          renderTile={(id, w, h, extra) => tileEl(id, w, h, extra)}
+        />
+      );
+    }
+    // le choix des thèmes (et un instant après, le temps que l'animateur annonce les choix)
+    const picking =
+      !!s && (s.phase === 'pick' || (s.phase === 'ready' && s.turn === 0 && s.offer.length > 1 && clock - (m?.since ?? 0) < m!.rules.pace.picksShown * 1000));
+    const picker = s ? seriePicker(s) : null;
+    const current = s
+      ? picking
+        ? (picker ?? s.pickOrder[s.pickOrder.length - 1] ?? ids[0])
+        : (serieCurrent(s) ?? (s.phase === 'done' ? (s.qualified[0] ?? ids[0]) : ids[0]))
+      : ids[0];
     const others = ids.filter((x) => x !== current);
     const order: [string | undefined, string | undefined, string | undefined] = [others[0], current, others[1]];
-    const theme = m ? CATEGORY_LABEL[serieTheme(m, isHost ? g.content.themes : [])] : '';
-    const themeShown = s?.q ? CATEGORY_LABEL[s.q.category] : isHost ? theme : '';
+    const theme = s ? serieThemeOf(s) : null;
+    const themeOfTile = (id: string) => (s?.picks[id] && s.offer.length > 1 ? CATEGORY_LABEL[s.picks[id]] : null);
     return (
       <>
         {order.map((id, i) =>
-          id ? tileFor(id, L.slots[i], { highlight: i === 1 && s?.phase === 'running' ? 'active' : null, dim: i !== 1 && s?.phase === 'running' }) : null,
+          id
+            ? tileFor(id, L.slots[i], {
+                highlight: (i === 1 && s?.phase === 'running') || (picking && id === picker) ? 'active' : null,
+                dim: i !== 1 && s?.phase === 'running',
+                badge: picking ? themeOfTile(id) : null,
+              })
+            : null,
         )}
-        {s && (
+        {s && picking && (
+          <ThemePick s={s} rect={{ left: 12, top: L.ring.top, width: width - 24 }} now={clock} me={me} nameOf={nameOf} onPick={pickTheme} />
+        )}
+        {s && !picking && (
           <>
-            <TimerRing rect={L.ring} left={serieLeft(s, hostNow)} total={s.seconds * 1000} />
+            <TimerRing rect={L.ring} left={serieLeft(s, clock)} total={s.seconds * 1000} />
             <SeriesRow s={s} rect={L.series} />
-            <SerieQuestion s={s} theme={themeShown || '…'} top={L.theme.top} rect={L.question} nameOf={nameOf} />
+            <SerieQuestion s={s} theme={theme ? CATEGORY_LABEL[theme] : '…'} top={L.theme.top} rect={L.question} nameOf={nameOf} />
           </>
         )}
       </>
     );
   };
 
-  // ── manche 3 ──
+  // ── manche 3 (maquette du Face-à-face) ──
   const renderDuel = () => {
     const L = layoutDuel(screen);
     const d = p?.kind === 'duel' ? p : null;
     const ids = (d ? d.players : onScene).slice(0, 2);
-    const handSide: 0 | 1 | null =
-      d && (d.phase === 'clue' || d.phase === 'answer') ? (ids.indexOf(d.phase === 'answer' && d.floor ? d.floor : d.hand) as 0 | 1) : null;
-    const myHand = !!d && d.phase === 'clue' && d.hand === me && canBuzz;
+    const reading = !!d && (d.phase === 'clue' || d.phase === 'answer' || d.phase === 'handover');
+    // bonne réponse : le score ne change qu'une fois la case arrivée sur lui
+    const won = d?.phase === 'reveal' && d.result?.ok && d.move?.kind === 'win' ? d.move : null;
+    const flying = !!won && hostNow - won.at < 1100;
+    const shownScore = (id: string) => (d ? (d.scores[id] ?? 0) - (flying && won?.to === id ? (d.result?.points ?? 0) : 0) : score(id));
+    const handNow = !d ? null : d.phase === 'answer' ? d.floor : reading ? d.hand : null;
+    const iPlay = amCandidate && !!d && d.players.includes(me);
+    const myHand = !!d && d.phase === 'clue' && d.hand === me && !d.blocked.includes(me) && canBuzz;
+    const handText = !d
+      ? ' '
+      : d.phase === 'choose'
+        ? `${nameOf(d.chooser)} choisit la main`
+        : d.phase === 'top'
+          ? `Main à ${nameOf(d.starter)}`
+          : d.phase === 'answer'
+            ? `${nameOf(d.floor)} répond…`
+            : d.phase === 'reveal' || d.phase === 'done'
+              ? d.result?.ok
+                ? `Bravo ${nameOf(d.result.uid)} !`
+                : 'Personne n’a trouvé'
+              : iPlay
+                ? d.blocked.includes(me)
+                  ? 'Bloqué pour cette définition'
+                  : handNow === me
+                    ? 'À toi de jouer !'
+                    : 'Main à l’adversaire'
+                : `Main à ${nameOf(handNow)}`;
+    const winSide = won ? (d!.players.indexOf(won.to) === 1 ? 1 : 0) : 0;
     return (
       <>
-        {ids.map((id, i) => (
-          <React.Fragment key={id}>
-            <Podium rect={L.tiles[i]} side={i as 0 | 1} lit={handSide === i} />
-            {tileFor(id, L.tiles[i], {
-              frame: i === 0 ? 'blue' : 'red',
-              highlight: d?.phase === 'answer' && d.floor === id ? 'floor' : handSide === i ? 'hand' : null,
-              badge: d?.phase === 'answer' && d.floor === id ? 'BUZZ !' : null,
-            })}
-          </React.Fragment>
-        ))}
-        <VersusMark rect={L.vs} handSide={handSide} />
-        {d && d.def && <DefinitionPanel d={d} rect={L.panel} now={hostNow} points={m!.rules.duel.points} handSide={handSide} />}
-        {d && (
-          <DuelBuzz
-            rect={L.buzz}
-            active={myHand}
-            onPress={() => void pressBuzz()}
-            label={
-              d.phase === 'clue'
-                ? d.hand === me
-                  ? 'Tu as la main !'
-                  : `La main est à ${nameOf(d.hand)}`
-                : d.phase === 'answer'
-                  ? `${nameOf(d.floor)} répond…`
-                  : ' '
-            }
+        {ids.map((id, i) =>
+          tileFor(id, L.tiles[i], {
+            frame: 'gold',
+            score: shownScore(id),
+            highlight: d?.phase === 'answer' && d.floor === id ? 'floor' : handNow === id ? 'hand' : null,
+            badge: d?.phase === 'answer' && d.floor === id ? 'BUZZ !' : null,
+            note: d && reading && d.blocked.includes(id) ? 'Bloqué pour cette définition' : null,
+          }),
+        )}
+        {d && <ZoneCases d={d} rules={m!.rules.duel} tiles={L.tiles} area={L.cases} now={clock} />}
+        {won && d?.result?.points && (
+          <ScorePop
+            key={won.at}
+            x={L.tiles[winSide].left + L.tiles[winSide].width / 2}
+            y={L.tiles[winSide].top + L.tiles[winSide].height - 20}
+            points={d.result.points}
+            at={won.at}
           />
+        )}
+        {d && <DefinitionBox d={d} rules={m!.rules.duel} rect={L.panel} now={clock} me={amCandidate ? me : ''} nameOf={nameOf} onChoose={chooseHand} />}
+        {iPlay ? (
+          <>
+            <HandBar rect={L.hand} text={handText} lit={myHand} />
+            <DuelBuzz rect={L.buzz} active={myHand} onPress={() => void pressBuzz()} />
+          </>
+        ) : (
+          d && <HandBar rect={L.handWide} text={handText} lit={false} />
         )}
       </>
     );
   };
 
-  // ── ce que je dois faire (réponse tapée, « Je passe ») ──
+  // ── ce que je dois faire (réponse tapée) ──
+  const typedOnly = isHost ? hostPlays : !!remote?.hostPlays;
   const myTurnText =
     amCandidate &&
     !!p &&
@@ -545,9 +859,11 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       (p.kind === 'buzz' && p.phase === 'answer' && p.floor === me && p.q?.kind === 'oral') ||
       (p.kind === 'duel' && p.phase === 'answer' && p.floor === me));
   // l'hôte arbitre les réponses orales (en attendant la reconnaissance vocale de l'étape 4)
+  // (pas quand l'hôte joue : il verrait les réponses ; les réponses sont alors tapées et vérifiées par l'app)
   const hostJudges =
     isHost &&
     !demo &&
+    !hostPlays &&
     !!p &&
     playing &&
     ((p.kind === 'serie' && p.phase === 'running') ||
@@ -559,25 +875,22 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     if (p.kind === 'buzz') return p.q ? g.content.questionById(p.q.id)?.answer : null;
     return p.def ? g.content.definitionById(p.def.id)?.answer : null;
   })();
-  const captionBottom =
-    view === 'buzz' && playing && p?.kind === 'buzz'
-      ? height - layoutBuzz(screen, 4, boxHeight(boxW)).box.top + 8
-      : // Série d'Or et Face-à-face : l'écran est plein, la bulle passe un instant sur les commentaires
-        view !== 'buzz' && playing
-        ? f.chatBottom + 6
-        : f.chatBottom + f.chatH + 4;
+  // Série d'Or et Face-à-face : l'écran est plein, la bulle passe un instant sur les commentaires
+  // (Grand Buzz : pas de bulle, la question est sur le mur et le narrateur parle)
+  const captionBottom = view !== 'buzz' && playing ? f.chatBottom + 6 : f.chatBottom + f.chatH + 4;
 
   return (
     <View style={styles.root}>
       {aiStage ? (
         <CameraFeed trackRef={aiStage} style={StyleSheet.absoluteFill} />
       ) : (
-        <StudioBackdrop flash={flash} floorY={f.playBottom - boxHeight(boxW)} tone={view} />
+        <StudioBackdrop flash={flash} floorY={f.playBottom - boxHeight(boxW)} wallTop={view === 'buzz' ? layoutBuzz(screen, 4).wallTop : undefined} tone={view} />
       )}
       <Pressable
         style={[styles.abs, { left: 0, top: f.playTop, width, height: Math.max(0, f.playBottom - f.playTop - 10), zIndex: 5 }]}
         onPress={() => setHearts((n) => n + 1)}
       />
+
 
       {/* ── en haut : logo, titre, LIVE, menu ── */}
       <View style={[styles.top, { top: insets.top - 6 }]} pointerEvents="box-none">
@@ -634,7 +947,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           rect={f.roundBar}
           round={m.round}
           tiebreak={m.stage === 'tiebreak'}
-          sub={m.round === 3 ? '(La Définition)' : m.round === 1 && m.stage !== 'tiebreak' ? `Objectif ${m.rules.buzz.target} ${m.rules.buzz.target > 1 ? 'points' : 'point'}` : undefined}
+          sub={m.round === 1 && m.stage !== 'tiebreak' ? `Objectif ${m.rules.buzz.target} ${m.rules.buzz.target > 1 ? 'points' : 'point'}` : undefined}
         />
       )}
 
@@ -644,25 +957,38 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       {/* ── avant la partie ── */}
       {!m && (
         <Lobby
-          rect={{ left: 12, top: f.playBottom - 170, width: width - 24, height: 170 }}
-          title={isHost ? (demo ? 'Prêt pour la démo ?' : 'Accueille tes candidats') : 'L’émission va commencer'}
+          inWall
+          rect={lobbyRect}
+          title={
+            startsIn(isHost ? autoAt : (remote?.startsAt ?? 0)) > 0
+              ? `La partie commence dans ${startsIn(isHost ? autoAt : (remote?.startsAt ?? 0))}…`
+              : isHost
+                ? demo
+                  ? 'Prêt pour la démo ?'
+                  : `${cands.length}/4 joueurs sur scène`
+                : 'L’émission va commencer'
+          }
           text={
             isHost
               ? demo
-                ? `Tu joues contre 3 candidats virtuels, présentés par ${HOSTS[host].name}. Trois manches : Le Grand Buzz, La Série d’Or, Le Face-à-face.`
-                : `${cands.length}/4 candidats sur scène${reign ? ` (dont le champion ${nameOf(reign.uid)})` : ''}. Accepte les demandes dans la régie.`
-              : 'Appuie sur « Participer » pour demander à jouer.'
+                ? 'Tu joues contre 3 candidats virtuels. Trois manches : Le Grand Buzz, La Série d’Or, Le Face-à-face.'
+                : `${onStageMe ? '' : 'Touche une place libre pour t’asseoir et jouer. '}La partie commence dès que les 4 places sont prises${
+                    reign ? ` (le champion ${nameOf(reign.uid)} garde la sienne)` : ''
+                  }. ${seatsOpen ? 'Les spectateurs peuvent monter.' : 'Places fermées aux spectateurs.'} Il manque du monde ? Ajoute un candidat virtuel dans la régie.`
+              : queueOn
+                ? 'Touche une place libre pour monter sur scène et jouer.'
+                : 'L’hôte choisit les joueurs.'
           }
           action={isHost ? 'Lancer la partie' : undefined}
           onAction={startGame}
-          secondary={isHost && !demo ? `File d’attente${st.requests.length ? ` (${st.requests.length})` : ''}` : undefined}
+          secondary={isHost && !demo ? `Régie${st.requests.length ? ` (${st.requests.length})` : ''}` : undefined}
           onSecondary={() => setDeck(true)}
         />
       )}
 
       {/* ── annonces ── */}
       {m?.stage === 'roundIntro' && <RoundIntro round={m.round} rules={m.rules} players={m.players} nameOf={nameOf} />}
-      {m?.stage === 'roundEnd' && <RoundEndPanel m={m} nameOf={nameOf} />}
+      {m?.stage === 'roundEnd' && !(m.round === 2 && p?.kind === 'serie') && <RoundEndPanel m={m} nameOf={nameOf} />}
       {m?.stage === 'champion' && <ChampionOverlay m={m} nameOf={nameOf} isHost={isHost} onNew={newGame} onEnd={leave} />}
       {m?.paused && (
         <View style={styles.paused} pointerEvents="none">
@@ -672,9 +998,16 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       )}
 
       {/* ── ce que dit l'animateur ── */}
-      {m && m.stage !== 'champion' && m.stage !== 'roundIntro' && m.stage !== 'roundEnd' && (
-        <View style={[styles.caption, { bottom: captionBottom, width: view === 'buzz' ? width - 150 : width - 96 }]} pointerEvents="none">
+      {m && view !== 'buzz' && m.stage !== 'champion' && m.stage !== 'roundIntro' && m.stage !== 'roundEnd' && (
+        <View style={[styles.caption, { bottom: captionBottom, width: width - 96 }]} pointerEvents="none">
           <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
+        </View>
+      )}
+
+      {/* ── ce que le joueur vient de dire (Série d'Or, Face-à-face) ── */}
+      {heardNow && view !== 'buzz' && (
+        <View style={[styles.abs, styles.heard, { bottom: f.chatBottom + f.chatH + 8 }]} pointerEvents="none">
+          <HeardBubble name={nameOf(heardNow.u)} text={heardNow.t} />
         </View>
       )}
 
@@ -683,7 +1016,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
         <View style={[styles.actionZone, { bottom: kb ? kb + 8 : f.chatBottom + 4 }]}>
           {myTurnText ? (
             <View style={styles.answerBox}>
-              <Text style={styles.answerTitle}>{p?.kind === 'serie' ? 'Réponds vite !' : demo ? 'Tape ta réponse' : 'Réponds à voix haute (ou tape-la)'}</Text>
+              <Text style={styles.answerTitle}>{p?.kind === 'serie' ? 'Réponds vite !' : demo || typedOnly ? 'Tape ta réponse' : 'Réponds à voix haute (ou tape-la)'}</Text>
               <View style={styles.answerRow}>
                 <TextInput
                   value={myAnswer}
@@ -708,11 +1041,6 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
                 >
                   <Ionicons name="send" size={16} color="#1D1405" />
                 </Pressable>
-                {p?.kind === 'serie' && (
-                  <Pressable onPress={passMe} style={styles.passBtn}>
-                    <Text style={styles.passText}>Je passe</Text>
-                  </Pressable>
-                )}
               </View>
             </View>
           ) : (
@@ -721,7 +1049,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
               <Text style={styles.judgeAnswer}>
                 Réponse : <Text style={{ color: GOLD }}>{expected ?? '—'}</Text>
               </Text>
-              {g.pending && <Text style={styles.judgeAlso}>Réponse tapée : « {g.pending.text} » (presque)</Text>}
+              {g.pending && <Text style={styles.judgeAlso}>Réponse donnée : « {g.pending.text} »</Text>}
               <View style={styles.judgeRow}>
                 <Pressable onPress={() => g.judge(false)} style={[styles.judgeBtn, { backgroundColor: 'rgba(240,80,80,0.9)' }]}>
                   <Ionicons name="close" size={20} color="#fff" />
@@ -739,7 +1067,8 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
       {/* ── commentaires ── */}
       <View style={[styles.chat, { bottom: f.chatBottom, height: f.chatH, width: width - 96 }]} pointerEvents="none">
-        {chat.map((x) => (
+        {chatHidden && <Text style={styles.chatHidden}>💬 Commentaires masqués pendant la définition</Text>}
+        {!chatHidden && chat.map((x) => (
           <View key={x.id} style={styles.chatRow}>
             <Avatar uid={'uid' in x ? (x.uid as string) : undefined} name={x.pseudo || '?'} size={24} />
             <Text style={styles.chatLine} numberOfLines={1}>
@@ -755,6 +1084,13 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
         <Pressable onPress={() => setShareOpen(true)} style={styles.barBtn} accessibilityLabel="Partager">
           <Ionicons name="arrow-redo-outline" size={22} color="#fff" />
         </Pressable>
+        {!chatAccess.canChat ? (
+          <View style={[styles.input, { opacity: 0.8 }]}>
+            <Text style={styles.chatClosed} numberOfLines={2}>
+              {chatAccess.note}
+            </Text>
+          </View>
+        ) : (
         <View style={styles.input}>
           <TextInput
             value={draft}
@@ -777,12 +1113,15 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
             </Pressable>
           )}
         </View>
+        )}
         {!isHost && queueOn && !onStageMe && (
           <Pressable
-            onPress={() => (st.role === 'requested' ? void st.cancelRequest() : void st.request(pseudo))}
+            onPress={() => joinStage()}
             style={[styles.joinBtn, st.role === 'requested' && { backgroundColor: 'rgba(255,255,255,0.15)' }]}
           >
-            <Text style={[styles.joinText, st.role === 'requested' && { color: '#fff' }]}>{st.role === 'requested' ? 'Demande envoyée' : 'Participer'}</Text>
+            <Text style={[styles.joinText, st.role === 'requested' && { color: '#fff' }]}>
+              {st.role === 'requested' ? 'Demande envoyée' : !m && st.stage.some((x) => !x) ? 'Monter' : 'Participer'}
+            </Text>
           </Pressable>
         )}
         {/* Grand Buzz et départages : le gros bouton BUZZ du candidat, à la place du cadeau */}
@@ -858,6 +1197,14 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
             setHostMuted((x) => !x);
           }}
           onHostMic={() => setHostMic((x) => !x)}
+          comments={commentsMode}
+          onComments={setCommentsMode}
+          gifts={giftsOn}
+          onGifts={setGiftsOn}
+          seatsOpen={seatsOpen}
+          onSeatsOpen={setSeatsOpen}
+          hideFinal={hideFinal}
+          onHideFinal={setHideFinal}
           onEndLive={leave}
         />
       )}
@@ -866,6 +1213,12 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 }
 
 // ── morceaux de l'écran ──
+
+/** L'indice de la n-ième place libre (les places libres sont affichées après les candidats) */
+const nthFree = (stage: string[], n: number) => {
+  const free = stage.map((x, i) => (x ? -1 : i)).filter((i) => i >= 0);
+  return free[n] ?? free[0];
+};
 
 /** Une place sur la scène : quand la disposition change (nouvelle manche), la vignette glisse vers sa nouvelle place */
 function Slot({ rect, children }: { rect: Rect; children: React.ReactNode }) {
@@ -1010,6 +1363,15 @@ function Deck(p: {
   onNewGame: () => void;
   onMuteHost: () => void;
   onHostMic: () => void;
+  /** réglages du live, changeables à tout moment */
+  comments: CommentsMode;
+  onComments: (c: CommentsMode) => void;
+  gifts: boolean;
+  onGifts: (on: boolean) => void;
+  seatsOpen: boolean;
+  onSeatsOpen: (on: boolean) => void;
+  hideFinal: boolean;
+  onHideFinal: (on: boolean) => void;
   onEndLive: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -1125,7 +1487,7 @@ function Deck(p: {
                   );
                 })}
 
-                <Text style={styles.deckSection}>FILE D’ATTENTE ({reqs.length})</Text>
+                <Text style={styles.deckSection}>DEMANDES POUR MONTER ({reqs.length})</Text>
                 {reqs.length === 0 && <Text style={styles.deckEmpty}>Aucune demande. Partage ton live pour attirer des candidats !</Text>}
                 {reqs.map((r, i) => (
                   <View key={r.uid} style={styles.person}>
@@ -1149,12 +1511,43 @@ function Deck(p: {
               </>
             )}
 
+            {!p.demo && (
+              <>
+                <Text style={styles.deckSection}>COMMENTAIRES</Text>
+                <View style={styles.chipsRow}>
+                  {(
+                    [
+                      ['all', 'Tout le monde'],
+                      ['followers', 'Mes abonnés'],
+                      ['none', 'Aucun'],
+                    ] as [CommentsMode, string][]
+                  ).map(([id, label]) => (
+                    <Pressable key={id} onPress={() => p.onComments(id)} style={[styles.chipSm, p.comments === id && styles.chipSmOn]}>
+                      <Text style={[styles.chipSmText, p.comments === id && { color: '#1D1405' }]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <DeckSwitch label="Cadeaux et réactions" value={p.gifts} onChange={p.onGifts} />
+                <DeckSwitch label="Permettre à d’autres utilisateurs de monter" value={p.seatsOpen} onChange={p.onSeatsOpen} />
+                <DeckSwitch label="Face-à-face : masquer les commentaires aux finalistes pendant les définitions" value={p.hideFinal} onChange={p.onHideFinal} />
+              </>
+            )}
+
             <Text style={styles.deckSection}>LIVE</Text>
             <DeckRow icon="power" text={p.demo ? 'Quitter la démo' : 'Fermer le live'} danger onPress={act(p.onEndLive)} />
           </ScrollView>
         </View>
       </View>
     </Modal>
+  );
+}
+
+function DeckSwitch({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <View style={styles.deckRow}>
+      <Text style={[styles.deckRowText, { flex: 1 }]}>{label}</Text>
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: GOLD, false: 'rgba(255,255,255,0.2)' }} thumbColor="#fff" />
+    </View>
   );
 }
 
@@ -1170,6 +1563,8 @@ function DeckRow({ icon, text, onPress, danger }: { icon: keyof typeof Ionicons.
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#05061A' },
   abs: { position: 'absolute' },
+  narrRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heard: { left: 16, right: 16, alignItems: 'center', zIndex: 60 },
   top: { position: 'absolute', left: 0, right: 0, height: 72, zIndex: 20 },
   zembo: { position: 'absolute', left: 8, top: 18, width: 84, height: 26 },
   titleBlock: { position: 'absolute', left: 0, right: 0, top: -4, alignItems: 'center' },
@@ -1237,6 +1632,9 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   emptyText: { color: 'rgba(243,210,122,0.7)', fontSize: 11, fontWeight: '800' },
+  emptySub: { color: 'rgba(255,255,255,0.55)', fontSize: 9.5, fontWeight: '700', marginTop: 1 },
+  chatHidden: { color: 'rgba(255,255,255,0.6)', fontSize: 12.5, fontWeight: '800', fontStyle: 'italic' },
+  chatClosed: { flex: 1, color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
   caption: { position: 'absolute', left: 12, zIndex: 31 },
   actionZone: { position: 'absolute', left: 12, right: 12, zIndex: 45 },
   answerBox: { padding: 12, borderRadius: 18, backgroundColor: '#06071C', borderWidth: 1.5, borderColor: GOLD },
@@ -1244,16 +1642,6 @@ const styles = StyleSheet.create({
   answerRow: { flexDirection: 'row', gap: 8 },
   answerInput: { flex: 1, height: 44, borderRadius: 22, paddingHorizontal: 14, color: '#fff', fontSize: 16, backgroundColor: 'rgba(255,255,255,0.1)' },
   answerSend: { width: 44, height: 44, borderRadius: 22, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center' },
-  passBtn: {
-    height: 44,
-    paddingHorizontal: 12,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.5)',
-  },
-  passText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   judge: { padding: 12, borderRadius: 18, backgroundColor: 'rgba(5,6,26,0.95)', borderWidth: 1.5, borderColor: GOLD },
   judgeTitle: { color: '#fff', fontSize: 15, fontWeight: '900' },
   judgeAnswer: { color: '#fff', fontSize: 14, fontWeight: '700', marginTop: 4 },
@@ -1351,6 +1739,10 @@ const styles = StyleSheet.create({
   deckRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
   deckRowText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   deckEmpty: { color: colors.textDim, fontSize: 13 },
+  chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4, marginBottom: 4 },
+  chipSm: { paddingHorizontal: 12, height: 32, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(243,210,122,0.4)', justifyContent: 'center' },
+  chipSmOn: { backgroundColor: GOLD, borderColor: GOLD },
+  chipSmText: { color: '#fff', fontSize: 13, fontWeight: '800' },
   person: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
   personName: { flex: 1, color: '#fff', fontSize: 14, fontWeight: '800' },
   order: { width: 18, color: GOLD, fontWeight: '900', textAlign: 'center' },

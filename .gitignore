@@ -46,3 +46,8 @@ firebase-debug.log
 agent/node_modules/
 agent/dist/
 agent/.env*
+
+# lien de test généré à chaque publication
+zembo-iphone-lien.txt
+firestore-debug.log
+apercus/*-mixamo.png

@@ -32,6 +32,8 @@ export type TileProps = {
   frame?: 'gold' | 'blue' | 'red';
   /** petite étiquette au centre (« BUZZ ! », « QUALIFIÉ ») */
   badge?: string | null;
+  /** une ligne sous les points (« Bloqué pour cette définition ») */
+  note?: string | null;
 };
 
 const FRAME = { gold: GOLD, blue: '#4F8BFF', red: '#FF4D5E' };
@@ -82,9 +84,16 @@ export function Tile(p: TileProps) {
           {p.name}
         </Text>
         {/* petite vignette : l'étiquette (BUZZ !, QUALIFIÉ) prend la place des points, pour ne pas cacher le nom */}
-        <LinearGradient colors={goldGradient} style={[styles.pts, big && { paddingHorizontal: 12, paddingVertical: 2 }]}>
-          <Text style={[styles.ptsText, big && { fontSize: 14 }]}>{p.badge && !big ? p.badge : `${p.score} ${p.score > 1 ? 'pts' : 'pt'}`}</Text>
+        <LinearGradient colors={goldGradient} style={[styles.pts, { maxWidth: p.width - 12 }, big && { paddingHorizontal: 12, paddingVertical: 2 }]}>
+          <Text style={[styles.ptsText, big && { fontSize: 14 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+            {p.badge && !big ? p.badge : `${p.score} ${p.score > 1 ? 'pts' : 'pt'}`}
+          </Text>
         </LinearGradient>
+        {!!p.note && (
+          <Text style={styles.note} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+            {p.note}
+          </Text>
+        )}
       </View>
       {p.crown && <MaterialCommunityIcons name="crown" size={big ? 24 : 18} color={GOLD} style={styles.crown} />}
       <View style={styles.mic}>
@@ -133,4 +142,5 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   glow: { borderWidth: 3, borderRadius: 15 },
+  note: { color: '#FFB4B4', fontSize: 11.5, fontWeight: '900', marginTop: 3, textShadowColor: 'rgba(0,0,0,0.9)', textShadowRadius: 3 },
 });

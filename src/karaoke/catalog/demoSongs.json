@@ -1,0 +1,131 @@
+{
+  "_note": "Chansons de démonstration de Zembo Karaoke. Musiques générées par scripts/karaoke-demo-tracks.py, paroles écrites pour Zembo, artistes inventés : rien de protégé. Chaque ligne dure `beats` temps et commence au temps `beat` (le temps 0 est le début du fichier). Si tu changes ce fichier, relance le script pour refaire les pistes.",
+  "songs": [
+    {
+      "id": "lumiere-abidjan",
+      "title": "Lumière d'Abidjan",
+      "artist": "Awa Kéïta",
+      "genres": ["afrobeats", "musique-africaine"],
+      "language": "fr",
+      "year": 2026,
+      "popularity": 96,
+      "bpm": 104,
+      "root": 57,
+      "minor": false,
+      "guide": true,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "Ce soir la ville danse avec moi" },
+        { "beat": 16, "beats": 7, "text": "Les lumières brillent sur la lagune" },
+        { "beat": 24, "beats": 7, "text": "Je chante et le monde me répond" },
+        { "beat": 32, "beats": 7, "text": "Abidjan garde mon cœur au chaud" },
+        { "beat": 40, "beats": 7, "text": "Lève les mains et touche le ciel" },
+        { "beat": 48, "beats": 7, "text": "Ce soir la ville danse avec moi" },
+        { "beat": 56, "beats": 7, "text": "Et demain on recommencera" }
+      ]
+    },
+    {
+      "id": "reste-encore",
+      "title": "Reste encore",
+      "artist": "Maya Sol",
+      "genres": ["rnb"],
+      "language": "fr",
+      "year": 2025,
+      "popularity": 90,
+      "bpm": 76,
+      "root": 53,
+      "minor": true,
+      "guide": false,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "Reste encore un peu près de moi" },
+        { "beat": 16, "beats": 7, "text": "La nuit est douce quand tu es là" },
+        { "beat": 24, "beats": 7, "text": "Je garde ta voix dans mes silences" },
+        { "beat": 32, "beats": 7, "text": "Reste encore le jour attendra" },
+        { "beat": 40, "beats": 7, "text": "Reste encore un peu près de moi" }
+      ]
+    },
+    {
+      "id": "chemin-du-retour",
+      "title": "Le chemin du retour",
+      "artist": "Les Voix d'Or",
+      "genres": ["chanson-francaise", "classiques"],
+      "language": "fr",
+      "year": 1998,
+      "popularity": 72,
+      "bpm": 88,
+      "root": 55,
+      "minor": false,
+      "guide": false,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "J'ai marché longtemps sous la pluie" },
+        { "beat": 16, "beats": 7, "text": "Les souvenirs me tenaient la main" },
+        { "beat": 24, "beats": 7, "text": "Au bout de la route une lumière" },
+        { "beat": 32, "beats": 7, "text": "C'est la maison qui me fait signe" },
+        { "beat": 40, "beats": 7, "text": "Je reprends le chemin du retour" },
+        { "beat": 48, "beats": 7, "text": "Et mon cœur connaît déjà la route" }
+      ]
+    },
+    {
+      "id": "plus-haut",
+      "title": "Plus haut",
+      "artist": "Chorale Espérance",
+      "genres": ["gospel"],
+      "language": "fr",
+      "year": 2024,
+      "popularity": 78,
+      "bpm": 92,
+      "root": 58,
+      "minor": false,
+      "guide": false,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "Quand je tombe tu me relèves" },
+        { "beat": 16, "beats": 7, "text": "Ta lumière ouvre mon chemin" },
+        { "beat": 24, "beats": 7, "text": "Plus haut toujours plus haut" },
+        { "beat": 32, "beats": 7, "text": "Ma voix monte et je n'ai plus peur" },
+        { "beat": 40, "beats": 7, "text": "Plus haut toujours plus haut" },
+        { "beat": 48, "beats": 7, "text": "Ensemble on chante jusqu'au matin" }
+      ]
+    },
+    {
+      "id": "dis-leur",
+      "title": "Dis-leur",
+      "artist": "K-Zed",
+      "genres": ["rap"],
+      "language": "fr",
+      "year": 2026,
+      "popularity": 84,
+      "bpm": 96,
+      "root": 50,
+      "minor": true,
+      "guide": false,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "Dis-leur que je viens de loin que rien ne m'arrête" },
+        { "beat": 16, "beats": 7, "text": "J'ai écrit mes rêves au dos de mes défaites" },
+        { "beat": 24, "beats": 7, "text": "Le micro est en or mais le cœur est en fer" },
+        { "beat": 32, "beats": 7, "text": "Chaque mot que je pose éclaire mon hiver" },
+        { "beat": 40, "beats": 7, "text": "Dis-leur que la scène est à nous ce soir" },
+        { "beat": 48, "beats": 7, "text": "On transforme la peine en histoire" }
+      ]
+    },
+    {
+      "id": "golden-night",
+      "title": "Golden Night",
+      "artist": "The Sunday Lights",
+      "genres": ["pop", "classiques"],
+      "language": "en",
+      "year": 2009,
+      "popularity": 66,
+      "bpm": 112,
+      "root": 52,
+      "minor": false,
+      "guide": false,
+      "lines": [
+        { "beat": 8, "beats": 7, "text": "Turn the lights down low tonight" },
+        { "beat": 16, "beats": 7, "text": "Every voice is shining bright" },
+        { "beat": 24, "beats": 7, "text": "Sing it loud and hold me near" },
+        { "beat": 32, "beats": 7, "text": "Golden night we have no fear" },
+        { "beat": 40, "beats": 7, "text": "Turn the lights down low tonight" },
+        { "beat": 48, "beats": 7, "text": "Golden night will make it right" }
+      ]
+    }
+  ]
+}

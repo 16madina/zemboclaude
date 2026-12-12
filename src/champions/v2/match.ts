@@ -9,10 +9,10 @@
 // et sur le téléphone (démo avec candidats virtuels).
 
 import { activeOf, buzzDrop, buzzIn, buzzJudge, buzzShift, buzzSpoke, newBuzzRound, type BuzzState } from './buzzRound';
-import { duelBuzz, duelDrop, duelJudge, duelLocked, duelShift, duelSpoke, newDuel, type DuelState } from './duel';
+import { duelBuzz, duelChoose, duelDrop, duelJudge, duelLocked, duelShift, duelSpoke, newDuel, type DuelState } from './duel';
 import { MATCH_RULES, type MatchRules } from './rules';
-import { newSerie, serieAnswer, serieDrop, serieShift, type SerieState, type SerieVerdict } from './serie';
-import type { Question } from '../questionBank';
+import { newSerie, serieAnswer, serieChoose, serieDrop, serieShift, type SerieState, type SerieVerdict } from './serie';
+import type { Category, Question } from '../questionBank';
 import type { Definition } from '../definitions';
 
 export type Play = BuzzState | SerieState | DuelState;
@@ -35,6 +35,11 @@ export type Match = {
   round: RoundNo;
   paused: boolean;
   pausedAt: number;
+  /**
+   * Le narrateur parle (heure du début, 0 sinon) : les chronomètres et la lecture attendent qu'il ait fini.
+   * Ce n'est pas une pause : on peut toujours buzzer et répondre.
+   */
+  hold?: number;
   /** candidats encore en course */
   players: string[];
   /** éliminés (ou partis), dans l'ordre */
@@ -75,6 +80,7 @@ export function newMatch(
     round: roundFor(players.length),
     paused: false,
     pausedAt: 0,
+    hold: 0,
     players: [...players],
     out: [],
     justOut: [],
@@ -105,15 +111,16 @@ export function startRound(m: Match, now: number): Match {
     return at(m, 'play', now, { play: newBuzzRound(m.players, Math.min(r.buzz.qualify, n - 1), r.buzz.target, 'main', m.game, 'r1') });
   }
   if (m.round === 2) {
-    // le moins bien classé ouvre la manche, le meilleur passe en dernier
-    const order = [...m.ranking.filter((p) => m.players.includes(p))].reverse();
-    for (const p of m.players) if (!order.includes(p)) order.push(p);
-    return at(m, 'play', now, { play: newSerie(order, Math.min(r.serie.qualify, n - 1), r.serie.seconds) });
+    // le meilleur de la manche précédente choisit son thème en premier ;
+    // pour jouer, le moins bien classé ouvre la manche et le meilleur passe en dernier
+    const best = [...m.ranking.filter((p) => m.players.includes(p))];
+    for (const p of m.players) if (!best.includes(p)) best.push(p);
+    return at(m, 'play', now, { play: newSerie([...best].reverse(), Math.min(r.serie.qualify, n - 1), r.serie.seconds, best) });
   }
-  // Face-à-face : le mieux classé de la manche précédente a la main sur la première définition
+  // Face-à-face : le mieux classé de la Série d'Or choisit la main à la première définition, puis le choix alterne
   const [a, b] = m.players as [string, string];
-  const starter = m.ranking.find((p) => m.players.includes(p)) ?? a;
-  return at(m, 'play', now, { play: newDuel([a, b], starter, r.duel.target, m.game, 'r3') });
+  const first = m.ranking.find((p) => m.players.includes(p)) ?? a;
+  return at(m, 'play', now, { play: newDuel([a, b], first, r.duel.target, m.game, 'r3') });
 }
 
 /** Le champion est désigné */
@@ -136,7 +143,11 @@ function rankingOf(p: Play): string[] {
     const rest = p.players.filter((x) => !p.qualified.includes(x)).sort((a, b) => (p.scores[b] ?? 0) - (p.scores[a] ?? 0));
     return [...p.qualified, ...rest];
   }
-  if (p.kind === 'serie') return [...p.players].sort((a, b) => (p.scores[b] ?? 0) - (p.scores[a] ?? 0));
+  // Série d'Or : à égalité, le classement de la manche 1 (l'ordre de choix des thèmes) départage
+  if (p.kind === 'serie') {
+    const prev = (x: string) => (p.pickOrder.includes(x) ? p.pickOrder.indexOf(x) : 99);
+    return [...p.players].sort((a, b) => (p.scores[b] ?? 0) - (p.scores[a] ?? 0) || prev(a) - prev(b));
+  }
   return [...p.players].sort((a, b) => (p.scores[b] ?? 0) - (p.scores[a] ?? 0));
 }
 
@@ -151,6 +162,11 @@ export function settle(m: Match, now: number): Match {
     const loser = p.players.find((x) => x !== p.champion);
     return crown(m, p.champion, now, loser);
   }
+  // départage de la finale (voir finalTiebreak) : celui qui a trouvé est champion
+  if (m.stage === 'tiebreak' && m.round === 3) {
+    const champion = p.qualified.find((x) => m.players.includes(x)) ?? m.ranking.find((x) => m.players.includes(x)) ?? null;
+    return crown(m, champion, now, m.players.find((x) => x !== champion));
+  }
   // fin d'un départage : les places gagnées s'ajoutent à celles déjà sûres
   const won = m.stage === 'tiebreak' ? [...m.sure, ...p.qualified] : p.qualified;
   if (m.stage === 'play' && p.tie) {
@@ -163,6 +179,21 @@ export function settle(m: Match, now: number): Match {
   for (const x of won) if (!qualified.includes(x) && m.players.includes(x)) qualified.push(x);
   const justOut = m.players.filter((x) => !qualified.includes(x));
   return at(m, 'roundEnd', now, { players: qualified, out: [...m.out, ...justOut], justOut, ranking: qualified, sure: [] });
+}
+
+/**
+ * Finale sans définition restante. Un finaliste mène : il est champion. Égalité : on ne tire pas au sort,
+ * une question de rapidité entre les deux finalistes désigne le champion (première bonne réponse).
+ */
+export function finalTiebreak(m: Match, now: number): Match {
+  const p = m.play;
+  if (m.stage !== 'play' || !p || p.kind !== 'duel' || p.phase === 'done') return m;
+  const [a, b] = p.players;
+  const sa = p.scores[a] ?? 0;
+  const sb = p.scores[b] ?? 0;
+  if (sa !== sb) return settle({ ...m, play: { ...p, phase: 'done', champion: sb > sa ? b : a, buzzKey: null } }, now);
+  const tb = newBuzzRound([a, b], 1, 1, 'tiebreak', m.game, `r3tb${m.tiebreaks + 1}`);
+  return at(m, 'tiebreak', now, { sure: [], tiebreaks: m.tiebreaks + 1, ranking: rankingOf(p), play: tb });
 }
 
 /** Manche suivante (après l'annonce des qualifiés) */
@@ -182,7 +213,7 @@ export function onBuzz(m: Match, uid: string, now: number): Match {
   const p = inPlay(m);
   if (!p) return m;
   if (p.kind === 'buzz') return { ...m, play: buzzIn(p, uid, m.rules.buzz, now) };
-  if (p.kind === 'duel') return { ...m, play: duelBuzz(p, uid, m.rules.duel, now) };
+  if (p.kind === 'duel') return { ...m, play: duelBuzz(p, uid, m.rules.duel, m.rules.pace, now) };
   return m;
 }
 
@@ -200,11 +231,25 @@ export function onVerdict(m: Match, ok: boolean, item: Question | Definition, no
   const p = inPlay(m);
   if (!p) return m;
   if (p.kind === 'buzz' && 'choices' in item) return { ...m, play: buzzJudge(p, ok, item, m.rules.buzz, now, given) };
-  if (p.kind === 'duel' && 'clues' in item) return { ...m, play: duelJudge(p, ok, item, m.rules.duel, now, given) };
+  if (p.kind === 'duel' && 'clues' in item) return { ...m, play: duelJudge(p, ok, item, m.rules.duel, m.rules.pace, now, given) };
   return m;
 }
 
-/** Série d'Or : réponse (ou « Je passe ») du candidat en jeu ; `next` : la question suivante */
+/** Face-à-face : le candidat désigné prend la main ou la laisse à son adversaire */
+export function onDuelChoose(m: Match, uid: string, take: boolean, now: number): Match {
+  const p = inPlay(m);
+  if (!p || p.kind !== 'duel') return m;
+  return { ...m, play: duelChoose(p, uid, take, m.rules.pace, now) };
+}
+
+/** Série d'Or : un candidat choisit son thème (seulement à son tour, parmi les thèmes libres) */
+export function onSerieChoose(m: Match, uid: string, theme: Category, now: number): Match {
+  const p = inPlay(m);
+  if (!p || p.kind !== 'serie') return m;
+  return { ...m, play: serieChoose(p, uid, theme, m.rules.serie.pickSec, now) };
+}
+
+/** Série d'Or : réponse du candidat en jeu (bonne ou mauvaise) ; `next` : la question suivante */
 export function onSerieAnswer(m: Match, verdict: SerieVerdict, q: Question, next: Question | null, now: number, given?: string): Match {
   const p = inPlay(m);
   if (!p || p.kind !== 'serie') return m;
@@ -214,12 +259,28 @@ export function onSerieAnswer(m: Match, verdict: SerieVerdict, q: Question, next
 /** Pause de l'hôte : tous les chronomètres s'arrêtent ; à la reprise, ils repartent d'où ils étaient */
 export function setPaused(m: Match, paused: boolean, now: number): Match {
   if (paused === m.paused) return m;
-  if (paused) return { ...m, paused: true, pausedAt: now };
-  const d = now - m.pausedAt;
+  // la pause prend le relais de l'attente du narrateur
+  if (paused) return { ...setHold(m, false, now), paused: true, pausedAt: now };
+  return { ...shifted(m, now - m.pausedAt), paused: false, pausedAt: 0 };
+}
+
+/** Toutes les heures de la partie décalées de `d` ms (fin d'une pause ou d'une attente) */
+function shifted(m: Match, d: number): Match {
   const p = m.play;
   const play = !p ? p : p.kind === 'buzz' ? buzzShift(p, d) : p.kind === 'serie' ? serieShift(p, d) : duelShift(p, d);
-  return { ...m, paused: false, pausedAt: 0, since: m.since + d, play };
+  return { ...m, since: m.since + d, play };
 }
+
+/** Le narrateur commence à parler (les chronomètres attendent) ou a fini (ils repartent d'où ils étaient) */
+export function setHold(m: Match, on: boolean, now: number): Match {
+  if (m.paused) return m;
+  if (on) return m.hold ? m : { ...m, hold: now };
+  if (!m.hold) return m;
+  return { ...shifted(m, Math.max(0, now - m.hold)), hold: 0 };
+}
+
+/** L'heure du jeu : arrêtée pendant une pause ou pendant que le narrateur parle */
+export const clockOf = (m: Match, now: number) => (m.paused ? m.pausedAt : m.hold || now);
 
 /** Un candidat quitte la partie (déconnexion, exclusion) : il rejoint les spectateurs */
 export function dropPlayer(m: Match, uid: string, current: Question | null, now: number): Match {
@@ -228,7 +289,7 @@ export function dropPlayer(m: Match, uid: string, current: Question | null, now:
   let play = p;
   if (p && (m.stage === 'play' || m.stage === 'tiebreak')) {
     if (p.kind === 'buzz') play = buzzDrop(p, uid, current, m.rules.buzz, now);
-    else if (p.kind === 'serie') play = serieDrop(p, uid);
+    else if (p.kind === 'serie') play = serieDrop(p, uid, m.rules.serie.pickSec, now);
     else play = duelDrop(p, uid);
   }
   const next: Match = { ...m, play, players: m.players.filter((x) => x !== uid), out: [...m.out, uid], sure: m.sure.filter((x) => x !== uid) };
@@ -265,8 +326,8 @@ export function cancelCurrent(m: Match): Match {
   const cancelled = { uid: null, ok: false, answer: '—' };
   if (p.kind === 'buzz' && (p.phase === 'reading' || p.phase === 'answer'))
     return { ...m, play: { ...p, phase: 'reveal', floor: null, buzzKey: null, result: cancelled } };
-  if (p.kind === 'duel' && (p.phase === 'clue' || p.phase === 'answer'))
-    return { ...m, play: { ...p, phase: 'reveal', floor: null, buzzKey: null, result: cancelled } };
+  if (p.kind === 'duel' && ['choose', 'top', 'clue', 'answer', 'handover'].includes(p.phase))
+    return { ...m, play: { ...p, phase: 'reveal', floor: null, buzzKey: null, zoneEndsAt: 0, ending: null, move: null, result: cancelled } };
   return m;
 }
 
@@ -282,8 +343,8 @@ export function answerKey(m: Match): string {
   const p = m.play;
   if (!p) return `${m.game}-${m.stage}`;
   if (p.kind === 'buzz') return `${m.game}-${m.round}-${m.stage}-${p.qNo}-${p.attempt}`;
-  if (p.kind === 'serie') return `${m.game}-${m.round}-s-${p.turn}-${p.qNo}`;
-  return `${m.game}-${m.round}-d-${p.defNo}-${p.attempt}`;
+  if (p.kind === 'serie') return p.phase === 'pick' ? `${m.game}-${m.round}-pick-${Object.keys(p.picks).length}` : `${m.game}-${m.round}-s-${p.turn}-${p.qNo}`;
+  return `${m.game}-${m.round}-d-${p.defNo}-${p.phase === 'choose' ? 'main' : p.attempt}`;
 }
 
 /** Qui a la parole en ce moment (Grand Buzz, départage, Face-à-face) ou qui joue sa série */

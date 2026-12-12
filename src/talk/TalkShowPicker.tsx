@@ -7,11 +7,13 @@ import { colors } from '../theme';
 import { tap } from './SlamSheets';
 
 export type TalkFormat = 'open-mic' | 'slam';
+/** Ce qu'on peut choisir dans le Talk Show : un format de talk, ou le Karaoké Live (qui a son propre écran de création) */
+export type TalkPick = TalkFormat | 'karaoke';
 
 const GOLD = '#F3C24A';
 
 // Les formats du Talk Show
-const FORMATS: { id: TalkFormat; first: string; second: string; accent: string; tags: string; desc: string; image: number }[] = [
+const FORMATS: { id: TalkPick; first: string; second: string; accent: string; tags: string; desc: string; image?: number }[] = [
   {
     id: 'slam',
     first: 'Mic d’Or',
@@ -30,9 +32,17 @@ const FORMATS: { id: TalkFormat; first: string; second: string; accent: string; 
     desc: 'Masterclass, concept, coachings, discussions en direct avec ta communauté.',
     image: require('../../assets/talk/picker/microouvert.jpg'),
   },
+  {
+    id: 'karaoke',
+    first: 'Karaoké',
+    second: 'Live',
+    accent: '#F3A53A',
+    tags: 'Chante • Party • Battle',
+    desc: 'Choisis ta chanson, prends le micro et chante devant ton public.',
+  },
 ];
 
-export function TalkShowPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (f: TalkFormat) => void }) {
+export function TalkShowPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (f: TalkPick) => void }) {
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <SafeAreaProvider>
@@ -42,7 +52,7 @@ export function TalkShowPicker({ visible, onClose, onPick }: { visible: boolean;
   );
 }
 
-function Body({ onClose, onPick }: { onClose: () => void; onPick: (f: TalkFormat) => void }) {
+function Body({ onClose, onPick }: { onClose: () => void; onPick: (f: TalkPick) => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const imgW = Math.round((width - 32) * 0.36);
@@ -83,7 +93,15 @@ function Body({ onClose, onPick }: { onClose: () => void; onPick: (f: TalkFormat
             style={({ pressed }) => [styles.card, { borderColor: f.accent, shadowColor: f.accent }, pressed && { transform: [{ scale: 0.98 }] }]}
           >
             <LinearGradient colors={[`${f.accent}38`, '#0D0A14']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-            <Image source={f.image} style={{ width: imgW, alignSelf: 'stretch' }} contentFit="cover" />
+            {f.image !== undefined ? (
+              <Image source={f.image} style={{ width: imgW, alignSelf: 'stretch' }} contentFit="cover" />
+            ) : (
+              // pas encore de photo pour ce format : une vignette dessinée, aux couleurs de la carte
+              <LinearGradient colors={[`${f.accent}AA`, '#2A1905', '#0D0A14']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: imgW, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="musical-notes" size={46} color={GOLD} />
+                <Ionicons name="mic" size={26} color="#fff" style={{ marginTop: 4 }} />
+              </LinearGradient>
+            )}
             <LinearGradient
               colors={['transparent', '#0E0B16']}
               start={{ x: 0, y: 0 }}

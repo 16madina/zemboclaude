@@ -74,9 +74,12 @@ export function LiveChat({
   max = 7,
   style,
   onLongPress,
+  stacked,
 }: {
   msgs: LiveMsg[];
   max?: number;
+  /** photo plus grande, le nom au-dessus du message */
+  stacked?: boolean;
   style?: StyleProp<ViewStyle>;
   /** appui long sur un message (signaler, bloquer, exclure) */
   onLongPress?: (m: LiveMsg) => void;
@@ -93,14 +96,17 @@ export function LiveChat({
           style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }]}
         >
           {m.real ? (
-            <View style={styles.msgAv}>
-              <Avatar uid={m.uid} name={m.user} size={styles.msgAv.width as number} />
+            <View style={[styles.msgAv, stacked && styles.msgAvBig]}>
+              <Avatar uid={m.uid} name={m.user} size={(stacked ? styles.msgAvBig : styles.msgAv).width as number} />
             </View>
           ) : (
             <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: colors.gold, borderWidth: 1.5 }]} />
           )}
           <Text style={styles.msgText}>
-            <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user} </Text>
+            <Text style={{ color: m.tint, fontWeight: '800' }}>
+              {m.user}
+              {stacked ? '\n' : ' '}
+            </Text>
             {m.text}
           </Text>
         </Pressable>
@@ -109,8 +115,8 @@ export function LiveChat({
   );
 }
 
-export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSend: (t: string) => void; placeholder?: string; right?: React.ReactNode }>(
-  function ChatInput({ onSend, placeholder = 'Écris un message…', right }, ref) {
+export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSend: (t: string) => void; placeholder?: string; right?: React.ReactNode; smileyEnd?: boolean }>(
+  function ChatInput({ onSend, placeholder = 'Écris un message…', right, smileyEnd }, ref) {
     const insets = useSafeAreaInsets();
     const [draft, setDraft] = useState('');
     // le bouton 😊 ouvre les émojis par thème ; on les ajoute au message puis on l'envoie
@@ -122,6 +128,11 @@ export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSe
       onSend(t);
       setDraft('');
     };
+    const smiley = (
+      <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} accessibilityLabel="Émojis">
+        <Ionicons name="happy-outline" size={smileyEnd ? 22 : 19} color="rgba(255,255,255,0.8)" />
+      </Pressable>
+    );
     return (
       <View style={{ paddingBottom: Math.max(insets.bottom, 10) }}>
         <EmojiSheet
@@ -138,9 +149,7 @@ export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSe
         />
         <View style={styles.inputRow}>
           <View style={styles.input}>
-            <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} accessibilityLabel="Émojis">
-              <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.8)" />
-            </Pressable>
+            {!smileyEnd && smiley}
             <TextInput
               ref={ref}
               value={draft}
@@ -152,6 +161,7 @@ export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSe
               returnKeyType="send"
               selectionColor={colors.gold}
             />
+            {smileyEnd && !draft.trim() && <View style={{ marginRight: 7 }}>{smiley}</View>}
             {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
             {!!draft.trim() && (
               <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
@@ -480,6 +490,7 @@ const styles = StyleSheet.create({
   chat: { width: '76%', paddingLeft: 12, gap: 6, marginBottom: 10 },
   msg: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
   msgAv: { width: 22, height: 22, borderRadius: 11 },
+  msgAvBig: { width: 32, height: 32, borderRadius: 16 },
   msgText: { flex: 1, color: colors.white, fontSize: 13, lineHeight: 18, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 3 },
   tray: {
     flexDirection: 'row',

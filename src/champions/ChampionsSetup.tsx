@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,27 +8,28 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { colors, goldGradient } from '../theme';
 import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mode } from './engine';
 import { HOSTS } from './hosts';
-import type { Category } from './questionBank';
 import { GOLD } from './Studio';
 import { ROUND_NAMES } from './v2/match';
+import { SeatPlanner, type PlayMode, type SeatPick } from '../games/GameSetup';
+import { ChampionsStage } from './ChampionsShow';
 import { MATCH_RULES } from './v2/rules';
 
-// Avant le live : 1. choisir son animateur IA (Yves ou Deena) ; 2. régler l'émission ; 3. « LANCER LE LIVE ».
-// L'utilisateur reste l'hôte officiel du live : l'animateur IA présente, il ne possède rien.
+// Avant la partie : le Grand Défi se joue en live, soit entre amis, soit ouvert à tous (pas de Solo ni de Duo).
+// Le choix de l'animateur (Yves ou Deena) est caché pour l'instant (pas d'avatar) : HostCard reste prêt pour plus tard.
+// L'utilisateur reste l'hôte officiel du live.
 
-export type ChampStart = ChampConfig & { demo: boolean };
+export type ChampStart = ChampConfig & {
+  demo: boolean;
+  /** façon de jouer choisie au départ */
+  play?: PlayMode;
+  /** amis invités à monter (Duo, Entre amis) */
+  seatPlan?: SeatPick[];
+  /** l'hôte prend une place sur scène dès l'ouverture du live */
+  hostPlays?: boolean;
+  /** candidats virtuels installés d'office (Duo) */
+  autoBots?: number;
+};
 
-const CATEGORIES: { id: Category | 'all'; label: string }[] = [
-  { id: 'all', label: 'Culture générale' },
-  { id: 'afrique', label: 'Afrique' },
-  { id: 'geo', label: 'Géographie' },
-  { id: 'histoire', label: 'Histoire' },
-  { id: 'sciences', label: 'Sciences' },
-  { id: 'sport', label: 'Sport' },
-  { id: 'musique', label: 'Musique' },
-  { id: 'cinema', label: 'Cinéma' },
-  { id: 'langue', label: 'Langue française' },
-];
 // Manche 1 seulement : la Série d'Or et le Face-à-face se jouent toujours à voix haute
 const MODES: { id: Mode; label: string; sub: string }[] = [
   { id: 'qcm', label: 'Propositions A, B, C, D', sub: 'Le candidat touche la bonne réponse (ou la dit)' },
@@ -39,167 +40,166 @@ const MODES: { id: Mode; label: string; sub: string }[] = [
 const R = MATCH_RULES;
 const DEROULE: { icon: keyof typeof Ionicons.glyphMap; name: string; text: string }[] = [
   { icon: 'flash', name: ROUND_NAMES[1], text: `4 candidats buzzent. Les ${R.buzz.qualify} premiers à ${R.buzz.target} points passent.` },
-  { icon: 'list', name: ROUND_NAMES[2], text: `${R.serie.seconds} secondes chacun pour enchaîner les bonnes réponses. Les ${R.serie.qualify} meilleurs vont en finale.` },
-  { icon: 'search', name: ROUND_NAMES[3], text: `Des définitions en 4 indices (${R.duel.points.join('-')} points). Le premier à ${R.duel.target} points est champion.` },
+  { icon: 'list', name: ROUND_NAMES[2], text: `Le 1er choisit son thème parmi ${R.serie.themes}, le 2e parmi ceux qui restent, le 3e prend le dernier. Puis ${R.serie.seconds} secondes chacun pour répondre au maximum. Les ${R.serie.qualify} meilleurs vont en finale.` },
+  { icon: 'search', name: ROUND_NAMES[3], text: `Une définition en ${R.duel.zones.reduce((a, b) => a + b, 0)} secondes : ${R.duel.points.join(', ')} points selon le moment où l’on trouve. La main alterne, une erreur bloque pour la définition. Le premier à ${R.duel.target} points est champion.` },
 ];
 
-export function ChampionsSetup({ open, onClose, onStart }: { open: boolean; onClose: () => void; onStart: (c: ChampStart) => void }) {
+export function ChampionsSetup({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // un seul écran : le formulaire, puis la partie s'ouvre à sa place (sans repasser par l'accueil)
+  const [started, setStarted] = useState<ChampStart | null>(null);
+  const close = () => {
+    setStarted(null);
+    onClose();
+  };
   return (
-    <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{open && <Body onClose={onClose} onStart={onStart} />}</SafeAreaProvider>
+    <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
+      <SafeAreaProvider>
+        {open && (started ? <ChampionsStage start={started} onClose={close} /> : <Body onClose={close} onStart={setStarted} />)}
+      </SafeAreaProvider>
     </Modal>
   );
 }
 
+/** Les deux façons de jouer au Grand Défi */
+type ChampPlay = Extract<PlayMode, 'amis' | 'tournoi'>;
+const PLAYS: { id: ChampPlay; label: string; icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
+  { id: 'amis', label: 'Entre amis', icon: 'people', text: 'Toi et jusqu’à 3 amis invités. Il manque du monde ? Ajoute des candidats virtuels dans la régie.' },
+  { id: 'tournoi', label: 'Ouvert à tous', icon: 'globe', text: 'Tout le live peut participer : les spectateurs touchent une place libre pour monter. La partie commence quand les 4 places sont prises.' },
+];
+
 function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampStart) => void }) {
   const insets = useSafeAreaInsets();
-  const [step, setStep] = useState<'host' | 'config'>('host');
   const [cfg, setCfg] = useState<ChampConfig>(DEFAULT_CONFIG);
   const set = <K extends keyof ChampConfig>(k: K, v: ChampConfig[K]) => setCfg((c) => ({ ...c, [k]: v }));
   // l'ancien choix « mixte » se joue en propositions A-D
   const mode = cfg.mode === 'oral' ? 'oral' : 'qcm';
+  const [play, setPlayMode] = useState<ChampPlay>('amis');
+  // Entre amis : trois places à côté de toi
+  const [seatPlan, setSeatPlan] = useState<SeatPick[]>([null, null, null]);
+  const [hostPlays, setHostPlays] = useState(true);
+  const [showSteps, setShowSteps] = useState(false);
+  const setPlay = (m: ChampPlay) => {
+    setPlayMode(m);
+    setSeatPlan(m === 'amis' ? [null, null, null] : []);
+  };
+
+  const base = { ...cfg, title: DEFAULT_CONFIG.title, description: '', category: 'all' as const };
+  const go = () =>
+    onStart({
+      ...base,
+      demo: false,
+      play,
+      // Entre amis : seuls les amis peuvent monter ; Ouvert à tous : tout le live
+      visibility: play === 'amis' ? 'amis' : 'public',
+      queue: true,
+      seatPlan: seatPlan.filter(Boolean),
+      hostPlays: play === 'tournoi' ? hostPlays : true,
+      autoBots: 0,
+    });
+  // aperçu sans live (pour voir le plateau) : toi contre 3 candidats virtuels
+  const demo = () => onStart({ ...base, demo: true, play: 'solo' });
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <LinearGradient colors={['#05061A', '#0B1036', '#070814']} style={StyleSheet.absoluteFill} />
       <View style={styles.top}>
-        <Pressable onPress={step === 'config' ? () => setStep('host') : onClose} hitSlop={10} style={styles.topBtn} accessibilityLabel="Retour">
-          <Ionicons name={step === 'config' ? 'chevron-back' : 'close'} size={24} color="#fff" />
+        <Pressable onPress={onClose} hitSlop={10} style={styles.topBtn} accessibilityLabel="Fermer">
+          <Ionicons name="close" size={24} color="#fff" />
         </Pressable>
         <Text style={styles.brand}>Le Défi des Champions</Text>
         <View style={styles.topBtn} />
       </View>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: insets.bottom + 30 }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.lead}>Quiz télé en 3 manches : Le Grand Buzz, La Série d’Or, Le Face-à-face. Le dernier debout est champion.</Text>
 
-      {step === 'host' ? (
-        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: insets.bottom + 30 }}>
-          <Text style={styles.h1}>Choisis ton animateur IA</Text>
-          <Text style={styles.lead}>
-            Il présente l’émission, lit les questions et réagit aux candidats. Toi, tu restes l’hôte du live : c’est toi qui décides.
-          </Text>
-          {(['yves', 'deena'] as HostId[]).map((id) => (
-            <HostCard key={id} id={id} picked={cfg.host === id} onPick={() => set('host', id)} />
-          ))}
-          <Pressable onPress={() => setStep('config')} style={{ marginTop: 18 }}>
-            <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
-              <Text style={styles.ctaText}>Continuer avec {HOSTS[cfg.host].name}</Text>
-            </LinearGradient>
+        <View style={styles.plays}>
+          {PLAYS.map((p) => {
+            const on = p.id === play;
+            return (
+              <Pressable key={p.id} onPress={() => setPlay(p.id)} style={[styles.play, on && styles.playOn]} accessibilityRole="button">
+                <Ionicons name={p.icon} size={22} color={on ? '#1D1405' : GOLD} />
+                <Text style={[styles.playLabel, on && styles.playLabelOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {p.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={styles.playText}>{PLAYS.find((p) => p.id === play)!.text}</Text>
+
+        {play === 'amis' && (
+          <>
+            <Label>Tes amis</Label>
+            <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly />
+            <Text style={styles.later}>Tes amis reçoivent une invitation et prennent leur place en arrivant dans le live.</Text>
+          </>
+        )}
+
+        {play === 'tournoi' && (
+          <>
+            <Label>Ton rôle</Label>
+            <Chips
+              value={hostPlays ? 'joue' : 'presente'}
+              options={[
+                ['joue', 'Je joue'],
+                ['presente', 'Je présente sans jouer'],
+              ]}
+              onChange={(v) => setHostPlays(v === 'joue')}
+            />
+          </>
+        )}
+
+        <Label>Manche 1 : les réponses</Label>
+        {MODES.map((m) => (
+          <Pressable key={m.id} onPress={() => set('mode', m.id)} style={[styles.option, mode === m.id && styles.optionOn]}>
+            <Ionicons name={mode === m.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={mode === m.id ? GOLD : colors.textDim} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.optionTitle}>{m.label}</Text>
+              <Text style={styles.optionSub}>{m.sub}</Text>
+            </View>
           </Pressable>
-        </ScrollView>
-      ) : (
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: insets.bottom + 30 }} keyboardShouldPersistTaps="handled">
-            <View style={styles.hostRow}>
-              <Image source={HOSTS[cfg.host].poster} style={styles.hostThumb} contentFit="cover" contentPosition="top" />
+        ))}
+
+        {/* le déroulé : replié par défaut (ceux qui connaissent le jeu ont une page courte) */}
+        <Pressable onPress={() => setShowSteps((v) => !v)} style={styles.fold} accessibilityRole="button" accessibilityState={{ expanded: showSteps }}>
+          <Ionicons name="list" size={18} color={GOLD} />
+          <Text style={styles.foldText}>Le déroulé du jeu</Text>
+          <Ionicons name={showSteps ? 'chevron-up' : 'chevron-down'} size={20} color={GOLD} />
+        </Pressable>
+        {showSteps && (
+        <View style={[styles.deroule, { marginTop: 8 }]}>
+          {DEROULE.map((d, i) => (
+            <View key={d.name} style={styles.step}>
+              <View style={styles.stepNo}>
+                <Text style={styles.stepNoText}>{i + 1}</Text>
+              </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.hostName}>{HOSTS[cfg.host].name}</Text>
-                <Text style={styles.hostRole}>{HOSTS[cfg.host].role} · présente ton émission</Text>
+                <Text style={styles.stepName}>
+                  <Ionicons name={d.icon} size={14} color={GOLD} /> {d.name}
+                </Text>
+                <Text style={styles.stepText}>{d.text}</Text>
               </View>
             </View>
+          ))}
+          <Text style={styles.stepNote}>Le champion garde sa place pour la partie suivante.</Text>
+        </View>
+        )}
 
-            <Label>Titre du live</Label>
-            <TextInput
-              value={cfg.title}
-              onChangeText={(t) => set('title', t.slice(0, 80))}
-              style={styles.input}
-              placeholder="Le Défi des Champions"
-              placeholderTextColor={colors.textFaint}
-              selectionColor={GOLD}
-            />
-            <Label>Description (facultatif)</Label>
-            <TextInput
-              value={cfg.description}
-              onChangeText={(t) => set('description', t.slice(0, 300))}
-              style={[styles.input, { height: 74, textAlignVertical: 'top', paddingTop: 12 }]}
-              multiline
-              placeholder="Ce soir : spéciale Afrique !"
-              placeholderTextColor={colors.textFaint}
-              selectionColor={GOLD}
-            />
+        <View style={styles.free}>
+          <Ionicons name="gift-outline" size={18} color={GOLD} />
+          <Text style={styles.freeText}>Le jeu est gratuit. Aucun ticket n’est nécessaire, et les points ne s’échangent pas contre de l’argent.</Text>
+        </View>
 
-            <Label>Qui peut participer</Label>
-            <Chips
-              value={cfg.visibility}
-              options={[
-                ['public', 'Tout le monde'],
-                ['amis', 'Mes amis seulement'],
-              ]}
-              onChange={(v) => set('visibility', v)}
-            />
-
-            <Label>Le déroulé</Label>
-            <View style={styles.deroule}>
-              {DEROULE.map((d, i) => (
-                <View key={d.name} style={styles.step}>
-                  <View style={styles.stepNo}>
-                    <Text style={styles.stepNoText}>{i + 1}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.stepName}>
-                      <Ionicons name={d.icon} size={14} color={GOLD} /> {d.name}
-                    </Text>
-                    <Text style={styles.stepText}>{d.text}</Text>
-                  </View>
-                </View>
-              ))}
-              <Text style={styles.stepNote}>Le champion garde sa place pour la partie suivante.</Text>
-            </View>
-
-            <Label>Manche 1 : les réponses</Label>
-            {MODES.map((m) => (
-              <Pressable key={m.id} onPress={() => set('mode', m.id)} style={[styles.option, mode === m.id && styles.optionOn]}>
-                <Ionicons name={mode === m.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={mode === m.id ? GOLD : colors.textDim} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.optionTitle}>{m.label}</Text>
-                  <Text style={styles.optionSub}>{m.sub}</Text>
-                </View>
-              </Pressable>
-            ))}
-
-            <Label>Catégorie</Label>
-            <View style={styles.wrapRow}>
-              {CATEGORIES.map((c) => (
-                <Pressable key={c.id} onPress={() => set('category', c.id)} style={[styles.chip, cfg.category === c.id && styles.chipOn]}>
-                  <Text style={[styles.chipText, cfg.category === c.id && styles.chipTextOn]}>{c.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Label>Commentaires</Label>
-            <Chips
-              value={cfg.comments}
-              options={[
-                ['all', 'Tout le monde'],
-                ['followers', 'Mes abonnés'],
-                ['none', 'Aucun'],
-              ]}
-              onChange={(v) => set('comments', v)}
-            />
-
-            <Toggle
-              label="Cadeaux et réactions"
-              sub="Les spectateurs envoient roses, cœurs, couronnes aux candidats"
-              value={cfg.gifts}
-              onChange={(v) => set('gifts', v)}
-            />
-            <Toggle label="File d’attente" sub="Les spectateurs peuvent demander à participer" value={cfg.queue} onChange={(v) => set('queue', v)} />
-
-            <View style={styles.free}>
-              <Ionicons name="gift-outline" size={18} color={GOLD} />
-              <Text style={styles.freeText}>Le jeu est gratuit. Aucun ticket n’est nécessaire, et les points ne s’échangent pas contre de l’argent.</Text>
-            </View>
-
-            <Pressable onPress={() => onStart({ ...cfg, title: cfg.title.trim() || DEFAULT_CONFIG.title, demo: false })} style={{ marginTop: 16 }}>
-              <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
-                <Ionicons name="radio" size={20} color="#1D1405" />
-                <Text style={styles.ctaText}>LANCER LE LIVE</Text>
-              </LinearGradient>
-            </Pressable>
-            <Pressable onPress={() => onStart({ ...cfg, title: cfg.title.trim() || DEFAULT_CONFIG.title, demo: true })} style={styles.demoBtn}>
-              <Text style={styles.demoBtnText}>Essayer en démo (sans live, avec 3 candidats virtuels)</Text>
-            </Pressable>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      )}
+        <Pressable onPress={go} style={{ marginTop: 16 }}>
+          <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
+            <Ionicons name="radio" size={20} color="#1D1405" />
+            <Text style={styles.ctaText}>LANCER LE LIVE</Text>
+          </LinearGradient>
+        </Pressable>
+        <Pressable onPress={demo} style={styles.demoBtn} hitSlop={6}>
+          <Text style={styles.demoBtnText}>Voir le plateau sans live</Text>
+        </Pressable>
+      </ScrollView>
     </View>
   );
 }
@@ -297,6 +297,35 @@ const styles = StyleSheet.create({
   topBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   brand: { color: GOLD, fontSize: 18, fontWeight: '900', fontStyle: 'italic' },
   h1: { color: '#fff', fontSize: 26, fontWeight: '900' },
+  plays: { flexDirection: 'row', gap: 10, marginTop: 10, marginBottom: 10 },
+  play: {
+    flex: 1,
+    height: 64,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: GOLD,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+  },
+  playOn: { backgroundColor: GOLD },
+  playLabel: { color: GOLD, fontSize: 16, fontWeight: '900' },
+  playLabelOn: { color: '#1D1405' },
+  fold: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 18,
+    paddingHorizontal: 14,
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: 'rgba(243,210,122,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(243,210,122,0.35)',
+  },
+  foldText: { flex: 1, color: '#fff', fontSize: 15, fontWeight: '800' },
+  playText: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: -4, marginBottom: 6 },
   lead: { color: colors.textDim, fontSize: 14.5, lineHeight: 20, marginTop: 6, marginBottom: 6 },
   card: {
     marginTop: 14,
@@ -354,16 +383,6 @@ const styles = StyleSheet.create({
   hostName: { color: '#fff', fontSize: 17, fontWeight: '900' },
   hostRole: { color: colors.textDim, fontSize: 13 },
   label: { color: GOLD, fontSize: 12.5, fontWeight: '900', letterSpacing: 0.8, marginTop: 18, marginBottom: 8, textTransform: 'uppercase' },
-  input: {
-    minHeight: 48,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    color: '#fff',
-    fontSize: 15.5,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(243,210,122,0.2)',
-  },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 14,
@@ -394,6 +413,7 @@ const styles = StyleSheet.create({
   optionSub: { color: colors.textDim, fontSize: 12.5, marginTop: 2 },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16 },
   free: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginTop: 20, padding: 12, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)' },
+  later: { color: colors.textFaint, fontSize: 12.5, lineHeight: 18, marginTop: 10 },
   freeText: { flex: 1, color: colors.textDim, fontSize: 12.5, lineHeight: 18 },
   deroule: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: 'rgba(243,210,122,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.25)' },
   step: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },

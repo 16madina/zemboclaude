@@ -47,19 +47,21 @@ Le plateau les charge par défaut ; `?model=robot` remet l'ancien personnage d'e
 
 `src/human.ts` joue ces animations (repos, marche ou parole selon le moment ; gestes à la demande du jeu). Par-dessus : le regard vers les candidats, les clignements, le sourire et les lèvres (visèmes). Sans animations, des mouvements calculés prennent le relais.
 
+**Pour que ça ne fasse pas robot.** L'animateur entre par le fond du plateau et vient vers la caméra de trois quarts ; il se tourne vers elle sur ses derniers pas, sans pivoter sur place. Il est déplacé à la vitesse exacte de son animation de marche (mesurée au chargement sur le pied posé au sol), il démarre et s'arrête en douceur, et ses pas ralentissent avec lui : les pieds ne patinent pas. Par-dessus l'animation, il respire, sa tête dérive lentement et marque les accents de sa voix, ses sourcils se lèvent sur les syllabes fortes et ses yeux bougent par petites saccades.
+
 ## Deena et Yves à partir d'une photo (MetaPerson)
 
 Deena et Yves peuvent être des avatars créés à partir d'une photo dans MetaPerson Creator (export GLB : squelette Mixamo, 51 expressions ARKit, pose bras à l'horizontale, sans animations).
 
 1. Poser l'export dans `public/models/deena-metaperson.glb` ou `public/models/yves-metaperson.glb`.
-2. Lui reporter les animations du personnage MakeHuman du même prénom :
+2. Lui reporter les animations, à partir des fichiers Mixamo d'origine (`characters/mixamo/`) :
 
 ```bash
-node scripts/retarget-anims.mjs yves yves-metaperson
-node scripts/retarget-anims.mjs deena deena-metaperson
+node scripts/retarget-anims.mjs --mixamo characters/mixamo yves-metaperson
+node scripts/retarget-anims.mjs --mixamo characters/mixamo deena-metaperson
 ```
 
-Le script écrit `public/models/<nom>.anims.json` et contrôle que chaque os suit bien la source.
+Le script écrit `public/models/<nom>.anims.json` et contrôle que chaque os suit bien la source. Les fichiers Mixamo contiennent le mouvement du bassin (rebond de la marche, balancement au repos) et celui des doigts : c'est ce qui évite un corps qui glisse comme sur des rails. Sans ces fichiers, `node scripts/retarget-anims.mjs yves yves-metaperson` reprend les animations d'un personnage MakeHuman, mais celles-ci n'ont que les rotations des os.
 
 3. Ouvrir `http://localhost:5174/?host=yves` ou `?host=deena` : quand le fichier `<prénom>-metaperson.glb` est là, c'est lui que le plateau charge ; sinon, le personnage MakeHuman.
 
@@ -72,3 +74,18 @@ Ces fichiers restent hors Git : ils portent le visage d'une personne, et l'expor
 ## Ce qui est provisoire
 
 - **Voix.** Azure Speech, avec Denise pour Deena et Henri pour Yves, plus les visèmes pour les lèvres. La clé est enregistrée par `scripts/set-azure-key.sh` dans `.env.local`, hors Git. Sans clé, c'est la voix de macOS qui sert de secours.
+
+## Deena et Yves « dessin animé » (Meshy) — personnages par défaut
+
+Créés sur meshy.ai (image → 3D, squelette Mixamo, animations), puis préparés par `characters/build_meshy.py` :
+- animations Meshy (marche, révérence, bras levés, poing de victoire) et animations Mixamo du plateau (repos, parole, salut, applaudir, pointer, oui, non, déçu) ;
+- la bouche peinte par Meshy est effacée de la texture, et un repère `MouthAnchor` est posé sur l'os de la tête : `src/mouth.ts` y dessine une bouche qui suit les visèmes d'Azure ;
+- des repères `EyeAnchorL` / `EyeAnchorR` devant les yeux (peints eux aussi) : `src/lids.ts` y dessine les paupières qui se ferment quand l'animateur cligne des yeux, un peu tombantes quand il est déçu ;
+- le logo de la casquette de Yves est effacé.
+
+```bash
+~/Applications/Blender.app/Contents/MacOS/Blender -b -noaudio --python characters/build_meshy.py -- \
+    <fichier All_animation.fbx téléchargé sur Meshy> deena public/models --anims characters/mixamo
+```
+
+Le plateau charge `<prénom>-meshy.glb` en priorité, puis `<prénom>-metaperson.glb`, puis le personnage MakeHuman. `?model=…` impose un fichier ; `?cam=close` filme le visage en gros plan ; dans la console, `__zemboLids(1)` ferme les paupières pour les régler (`__zemboLids(null)` pour revenir aux clignements). Les fichiers Meshy restent hors Git.

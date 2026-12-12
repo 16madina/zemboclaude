@@ -25,8 +25,7 @@ const ICON: Record<OnAirLive['format'], keyof typeof Ionicons.glyphMap> = {
   openmic: 'musical-notes',
   lettres: 'text',
   motdor: 'chatbubble-ellipses',
-  champions: 'trophy',
-};
+  champions: 'trophy', karaoke: 'mic-circle', live: 'radio' };
 
 export const LiveFeedCard = memo(function LiveFeedCard({
   live,

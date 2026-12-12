@@ -8,9 +8,11 @@ import { QUESTIONS, type Question } from '../../questionBank';
 import { DEFINITIONS, type Definition } from '../../definitions';
 import { cut } from '../common';
 import { askBuzz, buzzAfterReveal, buzzIn, buzzJudge, buzzSpoke, buzzTick, buzzWords, newBuzzRound } from '../buzzRound';
-import { askDef, duelAfterReveal, duelBuzz, duelJudge, duelTick, newDuel, type DuelState } from '../duel';
-import { newSerie, serieAnswer, serieCurrent, serieNextTurn, serieStart, serieTick } from '../serie';
-import { dropPlayer, lockedNow, newMatch, onBuzz, onSerieAnswer, onSpoke, onVerdict, openBuzzKey, setPaused, type Match } from '../match';
+import { askDef, duelAfterReveal, duelBuzz, duelChoose, duelJudge, duelSpoke, duelTick, duelWords, duelZoneLeft, newDuel, type DuelState } from '../duel';
+import { newSerie, serieAnswer, serieChoose, serieCurrent, serieNextTurn, serieOffer, seriePickLeft, seriePicker, seriePickTick, serieStart, serieTick } from '../serie';
+import { announceRound, dropPlayer, lockedNow, newMatch, nextRound, onBuzz, onDuelChoose, onSerieAnswer, onSerieChoose, onSpoke, onVerdict, openBuzzKey, setHold, setPaused, settle, startRound, type Match } from '../match';
+import { makeContent } from '../content';
+import { normalize } from '../../answer';
 import { marked, step, type Content } from '../director';
 import { MATCH_RULES } from '../rules';
 
@@ -96,15 +98,47 @@ test('Grand Buzz : limite de questions → classement, égalité → départage'
   assert.deepEqual(b.tie, { players: ['c', 'd'], slots: 1 });
 });
 
-test('Série d’Or : 40 s, +1 / 0 / je passe, puis le candidat suivant ; les 2 meilleurs passent', () => {
-  let s = newSerie(['c', 'b', 'a'], 2, 40);
+test('Série d’Or : le 1er choisit parmi 3 thèmes, le 2e parmi les 2 qui restent, le dernier prend le dernier', () => {
+  // classement de la manche 1 : a, b, c (a le meilleur) ; pour jouer, c ouvre et a passe en dernier
+  let s = newSerie(['c', 'b', 'a'], 2, 40, ['a', 'b', 'c']);
+  assert.equal(s.phase, 'pick');
+  assert.equal(seriePicker(s), null, 'pas de choix avant le tirage');
+  s = serieOffer(s, ['geo', 'histoire', 'sport'], 12, 0);
+  assert.equal(seriePicker(s), 'a');
+  assert.equal(serieChoose(s, 'b', 'geo', 12, 1000), s, 'b ne choisit pas avant a');
+  s = serieChoose(s, 'a', 'histoire', 12, 1000);
+  assert.equal(seriePicker(s), 'b');
+  assert.deepEqual(seriePickLeft(s), ['geo', 'sport']);
+  assert.equal(serieChoose(s, 'b', 'histoire', 12, 2000), s, 'un thème déjà pris ne peut plus être choisi');
+  s = serieChoose(s, 'b', 'sport', 12, 2000);
+  assert.equal(s.phase, 'ready', 'le dernier ne choisit pas');
+  assert.deepEqual(s.picks, { a: 'histoire', b: 'sport', c: 'geo' });
+  assert.equal(serieCurrent(s), 'c');
+});
+
+test('Série d’Or : celui qui tarde à choisir reçoit le premier thème libre ; un seul thème → pas de choix', () => {
+  let s = serieOffer(newSerie(['c', 'b', 'a'], 2, 40, ['a', 'b', 'c']), ['musique', 'cinema', 'sport'], 12, 0);
+  assert.equal(seriePickTick(s, 12, 11_999), s);
+  s = seriePickTick(s, 12, 12_000);
+  assert.equal(s.picks.a, 'musique');
+  assert.equal(seriePicker(s), 'b');
+  s = seriePickTick(s, 12, 24_000);
+  assert.deepEqual(s.picks, { a: 'musique', b: 'cinema', c: 'sport' });
+  const one = serieOffer(newSerie(['c', 'b', 'a'], 2, 40), ['geo'], 12, 0);
+  assert.equal(one.phase, 'ready');
+  assert.deepEqual(one.picks, { a: 'geo', b: 'geo', c: 'geo' });
+});
+
+test('Série d’Or : 40 s sans limite par question, +1 / 0, puis le candidat suivant ; les 2 meilleurs passent', () => {
+  let s = serieOffer(newSerie(['c', 'b', 'a'], 2, 40), ['geo'], 12, 0);
   assert.equal(serieCurrent(s), 'c');
   s = serieStart(s, Q(10), 0);
   s = serieAnswer(s, 'ok', Q(10), Q(11), 2000);
-  s = serieAnswer(s, 'pass', Q(11), Q(12), 4000);
-  s = serieAnswer(s, 'no', Q(12), Q(13), 6000);
+  s = serieAnswer(s, 'no', Q(11), Q(12), 6000);
   assert.equal(s.scores.c, 1);
-  assert.deepEqual(s.history.c, ['ok', 'pass', 'no']);
+  assert.deepEqual(s.history.c, ['ok', 'no']);
+  // il peut rester 30 secondes sur la même question : elle ne passe pas toute seule
+  assert.equal(serieTick(s, 36_000).qNo, 3);
   assert.equal(serieTick(s, 39_999).phase, 'running');
   s = serieTick(s, 40_000);
   assert.equal(s.phase, 'turnEnd');
@@ -123,57 +157,192 @@ test('Série d’Or : 40 s, +1 / 0 / je passe, puis le candidat suivant ; les 2 
 
 const DEF: Definition = DEFINITIONS[0];
 
-test('Face-à-face : seul celui qui a la main buzze ; points selon l’indice (4-3-2-1)', () => {
-  let d = newDuel(['a', 'b'], 'a', 12, 'g', 'r3');
-  d = askDef(d, DEF, R.duel, 0);
-  assert.equal(d.hand, 'a');
-  assert.equal(d.def?.clues.length, 1);
-  assert.equal(duelBuzz(d, 'b', R.duel, 500).phase, 'clue'); // b n'a pas la main
-  d = duelBuzz(d, 'a', R.duel, 500);
-  d = duelJudge({ ...d, spoke: true }, true, DEF, R.duel, 1000);
-  assert.equal(d.scores.a, 4);
-  assert.equal(d.result?.points, 4);
-  assert.equal(d.def?.clues.length, 4); // tout est révélé
-  d = duelAfterReveal(d);
-  assert.equal(d.phase, 'ready');
-  // définition suivante : la main de départ alterne
-  d = askDef(d, DEFINITIONS[1], R.duel, 2000);
-  assert.equal(d.hand, 'b');
-});
+// Face-à-face : a = Moussa (à gauche), b = Aïcha (à droite). Les numéros renvoient au cahier des charges (§22).
+const D = R.duel;
+const P = R.pace;
+const T0 = 1000 + P.top * 1000; // la zone à 4 points démarre ici
+/** Une définition qui commence : a choisit (et prend la main, sauf `take` faux) ; la zone à 4 points est ouverte à T0 */
+function startDef(scores: Record<string, number> = { a: 0, b: 0 }, take = true): DuelState {
+  let d: DuelState = { ...newDuel(['a', 'b'], 'a', 12, 'g', 'r3'), scores };
+  d = askDef(d, DEF, P, D, 0);
+  d = duelChoose(d, 'a', take, P, 1000);
+  return duelTick(d, DEF, D, P, d.stepEndsAt);
+}
+const buzz = (d: DuelState, uid: string, at: number) => duelBuzz(d, uid, D, P, at);
+const judge = (d: DuelState, ok: boolean, at: number) => duelJudge(duelSpoke(d), ok, DEF, D, P, at, ok ? DEF.answer : 'faux');
+const tick = (d: DuelState, at: number) => duelTick(d, DEF, D, P, at);
 
-test('Face-à-face : mauvaise réponse → la main passe et on lit l’indice suivant ; dernière chance après le 4e', () => {
-  let d = askDef(newDuel(['a', 'b'], 'a', 12, 'g', 'r3'), DEF, R.duel, 0);
-  d = duelJudge({ ...duelBuzz(d, 'a', R.duel, 100), spoke: true }, false, DEF, R.duel, 200);
+test('Face-à-face : choix de la main (5 s, sinon il la prend), puis il alterne ; laisser la main inverse les zones', () => {
+  let d = askDef(newDuel(['a', 'b'], 'a', 12, 'g', 'r3'), DEF, P, D, 0);
+  assert.equal(d.phase, 'choose');
+  assert.equal(d.chooser, 'a', 'le meilleur de la Série d’Or choisit en premier');
+  assert.equal(d.def?.clues.length, 0, 'aucun indice avant le TOP');
+  assert.equal(duelChoose(d, 'b', true, P, 100), d, 'b ne choisit pas à la place de a');
+  // pas de choix dans les 5 s (après l'annonce du thème) : a prend la main
+  assert.equal(tick(d, d.chooseEndsAt - 1).phase, 'choose');
+  const t = tick(d, d.chooseEndsAt);
+  assert.equal(t.phase, 'top');
+  assert.equal(t.starter, 'a');
+  // a laisse la main : b a les zones 4 et 2
+  d = tick(duelChoose(d, 'a', false, P, 1000), T0);
   assert.equal(d.phase, 'clue');
   assert.equal(d.hand, 'b');
-  assert.equal(d.clue, 1);
-  // personne ne buzze : indices suivants, b garde la main
-  d = duelTick(d, DEF, R.duel, d.clueEndsAt);
-  assert.equal(d.clue, 2);
-  assert.equal(d.hand, 'b');
-  d = duelTick(d, DEF, R.duel, d.clueEndsAt);
-  assert.equal(d.clue, 3);
-  // b ne buzze pas sur le dernier indice : a a une dernière chance (1 point)
-  d = duelTick(d, DEF, R.duel, d.clueEndsAt);
-  assert.equal(d.lastChance, true);
+  d = tick(d, T0 + 8000);
   assert.equal(d.hand, 'a');
-  d = duelJudge({ ...duelBuzz(d, 'a', R.duel, d.clueAt + 100), spoke: true }, true, DEF, R.duel, d.clueAt + 200);
-  assert.equal(d.scores.a, 1);
-  // personne ne trouve : réponse révélée, 0 point
-  let e = askDef(newDuel(['a', 'b'], 'a', 12, 'g', 'r3'), DEF, R.duel, 0);
-  for (let i = 0; i < 5; i++) e = duelTick(e, DEF, R.duel, e.clueEndsAt);
-  assert.equal(e.phase, 'reveal');
-  assert.equal(e.result?.uid, null);
-  assert.equal(e.result?.answer, DEF.answer);
-  assert.deepEqual(e.scores, { a: 0, b: 0 });
+  // définition suivante : c'est b qui choisit
+  const e = askDef(duelAfterReveal({ ...d, phase: 'reveal' }), DEFINITIONS[1], P, D, 50_000);
+  assert.equal(e.chooser, 'b');
 });
 
-test('Face-à-face : premier à 12 points champion', () => {
-  let d: DuelState = { ...askDef(newDuel(['a', 'b'], 'a', 12, 'g', 'r3'), DEF, R.duel, 0), scores: { a: 10, b: 11 } };
-  d = duelJudge({ ...duelBuzz(d, 'a', R.duel, 100), spoke: true }, true, DEF, R.duel, 200);
+test('Face-à-face (3) : zones 8/6/4/2 s, la main alterne a-b-a-b ; personne ne buzze → réponse révélée, 0 point', () => {
+  let d = startDef();
+  assert.equal(d.zone, 0);
+  assert.equal(d.hand, 'a');
+  assert.equal(d.zoneEndsAt, T0 + 8000);
+  assert.equal(d.def?.clues.length, 1, 'seul le 1er segment est envoyé');
+  d = tick(d, T0 + 7999);
+  assert.equal(d.zone, 0);
+  d = tick(d, T0 + 8000);
+  assert.deepEqual([d.zone, d.hand, d.def?.clues.length], [1, 'b', 2]);
+  d = tick(d, T0 + 14_000);
+  assert.deepEqual([d.zone, d.hand], [2, 'a']);
+  d = tick(d, T0 + 18_000);
+  assert.deepEqual([d.zone, d.hand], [3, 'b']);
+  d = tick(d, T0 + 20_000);
+  assert.equal(d.phase, 'reveal');
+  assert.equal(d.ending, 'time');
+  assert.equal(d.result?.answer, DEF.answer);
+  assert.deepEqual(d.scores, { a: 0, b: 0 });
+  assert.equal(d.def?.clues.length, 4);
+});
+
+test('Face-à-face (1, 2) : bonne réponse dans la zone à 4 points, puis dans la zone à 3 points', () => {
+  let d = buzz(startDef(), 'a', T0 + 3000);
+  assert.equal(d.phase, 'answer');
+  assert.equal(d.zoneLeft, 5000);
+  d = judge(d, true, T0 + 5000);
+  assert.equal(d.scores.a, 4);
+  assert.deepEqual(d.move, { kind: 'win', zone: 0, to: 'a', at: T0 + 5000 });
+  let e = tick(startDef(), T0 + 8000);
+  e = judge(buzz(e, 'b', T0 + 9000), true, T0 + 10_000);
+  assert.deepEqual(e.scores, { a: 0, b: 3 });
+});
+
+test('Face-à-face (4, 5, 6, 18) : erreur → bloqué ; la main passe avec la même zone et le temps restant ; plus jamais la main', () => {
+  let d = buzz(startDef({ a: 5, b: 6 }), 'a', T0 + 5000);
+  // le chronomètre est arrêté pendant la réponse
+  assert.equal(duelZoneLeft(d, T0 + 9000), 3000);
+  const wordsAtBuzz = duelWords(d, D, T0 + 5000);
+  d = judge(d, false, T0 + 7000);
+  assert.equal(d.phase, 'handover');
+  assert.deepEqual(d.blocked, ['a']);
+  assert.equal(d.hand, 'b');
+  assert.equal(d.zone, 0, 'la case à 4 points reste en jeu');
+  assert.equal(d.zoneLeft, 3000, 'le temps restant est conservé');
+  assert.deepEqual(d.move, { kind: 'transfer', zone: 0, to: 'b', at: T0 + 7000 });
+  assert.equal(duelWords(d, D, T0 + 8000), wordsAtBuzz, 'la lecture ne recommence pas et n’avance pas');
+  // « Aïcha, la main est à toi ! » ne consomme pas le chronomètre
+  d = tick(d, d.stepEndsAt);
+  const resumed = d.stepEndsAt;
+  assert.equal(d.phase, 'clue');
+  assert.equal(d.zoneEndsAt, resumed + 3000);
+  assert.equal(buzz(d, 'a', resumed + 100), d, 'a est bloqué (10)');
+  // b ne buzze pas : zone 3 points pour b, puis zone 2 points encore pour b (a bloqué)
+  d = tick(d, resumed + 3000);
+  assert.deepEqual([d.zone, d.hand], [1, 'b']);
+  const z2 = d.zoneEndsAt;
+  d = tick(d, z2);
+  assert.deepEqual([d.zone, d.hand], [2, 'b']);
+  // retour dans la zone 3 points : b trouve
+  let e = tick(judge(buzz(startDef({ a: 5, b: 6 }), 'a', T0 + 5000), false, T0 + 7000), T0 + 7000 + P.handover * 1000);
+  e = tick(e, e.zoneEndsAt);
+  e = judge(buzz(e, 'b', e.zoneEndsAt - 3000), true, e.zoneEndsAt - 2000);
+  assert.deepEqual(e.scores, { a: 5, b: 9 });
+  // définition suivante : plus aucun blocage
+  e = askDef(duelAfterReveal(e), DEFINITIONS[2], P, D, 99_000);
+  assert.deepEqual(e.blocked, []);
+});
+
+test('Face-à-face (7) : les deux se trompent → réponse révélée, 0 point ; les blocages s’effacent ensuite', () => {
+  let d = judge(buzz(startDef(), 'a', T0 + 1000), false, T0 + 2000);
+  d = tick(d, d.stepEndsAt);
+  d = judge(buzz(d, 'b', d.stepEndsAt + 500), false, d.stepEndsAt + 1500);
+  assert.equal(d.phase, 'reveal');
+  assert.equal(d.ending, 'blocked');
+  assert.deepEqual(d.scores, { a: 0, b: 0 });
+  assert.equal(duelAfterReveal(d).blocked.length, 0);
+});
+
+test('Face-à-face (8) : il buzze sans répondre → bloqué, la main passe', () => {
+  let d = buzz(startDef(), 'a', T0 + 1000);
+  d = tick(d, d.startBy - 1);
+  assert.equal(d.phase, 'answer');
+  d = tick(d, d.startBy);
+  assert.equal(d.phase, 'handover');
+  assert.deepEqual(d.blocked, ['a']);
+  assert.equal(d.hand, 'b');
+  assert.equal(d.result?.late, true, 'l’animateur annonce « temps écoulé » et non « mauvaise réponse »');
+  assert.equal(judge(buzz(startDef(), 'a', T0 + 1000), false, T0 + 2000).result?.late, false);
+});
+
+test('Face-à-face (9, 11, 12, 13) : buzz sans la main, buzz simultanés, buzz au changement de zone, double verdict', () => {
+  const d = startDef();
+  assert.equal(buzz(d, 'b', T0 + 1000), d, 'b n’a pas la main');
+  const a = buzz(d, 'a', T0 + 1000);
+  assert.equal(buzz(a, 'a', T0 + 1001), a, 'un 2e buzz pendant la réponse est ignoré');
+  assert.equal(buzz(a, 'b', T0 + 1001), a);
+  // pile au changement de zone : la zone suivante est déjà en vigueur, le buzz de a est refusé, b peut buzzer
+  assert.equal(buzz(d, 'a', T0 + 8000), d);
+  assert.equal(buzz(tick(d, T0 + 8000), 'b', T0 + 8000).phase, 'answer');
+  // la même bonne réponse reçue deux fois : les points ne sont comptés qu'une fois
+  const once = judge(a, true, T0 + 2000);
+  assert.equal(judge(once, true, T0 + 2100).scores.a, 4);
+  assert.equal(duelJudge(once, true, DEF, D, P, T0 + 2100), once);
+});
+
+test('Face-à-face (14, 15) : champion à 12 points tout juste, ou au-delà', () => {
+  let d = judge(buzz(startDef({ a: 8, b: 6 }), 'a', T0 + 1000), true, T0 + 2000);
   d = duelAfterReveal(d);
-  assert.equal(d.phase, 'done');
-  assert.equal(d.champion, 'a');
+  assert.deepEqual([d.phase, d.champion, d.scores.a], ['done', 'a', 12]);
+  let e = tick(startDef({ a: 5, b: 10 }), T0 + 8000);
+  e = duelAfterReveal(judge(buzz(e, 'b', T0 + 9000), true, T0 + 9500));
+  assert.deepEqual([e.phase, e.champion, e.scores.b], ['done', 'b', 13]);
+  // 11 points : pas encore champion, définition suivante (a se trompe, b reprend la case à 4 points)
+  let f = tick(judge(buzz(startDef({ a: 0, b: 7 }), 'a', T0 + 100), false, T0 + 200), T0 + 200 + P.handover * 1000);
+  f = judge(buzz(f, 'b', f.zoneEndsAt - 1000), true, f.zoneEndsAt);
+  assert.equal(f.scores.b, 11);
+  assert.equal(duelAfterReveal(f).phase, 'ready');
+});
+
+test('Face-à-face (16, 17) : pause de l’hôte puis reprise au temps exact ; un finaliste qui quitte la scène', () => {
+  let m: Match = newMatch(['a', 'b'], 'g', 0);
+  m = startRound(announceRound(m, 0), 0);
+  assert.equal(m.play?.kind, 'duel');
+  m = { ...m, play: startDef() };
+  m = setPaused(m, true, T0 + 2000);
+  m = setPaused(m, false, T0 + 32_000);
+  const d = m.play as DuelState;
+  assert.equal(d.zoneEndsAt - (T0 + 32_000), 6000, 'il reste 6 s dans la zone à 4 points');
+  m = onDuelChoose(m, 'a', true, T0 + 33_000);
+  assert.equal(m.play, d, 'pas de choix de main en pleine définition');
+  m = dropPlayer(m, 'a', null, T0 + 40_000);
+  assert.equal(m.stage, 'champion');
+  assert.equal(m.champion, 'b');
+});
+
+test('Face-à-face : le meilleur de la Série d’Or choisit la main ; à égalité, le classement de la manche 1 départage', () => {
+  let m: Match = newMatch(['a', 'b', 'c'], 'g', 0);
+  m = { ...announceRound(m, 0), ranking: ['b', 'a', 'c'] };
+  m = startRound(m, 0);
+  const s = m.play;
+  assert.equal(s?.kind, 'serie');
+  if (s?.kind !== 'serie') return;
+  m = { ...m, play: { ...s, phase: 'done', scores: { a: 5, b: 5, c: 2 }, qualified: ['a', 'b'], tie: null } };
+  m = settle(m, 1000);
+  assert.deepEqual(m.ranking, ['b', 'a']);
+  m = startRound(nextRound(m, 2000), 3000);
+  const d = m.play as DuelState;
+  assert.equal(askDef(d, DEF, P, D, 4000).chooser, 'b');
 });
 
 // ───────── parties complètes simulées ─────────
@@ -196,6 +365,7 @@ function contentFor(r: () => number): Content {
   const next = () => pool[qi++ % pool.length];
   return {
     question: next,
+    serieOffer: () => ['geo', 'histoire', 'sport'],
     serieQuestion: next,
     definition: () => defs[di++ % defs.length],
     questionById: (id) => QUESTIONS.find((q) => q.id === id) ?? null,
@@ -266,17 +436,31 @@ function simulate(seed: number, opts: { drop?: boolean; pause?: boolean; reign?:
         }
         if (!silent.has(k) && now >= answerAt) {
           const item = p.kind === 'buzz' ? (p.q ? c.questionById(p.q.id) : null) : p.def ? c.definitionById(p.def.id) : null;
-          const ok = p.kind === 'buzz' ? r() < 0.6 : r() < 0.3 + 0.2 * p.clue;
+          const ok = p.kind === 'buzz' ? r() < 0.6 : r() < 0.3 + 0.2 * p.zone;
           if (item) apply((x) => onVerdict(onSpoke(x), ok, item as Question | Definition, now, ok ? 'bonne' : 'fausse'));
         }
       }
-      if (p.kind === 'duel' && p.phase === 'clue' && r() < 0.004 * (p.clue + 1)) apply((x) => onBuzz(x, p.hand, now));
+      if (p.kind === 'duel' && p.phase === 'choose' && r() < 0.01) apply((x) => onDuelChoose(x, p.chooser, r() < 0.7, now));
+      if (p.kind === 'duel' && p.phase === 'clue') {
+        assert.ok(!p.blocked.includes(p.hand), 'un candidat bloqué n’a jamais la main');
+        if (r() < 0.004 * (p.zone + 1)) apply((x) => onBuzz(x, p.hand, now));
+      }
+      // choix des thèmes : le mieux classé de la manche 1 choisit en premier ; parfois le candidat tarde (choix automatique)
+      if (p.kind === 'serie' && p.phase === 'pick' && seriePicker(p)) {
+        const who = seriePicker(p)!;
+        if (!Object.keys(p.picks).length) assert.equal(who, m.ranking.find((x) => p.players.includes(x)), 'le meilleur choisit en premier');
+        if (r() < 0.05) apply((x) => onSerieChoose(x, who, seriePickLeft(p)[0], now));
+      }
+      if (p.kind === 'serie' && p.phase === 'ready' && p.offer.length > 1) {
+        const themes = p.players.map((x) => p.picks[x]);
+        assert.equal(new Set(themes).size, themes.length, `un thème différent pour chacun : ${JSON.stringify(p.picks)}`);
+      }
       if (p.kind === 'serie' && p.phase === 'running' && p.q) {
         if (!serieAt) serieAt = now + 1200 + Math.floor(r() * 2500);
         if (now >= serieAt) {
           serieAt = 0;
           const q = c.questionById(p.q.id);
-          const v = r() < 0.1 ? 'pass' : r() < 0.6 ? 'ok' : 'no';
+          const v = r() < 0.6 ? 'ok' : 'no';
           if (q) apply((x) => onSerieAnswer(x, v, q, c.serieQuestion(x), now));
         }
       }
@@ -358,6 +542,27 @@ test('pause : les chronomètres reprennent là où ils étaient', () => {
   assert.equal(m.play?.kind === 'buzz' ? m.play.floorEndsAt - (now + 60_000) : -1, endsBefore);
 });
 
+test('le narrateur parle : la lecture et les chronomètres attendent, mais on peut buzzer et répondre', () => {
+  const c = contentFor(rng(7));
+  let m = newMatch(['a', 'b', 'c', 'd'], 'g', 0);
+  let now = 0;
+  while (!(m.play?.kind === 'buzz' && m.play.phase === 'reading')) m = step(m, (now += 100), c);
+  const readAt = m.play?.kind === 'buzz' ? m.play.readAt : 0;
+  // il parle 5 s : rien n'avance, la lecture repart ensuite d'où elle était
+  m = setHold(m, true, now);
+  assert.equal(step(m, now + 5000, c), m);
+  m = setHold(m, false, now + 5000);
+  assert.equal(m.play?.kind === 'buzz' ? m.play.readAt : -1, readAt + 5000);
+  assert.equal(m.hold, 0);
+  // pendant qu'il parle, un buzz compte ; le délai de réponse commence quand il a fini
+  m = setHold(m, true, now + 5000);
+  m = onBuzz(setHold(m, false, now + 6000), 'a', now + 6000);
+  m = { ...m, hold: now + 6000 };
+  assert.equal(m.play?.phase, 'answer');
+  m = setHold(m, false, now + 8000);
+  assert.equal(m.play?.kind === 'buzz' ? m.play.floorEndsAt : -1, now + 8000 + R.buzz.answerSec * 1000);
+});
+
 test('départage : seuls les ex-æquo peuvent buzzer, les qualifiés sûrs sont bloqués', () => {
   const c = contentFor(rng(9));
   let m = newMatch(['a', 'b', 'c', 'd'], 'g', 0);
@@ -377,4 +582,77 @@ test('départage : seuls les ex-æquo peuvent buzzer, les qualifiés sûrs sont 
   assert.equal(m.stage, 'roundEnd');
   assert.deepEqual(m.justOut, ['d']);
   assert.deepEqual([...m.players].sort(), ['a', 'b', 'c']);
+});
+
+// ───────── fragilités corrigées ─────────
+
+test('Série d’Or : une réponse qui arrive après la fin du chronomètre ne compte pas', () => {
+  let s = serieStart(serieOffer(newSerie(['a', 'b', 'c'], 2, 40), ['geo'], 12, 0), Q(0), 0);
+  s = serieAnswer(s, 'ok', Q(0), Q(1), 39_900);
+  assert.equal(s.scores.a, 1);
+  // le régisseur n'est pas encore passé, mais le temps est écoulé
+  s = serieAnswer(s, 'ok', Q(1), Q(2), 40_050);
+  assert.equal(s.scores.a, 1);
+  assert.equal(s.phase, 'turnEnd');
+  assert.deepEqual(s.history.a, ['ok']);
+});
+
+test('finale sans définition restante : celui qui mène gagne ; à égalité, une question de rapidité départage', () => {
+  const none = { ...contentFor(rng(3)), definition: () => null };
+  const duel = (scores: Record<string, number>): Match => {
+    let m = newMatch(['x', 'y'], 'g', 0);
+    let now = 0;
+    while (m.stage !== 'play') m = step(m, (now += 100), contentFor(rng(3)));
+    return { ...m, since: now, play: m.play?.kind === 'duel' ? { ...m.play, phase: 'ready', def: null, scores } : m.play };
+  };
+  // y mène : il est champion, x est éliminé
+  let m = step(duel({ x: 5, y: 8 }), 60_000, none);
+  assert.equal(m.stage, 'champion');
+  assert.equal(m.champion, 'y');
+  assert.deepEqual(m.justOut, ['x']);
+  // égalité : pas de champion désigné d'office, on passe par une question de rapidité
+  m = step(duel({ x: 7, y: 7 }), 60_000, none);
+  assert.equal(m.stage, 'tiebreak');
+  assert.equal(m.champion, null);
+  assert.equal(m.play?.kind, 'buzz');
+  let now = 60_100;
+  m = step(m, now, none);
+  assert.ok(openBuzzKey(m));
+  assert.deepEqual(lockedNow(m), []);
+  // y trouve : y est champion
+  m = marked(m, onVerdict(onSpoke(onBuzz(m, 'y', now)), true, none.questionById(m.play?.kind === 'buzz' ? m.play.q!.id : '')!, now), now);
+  for (let i = 0; i < 80 && m.stage !== 'champion'; i++) m = step(m, (now += 100), none);
+  assert.equal(m.stage, 'champion');
+  assert.equal(m.champion, 'y');
+  assert.deepEqual(m.justOut, ['x']);
+  assert.deepEqual(m.players, ['y']);
+});
+
+test('Série d’Or : jamais deux fois la même question tant que la banque n’est pas épuisée', () => {
+  for (const theme of ['cinema', 'langue', 'musique'] as const) {
+    const c = makeContent(theme, new Set<string>(), rng(11));
+    const m = { ...newMatch(['a', 'b', 'c'], 'g', 0), round: 2 as const, stage: 'play' as const, play: newSerie(['a', 'b', 'c'], 2, 40) };
+    const seen = new Set<string>();
+    // bien plus de questions qu'il n'y a de questions courtes dans ce thème
+    for (let i = 0; i < 40; i++) {
+      const q = c.serieQuestion(m);
+      assert.ok(q, `question ${i} (${theme})`);
+      assert.ok(!seen.has(q!.id), `question répétée après ${i} questions (${theme})`);
+      seen.add(q!.id);
+    }
+  }
+});
+
+test('banque de définitions : identifiants uniques, 4 indices, la réponse n’est pas donnée par les premiers indices', () => {
+  assert.ok(DEFINITIONS.length >= 36);
+  assert.equal(new Set(DEFINITIONS.map((d) => d.id)).size, DEFINITIONS.length);
+  assert.equal(new Set(DEFINITIONS.map((d) => normalize(d.answer))).size, DEFINITIONS.length);
+  for (const d of DEFINITIONS) {
+    assert.equal(d.clues.length, 4, d.id);
+    assert.ok(d.accept.length > 0, d.id);
+    const answer = normalize(d.answer);
+    // les trois premiers indices (4, 3 et 2 points) ne doivent pas contenir la réponse
+    for (const clue of d.clues.slice(0, 3)) assert.ok(!normalize(clue).includes(answer), `${d.id} : « ${clue} »`);
+    for (const a of d.accept) assert.match(a, /^[a-z0-9 ]+$/, `${d.id} : variante « ${a} » à écrire en minuscules sans accents`);
+  }
 });

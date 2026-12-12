@@ -5,6 +5,7 @@ import { QUESTIONS, type Category, type Question } from '../questionBank';
 import { DEFINITIONS, type Definition } from '../definitions';
 import type { Content } from './director';
 import type { Match } from './match';
+import { serieThemeOf } from './serie';
 
 export const CATEGORY_LABEL: Record<Category, string> = {
   culture: 'Culture générale',
@@ -27,11 +28,13 @@ const shuffle = <T>(a: T[], rnd: () => number) => {
   return b;
 };
 
-/** Le thème de la série d'un candidat (Série d'Or) : un thème différent pour chacun */
+/** Le thème choisi par le candidat en jeu (Série d'Or) */
 export function serieTheme(m: Match, themes: Category[]): Category {
-  const turn = m.play?.kind === 'serie' ? m.play.turn : 0;
-  return themes[turn % themes.length];
+  return (m.play?.kind === 'serie' ? serieThemeOf(m.play) : null) ?? themes[0];
 }
+
+/** Assez de questions courtes dans ce thème pour une série */
+const serieReady = (c: Category) => QUESTIONS.filter((q) => q.category === c && q.text.length <= 90).length >= 8;
 
 /**
  * Les questions d'une partie. `category` : la catégorie choisie par l'hôte ('all' : toutes).
@@ -64,11 +67,21 @@ export function makeContent(category: Category | 'all', used = new Set<string>()
       const pool = QUESTIONS.filter((q) => inCategory(q) && (m.stage === 'tiebreak' || q.difficulty <= 2));
       return pick(pool.length ? pool : QUESTIONS.filter(inCategory));
     },
+    serieOffer(m) {
+      // toujours des thèmes tirés au hasard (la catégorie de l'hôte vaut pour les autres manches)
+      const n = Math.min(m.rules.serie.themes, Math.max(2, m.players.length));
+      const ok = shuffle(all.filter(serieReady), rnd);
+      return (ok.length >= n ? ok : shuffle(all, rnd)).slice(0, n);
+    },
     serieQuestion(m) {
-      // questions courtes du thème de la série
+      // Questions courtes du thème de la série. Un candidat rapide peut épuiser un petit thème en 40 secondes :
+      // plutôt que de lui reposer une question déjà posée, on prend les questions plus longues du thème,
+      // puis les questions courtes des autres thèmes. On ne recommence la banque qu'en tout dernier.
       const theme = serieTheme(m, themes);
-      const short = QUESTIONS.filter((q) => q.category === theme && q.text.length <= 90);
-      return pick(short.length ? short : QUESTIONS.filter((q) => q.category === theme));
+      const inTheme = QUESTIONS.filter((q) => q.category === theme);
+      const pools = [inTheme.filter((q) => q.text.length <= 90), inTheme, QUESTIONS.filter((q) => q.text.length <= 90)];
+      const fresh = pools.find((pool) => pool.some((q) => !used.has(q.id)));
+      return pick(fresh ?? (pools[0].length ? pools[0] : inTheme));
     },
     definition() {
       let fresh = DEFINITIONS.filter((d) => !defsUsed.has(d.id) && (category === 'all' || d.category === category));

@@ -4,17 +4,20 @@
 // les buzz, les réponses et les verdicts arrivent par onBuzz / onSpoke / onVerdict / onSerieAnswer (match.ts).
 
 import { askBuzz, buzzAfterReveal, buzzTick } from './buzzRound';
+import { VOICE_LEAD_MS } from './rules';
 import { askDef, duelAfterReveal, duelTick } from './duel';
-import { announceRound, nextRound, settle, startRound, type Match } from './match';
-import { serieAnswer, serieCurrent, serieNextTurn, serieQuestionExpired, serieStart, serieTick } from './serie';
-import type { Question } from '../questionBank';
+import { announceRound, finalTiebreak, nextRound, settle, startRound, type Match } from './match';
+import { serieCurrent, serieNextTurn, serieOffer, seriePickTick, serieStart, serieTick } from './serie';
+import type { Category, Question } from '../questionBank';
 import type { Definition } from '../definitions';
 
 /** D'où viennent les questions (banque, historique d'utilisation) */
 export type Content = {
   /** question de rapidité (Grand Buzz, départages) */
   question: (m: Match) => Question | null;
-  /** question courte de la Série d'Or */
+  /** Série d'Or : les thèmes proposés au choix des candidats */
+  serieOffer: (m: Match) => Category[];
+  /** question courte de la Série d'Or, sur le thème du candidat en jeu */
   serieQuestion: (m: Match) => Question | null;
   /** définition du Face-à-face */
   definition: (m: Match) => Definition | null;
@@ -26,7 +29,7 @@ export type Content = {
 /** Ce qui identifie une étape : quand elle change, l'horloge du rythme repart */
 const signature = (m: Match) => {
   const p = m.play;
-  const n = !p ? '' : p.kind === 'serie' ? `${p.turn}.${p.qNo}` : p.kind === 'duel' ? `${p.defNo}.${p.clue}` : `${p.qNo}`;
+  const n = !p ? '' : p.kind === 'serie' ? `${p.turn}.${p.qNo}.${Object.keys(p.picks).length}` : p.kind === 'duel' ? `${p.defNo}.${p.zone}.${p.hand}` : `${p.qNo}`;
   return `${m.stage}|${m.round}|${p?.kind ?? ''}|${p?.phase ?? ''}|${n}`;
 };
 
@@ -56,7 +59,7 @@ function once(m: Match, now: number, c: Content): Match {
         const q = c.question(m);
         // plus de questions disponibles : on termine au classement
         if (!q) return put(m, buzzAfterReveal(p, p.qNo));
-        return put(m, askBuzz(p, q, m.r1Kind, now));
+        return put(m, askBuzz(p, q, m.r1Kind, now, VOICE_LEAD_MS));
       }
       case 'reading':
       case 'answer':
@@ -70,22 +73,21 @@ function once(m: Match, now: number, c: Content): Match {
 
   if (p.kind === 'serie') {
     switch (p.phase) {
+      case 'pick':
+        // les thèmes sont tirés, puis chacun choisit à son tour (on choisit pour lui s'il tarde)
+        if (!p.offer.length) return put(m, serieOffer(p, c.serieOffer(m), m.rules.serie.pickSec, now));
+        return put(m, seriePickTick(p, m.rules.serie.pickSec, now));
       case 'ready': {
         if (!serieCurrent(p)) return put(m, serieNextTurn(p));
-        if (!waited(pace.turnIntro)) return m;
+        // juste après le choix des thèmes, on laisse l'animateur annoncer les choix
+        const first = p.turn === 0 && p.offer.length > 1;
+        if (!waited(pace.turnIntro + (first ? pace.picksShown : 0))) return m;
         const q = c.serieQuestion(m);
         return q ? put(m, serieStart(p, q, now)) : put(m, serieNextTurn({ ...p, phase: 'turnEnd' }));
       }
-      case 'running': {
-        const t = serieTick(p, now);
-        if (t !== p) return put(m, t);
-        // question restée sans réponse : on passe à la suivante
-        if (p.q && serieQuestionExpired(p, m.rules.serie.perQuestionSec, now)) {
-          const cur = c.questionById(p.q.id);
-          if (cur) return put(m, serieAnswer(p, 'pass', cur, c.serieQuestion(m), now));
-        }
-        return m;
-      }
+      case 'running':
+        // pas de limite par question : seul le chronomètre de la série compte
+        return put(m, serieTick(p, now));
       case 'turnEnd':
         return waited(pace.turnEnd) ? put(m, serieNextTurn(p)) : m;
       case 'done':
@@ -97,14 +99,16 @@ function once(m: Match, now: number, c: Content): Match {
     switch (p.phase) {
       case 'ready': {
         const d = c.definition(m);
-        if (d) return put(m, askDef(p, d, m.rules.duel, now));
-        // plus de définitions : le mieux placé l'emporte
-        const [a, b] = p.players;
-        return settle(put(m, { ...p, phase: 'done', champion: (p.scores[b] ?? 0) > (p.scores[a] ?? 0) ? b : a }), now);
+        if (d) return put(m, askDef(p, d, m.rules.pace, m.rules.duel, now));
+        // plus de définitions : celui qui mène l'emporte ; à égalité, une question de rapidité les départage
+        return finalTiebreak(m, now);
       }
+      case 'choose':
+      case 'top':
       case 'clue':
       case 'answer':
-        return put(m, duelTick(p, p.def ? c.definitionById(p.def.id) : null, m.rules.duel, now));
+      case 'handover':
+        return put(m, duelTick(p, p.def ? c.definitionById(p.def.id) : null, m.rules.duel, m.rules.pace, now));
       case 'reveal':
         return waited(pace.reveal) ? put(m, duelAfterReveal(p)) : m;
       case 'done':
@@ -116,7 +120,7 @@ function once(m: Match, now: number, c: Content): Match {
 
 /** Fait avancer l'émission jusqu'à l'heure `now` (plusieurs étapes d'un coup si besoin) */
 export function step(m: Match, now: number, c: Content): Match {
-  if (m.paused) return m;
+  if (m.paused || m.hold) return m;
   let cur = m;
   for (let i = 0; i < 8; i++) {
     const next = once(cur, now, c);

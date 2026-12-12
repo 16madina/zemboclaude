@@ -89,8 +89,11 @@ export function newBuzzRound(players: string[], slots: number, target: number, p
 
 const keyOf = (b: BuzzState, attempt: number) => (b.q ? buzzKeyOf(b.game, b.tag, b.qNo, b.q.id, attempt) : null);
 
-/** Nouvelle question : l'animateur commence à lire, les buzzers s'ouvrent tout de suite */
-export function askBuzz(b: BuzzState, q: Question, kind: 'oral' | 'qcm', now: number): BuzzState {
+/**
+ * Nouvelle question : l'animateur commence à lire, les buzzers s'ouvrent tout de suite.
+ * `lead` : la lecture commence un instant plus tard (la voix du narrateur se prépare, voix et texte partent ensemble)
+ */
+export function askBuzz(b: BuzzState, q: Question, kind: 'oral' | 'qcm', now: number, lead = 0): BuzzState {
   if (b.phase !== 'ready') return b;
   const pub: PublicQ = { id: q.id, text: q.text, kind, category: q.category, ...(kind === 'qcm' ? { choices: [...q.choices] } : {}) };
   const next: BuzzState = {
@@ -99,7 +102,7 @@ export function askBuzz(b: BuzzState, q: Question, kind: 'oral' | 'qcm', now: nu
     qNo: b.qNo + 1,
     q: pub,
     readFrom: 0,
-    readAt: now,
+    readAt: now + lead,
     wordsShown: 0,
     attempt: 0,
     // les qualifiés ne buzzent plus
@@ -148,6 +151,8 @@ export function buzzJudge(
   rules: Pick<BuzzRules, 'openSec'>,
   now: number,
   given?: string,
+  /** temps écoulé sans réponse (pas une mauvaise réponse) */
+  late = false,
 ): BuzzState {
   const uid = b.floor;
   if (b.phase !== 'answer' || !uid || !b.q) return b;
@@ -177,7 +182,8 @@ export function buzzJudge(
       buzzKey: null,
       locked,
       wordsShown: total,
-      result: { uid: null, ok: false, answer: q.answer, given, fact: q.fact },
+      // on garde qui a répondu en dernier : l'animateur le nomme (« Pas tout à fait, X ! Il fallait dire… »)
+      result: { uid, ok: false, answer: q.answer, given, fact: q.fact, late },
     };
   }
   // les autres peuvent buzzer : la lecture reprend là où elle s'était arrêtée
@@ -192,7 +198,7 @@ export function buzzJudge(
     readAt: now,
     spoke: false,
     // la mauvaise réponse est connue de tous, mais pas la bonne
-    result: { uid, ok: false, answer: '', given },
+    result: { uid, ok: false, answer: '', given, late },
     openEndsAt: b.wordsShown >= total ? now + rules.openSec * 1000 : 0,
   };
   return { ...resumed, buzzKey: keyOf(resumed, attempt) };
@@ -202,7 +208,7 @@ export function buzzJudge(
 export function buzzTick(b: BuzzState, q: Pick<Question, 'answer' | 'fact'> | null, rules: Pick<BuzzRules, 'openSec'>, now: number): BuzzState {
   if (!q || !b.q) return b;
   if (b.phase === 'answer') {
-    if ((!b.spoke && now >= b.startBy) || now >= b.floorEndsAt) return buzzJudge(b, false, q, rules, now);
+    if ((!b.spoke && now >= b.startBy) || now >= b.floorEndsAt) return buzzJudge(b, false, q, rules, now, undefined, true);
     return b;
   }
   if (b.phase === 'reading') {

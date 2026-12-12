@@ -14,6 +14,9 @@ const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: true,
+  // Chrome met une vingtaine de secondes à démarrer sans écran sur ce Mac
+  timeout: 90_000,
+  protocolTimeout: 120_000,
   args: ['--autoplay-policy=no-user-gesture-required', '--use-gl=angle', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=720,1280'],
 });
 const page = await browser.newPage();

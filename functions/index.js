@@ -56,6 +56,9 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
     );
     if (a.exists || b.exists) throw new HttpsError('permission-denied', 'Tu ne peux plus accéder à ce live.');
     if (ban.exists) throw new HttpsError('permission-denied', 'Tu as été exclu(e) de ce live.');
+    // live réservé aux abonnés de l'hôte (réglage « Audience »)
+    const [air, fan] = await db.getAll(db.doc(`onAir/${room}`), db.doc(`users/${owner}/followers/${uid}`));
+    if (air.data()?.audience === 'followers' && !fan.exists) throw new HttpsError('permission-denied', 'Ce live est réservé aux abonnés.');
   }
   const live = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -407,7 +410,7 @@ async function bumpViewers(room, n) {
 exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, 1));
 exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => bumpViewers(e.params.room, -1));
 
-const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions' };
+const FORMAT_LABEL = { table: 'Zembo Table', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions', karaoke: 'Karaoké Live', live: 'Live' };
 
 /** Un live commence : ses abonnés sont prévenus */
 exports.liveStarted = onDocumentCreated(on('onAir/{room}'), async (e) => {
@@ -633,7 +636,7 @@ exports.accountDeleted = functionsV1
 // ── Blocage : users/{uid}/blocked/{bid} = uid a bloqué bid ──
 // On prévient le compte bloqué en silence (users/{bid}/blockedBy/{uid}) pour que chacun ne voie plus l'autre,
 // et on coupe les abonnements dans les deux sens (les compteurs suivent avec followRemoved).
-const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions'];
+const LIVE_FORMATS = ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke', 'live'];
 
 /** Sort `who` d'un live : coupé du serveur vidéo, retiré des spectateurs, des demandes et de la scène */
 async function kickFromRoom(room, who, svc) {
@@ -1089,8 +1092,10 @@ const INVITE_TEXT = {
   champions: 'au Défi des Champions',
   slam: 'à son Mic d’Or Thérapie',
   openmic: 'à son Micro Ouvert',
+  karaoke: 'à son Karaoké Live',
+  live: 'à son live',
 };
-const SHARE_TEXT = { table: 'Zembo Table', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert' };
+const SHARE_TEXT = { table: 'Zembo Table', lettres: 'Lettres d’Or', motdor: 'Mot d’Or', champions: 'Le Défi des Champions', slam: 'Mic d’Or Thérapie', openmic: 'Micro Ouvert', karaoke: 'Karaoké Live', live: 'un live' };
 exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
   const v = e.data?.data() || {};
   const ref = e.data?.ref;
@@ -1216,5 +1221,253 @@ exports.indexMembers = onSchedule({ schedule: 'every day 04:00', timeZone: 'Euro
     const p = await db.doc(`profiles/${d.id}`).get();
     if (p.data()?.searchV === SEARCH_V) continue;
     await indexMember(d.id, d.data()).catch(() => {});
+  }
+});
+
+// ── Le Défi des Champions : la voix du narrateur ──
+// narrate : transforme une réplique (annonce, question, nom d'un candidat…) en voix naturelle (Azure Speech, voix
+// neuronales françaises) et la garde dans Storage (tts/<empreinte>.mp3). Chaque phrase n'est fabriquée qu'une fois :
+// tous les téléphones du live téléchargent le même fichier. La clé Azure est un secret Firebase, jamais dans l'app.
+const AZURE_SPEECH_KEY = defineSecret('AZURE_SPEECH_KEY');
+const AZURE_SPEECH_REGION = 'francecentral';
+const NARRATOR_VOICES = {
+  // d'abord les voix « HD » d'Azure (les plus humaines), si la région les propose ; sinon les voix « multilingues »,
+  // puis Denise / Henri
+  deena: ['fr-FR-Vivienne:DragonHDLatestNeural', 'fr-FR-VivienneMultilingualNeural', 'fr-FR-DeniseNeural'],
+  yves: ['fr-FR-Remy:DragonHDLatestNeural', 'fr-FR-RemyMultilingualNeural', 'fr-FR-HenriNeural'],
+};
+/** vitesse de base des phrases du narrateur (annonces, bravos…) : un peu plus vif que la voix d'origine */
+const NARRATOR_RATE = 14;
+const xmlEscape = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// `trim` : sans le blanc qu'Azure ajoute au début et à la fin (près d'une seconde) : la phrase suivante s'enchaîne,
+// et la durée mesurée est celle de la voix. Si la voix refuse ce réglage, on refait sans.
+async function azureTts(text, voice, rate = NARRATOR_RATE, trim = true) {
+  const r = `${rate >= 0 ? '+' : ''}${rate}%`;
+  const silence = trim ? '<mstts:silence type="Leading-exact" value="0ms"/><mstts:silence type="Tailing-exact" value="150ms"/>' : '';
+  const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="fr-FR"><voice name="${voice}">${silence}<prosody rate="${r}">${xmlEscape(text)}</prosody></voice></speak>`;
+  const res = await fetch(`https://${AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: 'POST',
+    headers: {
+      'Ocp-Apim-Subscription-Key': AZURE_SPEECH_KEY.value(),
+      'Content-Type': 'application/ssml+xml',
+      'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+      'User-Agent': 'zembo-narrator',
+    },
+    body: ssml,
+  });
+  if (!res.ok) {
+    if (trim && res.status === 400) return azureTts(text, voice, rate, false);
+    throw new Error(`Azure ${res.status}`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+exports.narrate = onCall({ region: 'europe-west1', secrets: [AZURE_SPEECH_KEY], memory: '256MiB', concurrency: 40 }, async (req) => {
+  if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Connecte-toi.');
+  const text = String(req.data?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  const who = req.data?.voice === 'yves' ? 'yves' : 'deena';
+  // lecture d'une question : la voix doit durer autant que le texte qui s'affiche (mots par seconde)
+  const wps = Math.min(4, Math.max(1.5, Number(req.data?.wps) || 0)) || 0;
+  if (!text) throw new HttpsError('invalid-argument', 'Texte vide.');
+  const crypto = require('node:crypto');
+  const { randomUUID } = crypto;
+  const voices = NARRATOR_VOICES[who];
+  const hash = crypto.createHash('sha1').update(`v3|${who}|${wps ? `${wps}|` : ''}${text}`).digest('hex');
+  const bucket = getStorage().bucket();
+  const file = bucket.file(`tts/${hash}.mp3`);
+  const url = (token) =>
+    `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(file.name)}?alt=media&token=${token}`;
+  // déjà fabriquée : on renvoie l'adresse
+  try {
+    const [meta] = await file.getMetadata();
+    const token = meta.metadata?.firebaseStorageDownloadTokens?.split(',')[0];
+    if (token) return { url: url(token), cached: true };
+  } catch {
+    // pas encore là
+  }
+  let audio = null;
+  let voice = null;
+  for (const v of voices) {
+    try {
+      audio = await azureTts(text, v);
+      voice = v;
+      break;
+    } catch (err) {
+      console.warn('narrate', v, err.message);
+    }
+  }
+  if (!audio) throw new HttpsError('unavailable', 'Voix indisponible.');
+  console.info('narrate voix', voice);
+  // vitesse réglée sur le texte à l'écran : on mesure la durée (MP3 à 48 kb/s) et on refait la voix au bon rythme
+  if (wps) {
+    const words = text.split(/\s+/).filter(Boolean).length;
+    const target = words / wps;
+    const dur = (audio.length * 8) / 48000;
+    const ratio = dur / target;
+    if (target > 0.8 && Math.abs(ratio - 1) > 0.06) {
+      const rate = Math.max(-25, Math.min(60, Math.round((1 + NARRATOR_RATE / 100) * ratio * 100 - 100)));
+      try {
+        audio = await azureTts(text, voice, rate);
+      } catch (err) {
+        console.warn('narrate rythme', err.message);
+      }
+    }
+  }
+  const token = randomUUID();
+  await file.save(audio, {
+    contentType: 'audio/mpeg',
+    resumable: false,
+    metadata: { cacheControl: 'public, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token } },
+  });
+  return { url: url(token), cached: false };
+});
+
+// ── Le Défi des Champions : la reconnaissance des réponses dites à voix haute ──
+// championsListen : l'hôte lance une partie en live ; l'agent (le même que les sous-titres, en mode « réponse »)
+// entre dans la salle, écoute le joueur qui a la parole et renvoie ce qu'il dit. Une seule fois par live.
+exports.championsListen = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Connecte-toi.');
+  const room = `champions-${uid}`;
+  // seulement l'hôte, pour son propre live en cours
+  const live = await getFirestore().doc(`lives/${room}`).get();
+  if (!live.exists) throw new HttpsError('failed-precondition', 'Pas de live en cours.');
+  const client = new AgentDispatchClient(LIVEKIT_URL.replace('wss://', 'https://'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+  const existing = await client.listDispatch(room).catch(() => []);
+  const already = existing.some((d) => d.agentName === SUBTITLES_AGENT && String(d.metadata || '').includes('"mode":"answer"'));
+  if (already) return { ok: true, already: true };
+  // l'agent enverra chaque réponse (quelques secondes de voix) à championsHear, avec ce jeton valable le temps du live
+  const token = require('node:crypto').randomBytes(24).toString('hex');
+  await getFirestore().doc(`listenTokens/${room}`).set({ token, host: uid, exp: Date.now() + 4 * 3600 * 1000 });
+  await client.createDispatch(room, SUBTITLES_AGENT, {
+    metadata: JSON.stringify({
+      mode: 'answer',
+      host: uid,
+      language: 'fr',
+      maxSeconds: 3 * 3600,
+      hear: { url: `https://europe-west1-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/championsHear`, token },
+    }),
+  });
+  return { ok: true };
+});
+
+// championsHear : reconnaît une réponse dite à voix haute (quelques secondes de son envoyées par l'agent du live).
+// La reconnaissance est celle d'Azure Speech (la même clé que la voix du narrateur). Rien n'est enregistré.
+const wavOf = (pcm, rate) => {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+};
+// `hints` : les réponses possibles de la question (la bonne et, s'il y en a, les propositions) : la reconnaissance
+// les préfère quand ce qu'elle entend y ressemble (« le faon » plutôt que « le fin »). Avec indices on passe par le
+// SDK d'Azure (l'envoi simple ne les accepte pas) ; sans indices, ou en cas de panne, par l'envoi simple.
+async function azureStt(pcm, hints = [], lang = 'fr-FR') {
+  if (hints.length) {
+    try {
+      return await azureSttHinted(pcm, hints, lang);
+    } catch (e) {
+      console.warn('championsHear indices', String(e.message || e));
+    }
+  }
+  const r = await fetch(
+    `https://${AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${lang}&format=detailed&profanity=raw`,
+    {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': AZURE_SPEECH_KEY.value(),
+        'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
+        Accept: 'application/json',
+      },
+      body: wavOf(pcm, 16000),
+    },
+  );
+  if (!r.ok) throw new Error(`Azure ${r.status}`);
+  const j = await r.json();
+  const best = j.NBest?.[0];
+  const text = String(j.DisplayText || best?.Display || '').trim();
+  // autres écritures de la même réponse (« 11 » / « onze »), et les autres propositions du service
+  const alt = [best?.ITN, best?.Lexical, ...(j.NBest || []).slice(1, 3).map((n) => n.Display)]
+    .map((t) => String(t || '').trim())
+    .filter((t, i, all) => t && t !== text && all.indexOf(t) === i);
+  return { text, alt, status: j.RecognitionStatus };
+}
+function azureSttHinted(pcm, hints, lang) {
+  const sdk = require('microsoft-cognitiveservices-speech-sdk');
+  const cfg = sdk.SpeechConfig.fromSubscription(AZURE_SPEECH_KEY.value(), AZURE_SPEECH_REGION);
+  cfg.speechRecognitionLanguage = lang;
+  cfg.outputFormat = sdk.OutputFormat.Detailed;
+  cfg.setProfanity(sdk.ProfanityOption.Raw);
+  const push = sdk.AudioInputStream.createPushStream(sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1));
+  push.write(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
+  push.close();
+  const rec = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromStreamInput(push));
+  const list = sdk.PhraseListGrammar.fromRecognizer(rec);
+  for (const h of hints) list.addPhrase(h);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      rec.close();
+      reject(new Error('délai dépassé'));
+    }, 8000);
+    rec.recognizeOnceAsync(
+      (result) => {
+        clearTimeout(timer);
+        rec.close();
+        let j = {};
+        try {
+          j = JSON.parse(result.json || '{}');
+        } catch {
+          // réponse illisible : on garde le texte simple
+        }
+        const best = j.NBest?.[0];
+        const text = String(result.text || j.DisplayText || best?.Display || '').trim();
+        const alt = [best?.ITN, best?.Lexical, ...(j.NBest || []).slice(1, 3).map((n) => n.Display)]
+          .map((t) => String(t || '').trim())
+          .filter((t, i, all) => t && t !== text && all.indexOf(t) === i);
+        resolve({ text, alt, status: j.RecognitionStatus || (text ? 'Success' : 'NoMatch'), hinted: true });
+      },
+      (err) => {
+        clearTimeout(timer);
+        rec.close();
+        reject(new Error(String(err)));
+      },
+    );
+  });
+}
+/** indices envoyés par l'agent (en-tête x-hints, JSON en base64) : quelques courtes phrases au plus */
+const hintsOf = (raw) => {
+  try {
+    const list = JSON.parse(Buffer.from(String(raw || ''), 'base64').toString('utf8'));
+    return Array.isArray(list) ? list.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12).map((t) => t.trim().slice(0, 80)) : [];
+  } catch {
+    return [];
+  }
+};
+exports.championsHear = onRequest({ region: 'europe-west1', secrets: [AZURE_SPEECH_KEY], maxInstances: 10, memory: '256MiB' }, async (req, res) => {
+  try {
+    if (req.method !== 'POST') return res.status(405).end();
+    const room = String(req.get('x-room') || '');
+    const token = String(req.get('x-token') || '');
+    if (!/^champions-[\w-]{1,128}$/.test(room) || token.length < 24) return res.status(401).json({ error: 'auth' });
+    const d = (await getFirestore().doc(`listenTokens/${room}`).get()).data();
+    if (!d || d.token !== token || d.exp < Date.now()) return res.status(401).json({ error: 'auth' });
+    const pcm = req.rawBody;
+    // de 0,1 s à 12 s de son (16 kHz, 16 bits, mono)
+    if (!pcm || pcm.length < 3200 || pcm.length > 16000 * 2 * 12) return res.status(400).json({ error: 'audio' });
+    return res.json(await azureStt(pcm, hintsOf(req.get('x-hints'))));
+  } catch (e) {
+    console.warn('championsHear', String(e.message || e));
+    return res.status(502).json({ error: 'reconnaissance' });
   }
 });

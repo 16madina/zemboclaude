@@ -34,6 +34,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 60);
 camera.position.set(0.25, 2.0, 8.8);
 camera.lookAt(0.25, 1.85, 0);
+const closeUp = params.get('cam') === 'close';
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.4, 0.55, 0.9));
@@ -109,9 +110,13 @@ function command(c: HostCommand): Promise<void> {
 }
 (window as unknown as { zemboHost: { send: (c: HostCommand) => Promise<void> } }).zemboHost = { send: command };
 // diagnostic : position et état de l'animateur
+// diagnostic : forcer les paupières dessinées (0 ouvertes … 1 fermées ; null pour revenir aux clignements)
+(window as unknown as { __zemboLids: (v: number | null) => void }).__zemboLids = (v) => {
+  if (host instanceof HumanHost) host.lidTest = v;
+};
 (window as unknown as { __zemboDebug: () => unknown }).__zemboDebug = () =>
   host
-    ? { x: +host.position.x.toFixed(2), loaded: true, voice: voice.source, speaking: voice.speaking, viseme: voice.viseme(), face: host instanceof HumanHost ? host.faceDebug : undefined, playing: host instanceof HumanHost ? host.playing : undefined }
+    ? { x: +host.position.x.toFixed(2), z: +host.position.z.toFixed(2), gait: host instanceof HumanHost ? host.gait : undefined, loaded: true, voice: voice.source, speaking: voice.speaking, viseme: voice.viseme(), face: host instanceof HumanHost ? host.faceDebug : undefined, playing: host instanceof HumanHost ? host.playing : undefined }
     : { loaded: false };
 
 // ── boucle d'affichage ──
@@ -123,8 +128,13 @@ function frame() {
   if (host instanceof HumanHost) host.update(dt, lvl, voice.viseme());
   else host?.update(dt, lvl);
   if (host) {
-    set.spot.target.position.set(host.position.x, 1, 0);
+    set.spot.target.position.set(host.position.x, 1, host.position.z);
     set.spot.position.x = host.position.x * 0.6;
+    // ?cam=close : gros plan sur le visage (pour régler la bouche et les expressions)
+    if (closeUp) {
+      camera.position.set(host.position.x, 1.92, host.position.z + 1.5);
+      camera.lookAt(host.position.x, 1.88, host.position.z);
+    }
   }
   set.update(dt, flash);
   composer.render();
@@ -132,9 +142,10 @@ function frame() {
 }
 
 // ── chargement du personnage ──
-//    Deena ou Yves : l'avatar créé à partir d'une photo s'il est là (public/models/<prénom>-metaperson.glb),
-//    sinon le personnage MakeHuman (<prénom>.glb).
-//    ?model=<nom> impose un fichier : ?model=yves pour le Yves MakeHuman, ?model=robot pour l'ancien personnage d'essai.
+//    Deena ou Yves : le personnage dessin animé s'il est là (public/models/<prénom>-meshy.glb, characters/build_meshy.py),
+//    sinon l'avatar créé à partir d'une photo (<prénom>-metaperson.glb), sinon le personnage MakeHuman (<prénom>.glb).
+//    ?model=<nom> impose un fichier : ?model=yves pour le Yves MakeHuman, ?model=deena-metaperson,
+//    ?model=robot pour l'ancien personnage d'essai.
 const modelParam = params.get('model') ?? '';
 const useRobot = modelParam === 'robot';
 const askedModel = /^[a-z0-9_-]+$/.test(modelParam) && !useRobot ? modelParam : null;
@@ -148,7 +159,17 @@ const exists = async (url: string) => {
   }
 };
 async function loadHost() {
-  const modelName = useRobot ? 'RobotExpressive' : (askedModel ?? ((await exists(`/models/${hostId}-metaperson.glb`)) ? `${hostId}-metaperson` : hostId));
+  // par défaut : le personnage dessin animé (Meshy) s'il est là, sinon l'avatar créé à partir d'une photo, sinon MakeHuman
+  let modelName = useRobot ? 'RobotExpressive' : askedModel;
+  if (!modelName) {
+    for (const name of [`${hostId}-meshy`, `${hostId}-metaperson`]) {
+      if (await exists(`/models/${name}.glb`)) {
+        modelName = name;
+        break;
+      }
+    }
+  }
+  modelName ??= hostId;
   const gltf = await new GLTFLoader().loadAsync(`/models/${modelName}.glb`);
   // un personnage livré sans animations peut les recevoir d'un fichier voisin, <nom>.anims.json
   // (créé par scripts/retarget-anims.mjs à partir des animations de Deena ou Yves)

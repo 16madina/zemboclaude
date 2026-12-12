@@ -1,3 +1,4 @@
+import { KaraokeRoom } from '../karaoke/KaraokeRoom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -27,6 +28,7 @@ import { ChampionsShow } from '../champions/ChampionsShow';
 import { LettresDor } from '../games/LettresDor';
 import { DemoPreview, DemoScene } from './DemoLive';
 import { Viewer } from './LiveViewer';
+import { SimpleLiveRoom } from './SimpleLive';
 import type { OnAirLive } from './onair';
 import { useHidden, useSafety } from '../lib/safety';
 import { Avatar } from '../lib/profiles';
@@ -147,6 +149,8 @@ function LiveScene({ live, onClose }: { live: OnAirLive; onClose: () => void }) 
   switch (live.format) {
     case 'table':
       return <TableRoom config={{ title: live.title, capacity: 6 }} hostRoom={live.room} onClose={onClose} />;
+    case 'live':
+      return <SimpleLiveRoom hostRoom={live.room} start={live} onClose={onClose} />;
     case 'openmic':
       return <MicroReal hostRoom={live.room} start={live} onClose={onClose} />;
     case 'slam':
@@ -157,6 +161,8 @@ function LiveScene({ live, onClose }: { live: OnAirLive; onClose: () => void }) 
       return <LettresDor open instant follow={live} onClose={onClose} />;
     case 'champions':
       return <ChampionsShow start={null} follow={live} onClose={onClose} />;
+    case 'karaoke':
+      return <KaraokeRoom hostRoom={live.room} start={live} onClose={onClose} />;
     default:
       return <Viewer start={live} onClose={onClose} />;
   }

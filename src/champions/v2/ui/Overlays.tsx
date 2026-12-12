@@ -15,8 +15,8 @@ const roundRules = (round: RoundNo, r: MatchRules) =>
   round === 1
     ? `Buzzez dès que vous savez, même pendant la lecture. 1 point par bonne réponse : les ${r.buzz.qualify} premiers à ${r.buzz.target} points sont qualifiés.`
     : round === 2
-      ? `Chacun son tour : ${r.serie.seconds} secondes pour enchaîner un maximum de bonnes réponses. « Je passe » est permis. Les ${r.serie.qualify} meilleurs vont en finale.`
-      : `Des définitions en 4 indices : ${r.duel.points.join(', ')} points. Celui qui a la main buzze ; s’il se trompe, la main passe. Premier à ${r.duel.target} points : champion !`;
+      ? `Le 1er de la manche choisit son thème parmi ${r.serie.themes}, le 2e parmi ceux qui restent, le dernier prend le dernier. Puis chacun son tour, ${r.serie.seconds} secondes pour répondre au maximum de questions. Les ${r.serie.qualify} meilleurs vont en finale.`
+      : `Une définition se lit en ${r.duel.zones.reduce((a, b) => a + b, 0)} s : ${r.duel.points.join(', ')} points selon le moment. La main alterne ; seul celui qui l’a peut buzzer. Une erreur bloque pour la définition. Premier à ${r.duel.target} points : champion !`;
 
 /** « Manche 1/3 · ⚡ Le Grand Buzz » sous le titre */
 export function RoundBar({ rect, round, tiebreak, sub }: { rect: Rect; round: RoundNo; tiebreak?: boolean; sub?: string }) {
@@ -150,7 +150,7 @@ export function ChampionOverlay({
       ))}
       <Animated.View style={[styles.champ, { transform: [{ scale: pop }] }]}>
         <MaterialCommunityIcons name="crown" size={70} color={GOLD} />
-        <Text style={styles.kicker}>CHAMPION</Text>
+        <Text style={styles.kicker}>CHAMPION ZEMBO</Text>
         <Text style={styles.champName}>{champ ? nameOf(champ) : '—'}</Text>
         {p && champ && <Text style={styles.champPts}>{p.scores[champ] ?? 0} points en finale</Text>}
         {m.streak > 0 && (
@@ -193,8 +193,11 @@ export function Lobby({
   onAction,
   secondary,
   onSecondary,
+  inWall,
 }: {
   rect: Rect;
+  /** posé dans le grand écran du fond (comme la question) : pas de cadre, le mur se voit derrière */
+  inWall?: boolean;
   title: string;
   text: string;
   action?: string;
@@ -203,7 +206,7 @@ export function Lobby({
   onSecondary?: () => void;
 }) {
   return (
-    <View style={[styles.abs, rect, styles.lobby]}>
+    <View style={[styles.abs, rect, styles.lobby, inWall && styles.lobbyWall]}>
       <Text style={styles.lobbyTitle}>{title}</Text>
       <Text style={styles.lobbyText}>{text}</Text>
       {(action || secondary) && (
@@ -317,6 +320,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(243,210,122,0.7)',
     zIndex: 30,
   },
+  lobbyWall: { justifyContent: 'center', borderWidth: 0, borderRadius: 14, backgroundColor: 'rgba(4,6,34,0.55)', paddingHorizontal: 16 },
   lobbyTitle: { color: GOLD, fontSize: 20, fontWeight: '900', textAlign: 'center' },
   lobbyText: { color: 'rgba(255,255,255,0.82)', fontSize: 13.5, textAlign: 'center', marginTop: 6, lineHeight: 19 },
 });
