@@ -32,3 +32,10 @@ export type GuestAction = 'mute' | 'unmute' | 'askMic' | 'camOff' | 'camBack' | 
 export function guestActions(g: { muted: boolean; micOn: boolean; camBlocked: boolean; camOn: boolean }): [GuestAction, GuestAction] {
   return [g.muted ? 'unmute' : g.micOn ? 'mute' : 'askMic', g.camBlocked ? 'camBack' : g.camOn ? 'camOff' : 'askCam'];
 }
+
+/** Une fois accepté(e) par l'hôte, on a une minute pour se préparer et monter ; ensuite la place est rendue */
+export const SEAT_MS = 60_000;
+export const secondsLeft = (from: number, now: number) => Math.max(0, Math.ceil((from + SEAT_MS - now) / 1000));
+
+/** Caméra et micro ne partent que pour l'hôte, ou pour un invité qui a dit oui dans l'aperçu */
+export const mayPublish = (role: 'host' | 'guest' | 'viewer', ready: boolean) => role === 'host' || (role === 'guest' && ready);

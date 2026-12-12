@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ASK_EVERY_MS, guestActions, makeAskLimit, readAsk, readReply } from '../guestAsk';
+import { ASK_EVERY_MS, guestActions, makeAskLimit, mayPublish, readAsk, readReply, secondsLeft } from '../guestAsk';
 
 test('menu d’un invité : couper ce qui est ouvert, demander ce qui est fermé, rendre ce qui est bloqué', () => {
   const g = { muted: false, micOn: true, camBlocked: false, camOn: true };
@@ -26,4 +26,17 @@ test('pas plus d’une demande toutes les 10 secondes par personne', () => {
   assert.equal(may('b', 'cam'), true);
   t = ASK_EVERY_MS;
   assert.equal(may('a', 'cam'), true);
+});
+
+test('rien n’est envoyé avant l’accord de l’invité', () => {
+  assert.equal(mayPublish('host', false), true);
+  assert.equal(mayPublish('guest', false), false);
+  assert.equal(mayPublish('guest', true), true);
+  assert.equal(mayPublish('viewer', true), false);
+});
+
+test('place gardée une minute, même si l’app était en arrière-plan', () => {
+  assert.equal(secondsLeft(0, 0), 60);
+  assert.equal(secondsLeft(0, 59_001), 1);
+  assert.equal(secondsLeft(0, 500_000), 0);
 });

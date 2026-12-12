@@ -21,7 +21,8 @@ import { LiveEndedScreen } from './LiveEnded';
 import { LiveShareSheet } from './LiveShareSheet';
 import { GiftDrawer } from './GiftDrawer';
 import { GuestHead, type LivePerson } from './GuestCard';
-import { ASK_TOPIC, REPLY_TOPIC, guestActions, makeAskLimit, readAsk, readReply, type AskWhat, type GuestAction } from './guestAsk';
+import { GuestPrepare } from './GuestPrepare';
+import { ASK_TOPIC, REPLY_TOPIC, guestActions, makeAskLimit, mayPublish, readAsk, readReply, type AskWhat, type GuestAction } from './guestAsk';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
@@ -109,6 +110,10 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const stage = useStage(room, { host: isHost, slots: SLOTS, pseudo, capacity: SLOTS + 1 });
   const role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
   const asked = stage.role === 'requested';
+  // invité accepté : il se prépare d'abord (aperçu pour lui seul) ; `ready` quand il a touché « Monter en direct »
+  const [ready, setReady] = useState(false);
+  if (role !== 'guest' && ready) setReady(false);
+  const onAir = mayPublish(role, ready);
   const mutedByHost = stage.muted.includes(me);
   const camBlocked = stage.camOff.includes(me);
 
@@ -131,7 +136,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       .finally(() => setFollowBusy(false));
   };
   useWatching(isHost || ended || !allowed ? null : room);
-  const media = useLiveMedia(ended || !allowed ? null : room, { publish: role !== 'viewer', camera: camOn && !camBlocked, mic: micOn && !mutedByHost, name: pseudo });
+  const media = useLiveMedia(ended || !allowed ? null : room, { publish: onAir, camera: camOn && !camBlocked, mic: micOn && !mutedByHost, name: pseudo });
 
   // l'apparence et la disposition choisies par l'hôte, envoyées à tout le live (et redite, pour ceux qui arrivent)
   const [look, setLook] = useState<Look>(NO_LOOK);
@@ -239,7 +244,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     const old = before.current;
     before.current = cur;
     const up = old && cur.find((u) => !old.includes(u));
-    if (up) toast.show(up === me ? 'Tu es en direct : ta caméra et ton micro sont ouverts' : `${stage.names[up] || 'Un invité'} rejoint le live`);
+    if (up && up !== me) toast.show(`${stage.names[up] || 'Un invité'} rejoint le live`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageKey]);
 
@@ -297,7 +302,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // côté invité : l'hôte me demande d'allumer ; je choisis
   const mine = useRef({ guest: false, cam: camOn, mic: micOn });
   useEffect(() => {
-    mine.current = { guest: role === 'guest', cam: camOn && !camBlocked, mic: micOn && !mutedByHost };
+    mine.current = { guest: role === 'guest' && ready, cam: camOn && !camBlocked, mic: micOn && !mutedByHost };
   });
   const asking = useRef(false);
   useEffect(() => {
@@ -548,7 +553,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             <Text style={[styles.mutedText, { color: colors.goldLight }]}>Connexion perdue, on te reconnecte…</Text>
           </View>
         )}
-        {!kbOpen && role !== 'viewer' && (!micOn || mutedByHost) && (
+        {!kbOpen && onAir && (!micOn || mutedByHost) && (
           <Pressable onPress={() => (tap(), toggleMic())} style={styles.muted} accessibilityRole="button">
             <Ionicons name="mic-off" size={14} color="#FF8A80" />
             <Text style={styles.mutedText}>{mutedByHost ? 'L’hôte a coupé ton micro' : 'Micro coupé · touche pour le rouvrir'}</Text>
@@ -672,10 +677,27 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             />
           ))}
       </Sheet>
+      <GuestPrepare
+        open={role === 'guest' && !ready && !ended}
+        host={hostName}
+        name={pseudo}
+        cam={camOn && !camBlocked}
+        mic={micOn && !mutedByHost}
+        onCam={() => (camBlocked ? toast.show('L’hôte a coupé ta caméra') : setCamOn((v) => !v))}
+        onMic={toggleMic}
+        onGo={() => {
+          setReady(true);
+          toast.show(`Tu es en direct${camOn && !camBlocked ? '' : ', sans caméra'}${micOn && !mutedByHost ? '' : ', micro coupé'}`);
+        }}
+        onLeave={(late) => {
+          run(stage.leave());
+          toast.show(late ? 'Ta place a été rendue : tu peux redemander à monter' : 'Tu restes spectateur');
+        }}
+      />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} overLive />
       <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
-        {role !== 'viewer' && (
+        {onAir && (
           <LookTools
             look={look}
             host={isHost}
