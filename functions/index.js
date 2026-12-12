@@ -453,26 +453,42 @@ const sleep = (t) => new Promise((r) => setTimeout(r, t));
 
 /**
  * Nombre de spectateurs : on recompte la liste au lieu d'ajouter ou retirer 1. Quand mille personnes arrivent
- * ensemble, les appels se regroupent (un compte commencé après mon arrivée me compte déjà), et le chiffre
- * finit toujours juste. liveMeta/{salle} : suivi tenu par le serveur (séance, dernier compte, pic).
+ * ensemble, une seule opération compte pour tout le groupe : elle se réserve d'abord le compte (claimAt), et les
+ * autres s'arrêtent, car un compte réservé après leur arrivée les inclut déjà.
+ * liveMeta/{salle} : suivi tenu par le serveur (séance, dernier compte réservé, pic).
  */
 async function recountViewers(room, wait = 1200) {
   const db = getFirestore();
   const since = Date.now();
-  if (wait) await sleep(wait);
   const metaRef = db.doc(`liveMeta/${room}`);
   const airRef = db.doc(`onAir/${room}`);
-  if (((await metaRef.get()).data()?.countedAt || 0) > since) return;
-  const countedAt = Date.now();
+  // pas tous à la même milliseconde
+  if (wait) await sleep(wait + Math.random() * 600);
+  let claimAt = 0;
+  for (let i = 0; i < 8 && !claimAt; i++) {
+    const meta = await metaRef.get();
+    if ((meta.data()?.claimAt || 0) > since) return;
+    const at = Math.max(Date.now(), (meta.data()?.claimAt || 0) + 1);
+    // refusé si quelqu'un a écrit entre-temps : on relit, et le plus souvent le compte est déjà réservé
+    const ok = await (meta.exists ? metaRef.update({ claimAt: at }, { lastUpdateTime: meta.updateTime }) : metaRef.create({ claimAt: at })).then(
+      () => true,
+      () => false,
+    );
+    if (ok) claimAt = at;
+    else await sleep(50 + Math.random() * 250);
+  }
+  if (!claimAt) return void console.warn('compteur occupé', room); // rattrapé au ménage des 5 minutes
   const n = (await airRef.collection('viewers').count().get()).data().count;
   await db.runTransaction(async (tx) => {
     const [meta, air] = await tx.getAll(metaRef, airRef);
     const m = meta.data() || {};
-    if (!air.exists || (m.countedAt || 0) >= countedAt) return;
+    // un compte plus récent est en cours : c'est lui qui écrira le bon chiffre
+    if (!air.exists || m.claimAt !== claimAt) return;
     if (air.data().viewers !== n) tx.update(airRef, { viewers: n });
     const peak = Math.max(m.peak || 0, n);
-    tx.set(metaRef, { countedAt, peak }, { merge: true });
-    if (m.sid && peak > (m.peak || 0)) tx.set(db.doc(`liveSessions/${m.sid}`), { peakViewers: peak }, { merge: true });
+    if (peak === (m.peak || 0)) return;
+    tx.set(metaRef, { peak }, { merge: true });
+    if (m.sid) tx.set(db.doc(`liveSessions/${m.sid}`), { peakViewers: peak }, { merge: true });
   });
 }
 const sidOf = async (room) => (await getFirestore().doc(`liveMeta/${room}`).get()).data()?.sid || null;
@@ -509,7 +525,9 @@ async function publishLives() {
 }
 
 // ── Séances : liveSessions/{salle_date}, l'historique de chaque live, gardé après sa fin ──
-const LOG_DAYS = 30; // messages du live gardés pour la modération
+// Messages du live gardés pour la modération : seulement si le live a été signalé, tant que config/live.keepChat n'est pas
+// activé. La politique de confidentialité promet de les effacer à la fin du live : la mettre à jour et prévenir d'abord.
+const LOG_DAYS = 30;
 const LOG_DAYS_REPORTED = 180; // si le live a été signalé
 const LOG_MAX = 2000;
 
@@ -538,7 +556,7 @@ async function openSession(room, l, createdMs) {
       },
       { merge: true },
     );
-    tx.set(db.doc(`liveMeta/${room}`), { sid, peak: 0, countedAt: 0, endReason: FieldValue.delete() }, { merge: true });
+    tx.set(db.doc(`liveMeta/${room}`), { sid, peak: 0, endReason: FieldValue.delete() }, { merge: true });
   });
   return sid;
 }
@@ -549,20 +567,22 @@ async function closeSession(room, l, createdMs, endedMs) {
   const ref = db.doc(`liveSessions/${sid}`);
   const metaRef = db.doc(`liveMeta/${room}`);
   const chat = db.collection(`onAir/${room}/chat`).where('createdAt', '<=', Timestamp.fromMillis(endedMs));
-  const [ses, meta, messages, seen, last] = await Promise.all([
+  const [ses, meta, messages, seen, last, config] = await Promise.all([
     ref.get(),
     metaRef.get(),
     chat.count().get(),
     ref.collection('seen').count().get(),
     chat.orderBy('createdAt', 'desc').limit(LOG_MAX).get(),
+    db.doc('config/live').get(),
   ]);
   if (ses.data()?.endedAt) return; // déjà fait (le serveur peut recevoir deux fois le même signal)
   const mine = meta.data()?.sid === sid ? meta.data() : {};
   const reported = !!ses.data()?.reported;
   const expireAt = new Date(endedMs + (reported ? LOG_DAYS_REPORTED : LOG_DAYS) * 86_400_000);
   // les derniers messages restent lisibles par la modération, puis s'effacent d'eux-mêmes
+  const keep = reported || config.data()?.keepChat === true;
   const w = db.bulkWriter();
-  last.docs.forEach((d) => void w.set(ref.collection('log').doc(d.id), { ...d.data(), expireAt, hold: reported }).catch(() => {}));
+  (keep ? last.docs : []).forEach((d) => void w.set(ref.collection('log').doc(d.id), { ...d.data(), expireAt, hold: reported }).catch(() => {}));
   await w.close();
   await ref.set(
     {
@@ -1340,6 +1360,7 @@ async function tidyRoom(room, people, svc) {
     ...ghosts.map((v) => v.ref.delete().catch(() => {})),
     ...bans.docs.filter((b) => here.has(b.id)).map((b) => kickFromRoom(room, b.id, svc)),
   ]);
+  await recountViewers(room, 0);
 }
 
 // ── Erreurs des téléphones ──

@@ -119,11 +119,30 @@ test('descendre de scène retire le droit d’envoyer', async () => {
 });
 
 // ── compteur ──
-test('compteur : 60 arrivées en même temps, le chiffre est exact', async () => {
+test('compteur : 300 arrivées en même temps, le chiffre est exact', async () => {
   const { sid } = await start();
-  await Promise.all(Array.from({ length: 60 }, (_, i) => enter(`vw${String(i).padStart(8, '0')}`)));
-  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 60);
-  assert.equal((await db.doc(`liveSessions/${sid}`).get()).data().peakViewers, 60);
+  await Promise.all(Array.from({ length: 300 }, (_, i) => enter(`vw${String(i).padStart(8, '0')}`)));
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 300);
+  assert.equal((await db.doc(`liveSessions/${sid}`).get()).data().peakViewers, 300);
+});
+
+test('compteur : arrivées et départs mélangés pendant plusieurs secondes', async () => {
+  await start();
+  const jobs = [];
+  for (let i = 0; i < 80; i++) {
+    const uid = `mx${String(i).padStart(8, '0')}`;
+    jobs.push(
+      (async () => {
+        await later(Math.random() * 2500);
+        await enter(uid);
+        if (i % 2) return;
+        await db.doc(`onAir/${ROOM}/viewers/${uid}`).delete();
+        await fire('viewerLeft', { room: ROOM, uid });
+      })(),
+    );
+  }
+  await Promise.all(jobs);
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 40);
 });
 
 test('compteur : un départ, et une app fermée brutalement', async () => {
@@ -143,6 +162,7 @@ test('compteur : un départ, et une app fermée brutalement', async () => {
     Date.prototype.getMinutes = real;
   }
   assert.equal((await db.doc(`onAir/${ROOM}/viewers/${GUEST}`).get()).exists, false);
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().viewers, 0);
 });
 
 // ── historique ──
@@ -162,7 +182,8 @@ test('historique : un live terminé laisse sa séance et ses messages', async ()
   assert.deepEqual(s.guests, [GUEST]);
   assert.equal(s.endReason, 'host');
   assert.ok(s.endedAt && s.seconds >= 0);
-  assert.equal((await db.collection(`liveSessions/${sid}/log`).get()).size, 2);
+  // promesse faite aux membres : les messages s'effacent à la fin du live
+  assert.equal((await db.collection(`liveSessions/${sid}/log`).get()).size, 0);
   assert.equal((await db.collection(`onAir/${ROOM}/chat`).get()).size, 0);
   assert.equal((await db.collection(`liveSessions/${sid}/seen`).get()).size, 0);
   assert.equal((await db.doc(`liveMeta/${ROOM}`).get()).exists, false);
@@ -198,7 +219,19 @@ test('live relancé tout de suite : sa salle et ses nouveaux messages restent', 
   assert.ok(snap);
 });
 
-test('live signalé : le signalement retrouve la séance, les messages sont gardés plus longtemps', async () => {
+test('live signalé pendant le live : ses messages sont gardés pour la modération', async () => {
+  const { snap, sid } = await start();
+  await say(VIEW, 'message grave');
+  const r = await db.collection('reports').add({ by: VIEW, type: 'live', ref: ROOM, status: 'open' });
+  await fire('reportAdded', { rid: r.id }, await r.get());
+  await end(snap);
+  const log = (await db.collection(`liveSessions/${sid}/log`).get()).docs;
+  assert.equal(log.length, 1);
+  assert.equal(log[0].data().hold, true);
+});
+
+test('conservation activée : 30 jours, puis 180 si le live est signalé après coup', async () => {
+  await db.doc('config/live').set({ keepChat: true });
   const { snap, sid } = await start();
   await say(VIEW, 'message grave');
   await end(snap);
