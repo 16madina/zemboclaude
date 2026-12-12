@@ -8,8 +8,14 @@ import { Sheet, tap } from '../talk/LiveKit';
 // Le tiroir des cadeaux du live (bouton 🎁 de la barre du bas).
 // Les Zems ne sont pas encore en vente : on montre les cadeaux, sans rien envoyer ni faire semblant d'avoir un solde.
 
-export function GiftDrawer({ open, onClose, to }: { open: boolean; onClose: () => void; to: string }) {
-  const [sel, setSel] = useState(GIFTS[0].name);
+/** `first` : le cadeau déjà choisi dans la fiche d'une personne */
+export function GiftDrawer({ open, onClose, to, first }: { open: boolean; onClose: () => void; to: string; first?: string }) {
+  const [sel, setSel] = useState(first ?? GIFTS[0].name);
+  const [seen, setSeen] = useState(first);
+  if (first !== seen) {
+    setSeen(first);
+    if (first) setSel(first);
+  }
   return (
     <Sheet open={open} onClose={onClose} title="Cadeaux" subtitle={`Pour ${to}`}>
       <View style={styles.balance}>

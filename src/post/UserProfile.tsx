@@ -28,15 +28,16 @@ function LiveFromProfile({ live, onClose }: { live: NonNullable<ReturnType<typeo
   return <LiveSwiper lives={[live]} start={0} onClose={onClose} />;
 }
 
-export function UserProfile({ target, onClose }: { target: ProfileTarget | null; onClose: () => void }) {
+/** `overLive` : ouvert pendant un live ; le profil glisse par-dessus (on le referme en tirant vers le bas), le live continue */
+export function UserProfile({ target, onClose, overLive }: { target: ProfileTarget | null; onClose: () => void; overLive?: boolean }) {
   return (
-    <Modal visible={!!target} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{target && <Body target={target} onClose={onClose} />}</SafeAreaProvider>
+    <Modal visible={!!target} animationType="slide" presentationStyle={overLive ? 'pageSheet' : 'fullScreen'} onRequestClose={onClose} onDismiss={overLive ? onClose : undefined}>
+      <SafeAreaProvider>{target && <Body target={target} onClose={onClose} overLive={overLive} />}</SafeAreaProvider>
     </Modal>
   );
 }
 
-function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void }) {
+function Body({ target, onClose, overLive }: { target: ProfileTarget; onClose: () => void; overLive?: boolean }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user, guest, requireAuth } = useSession();
@@ -55,7 +56,9 @@ function Body({ target, onClose }: { target: ProfileTarget; onClose: () => void 
   const hidden = useHidden();
   const iBlocked = safety.isBlocked(target.uid);
   // en direct en ce moment : on peut le rejoindre d'ici (regarder, demander à jouer)
-  const live = useOnAirLives().find((l) => l.uid === target.uid) ?? null;
+  // (pas depuis un live : on ouvrirait un deuxième live par-dessus le premier)
+  const onAir = useOnAirLives().find((l) => l.uid === target.uid) ?? null;
+  const live = overLive ? null : onAir;
   const [watching, setWatching] = useState(false);
   // « Message » : la conversation privée avec ce membre
   const [chat, setChat] = useState<ChatWith | null>(null);

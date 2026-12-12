@@ -12,6 +12,7 @@ import { useSession } from '../lib/session';
 import { AwayBadge } from '../games/presence';
 import { FILTERS } from '../post/edit';
 import { setFollow, useFollows } from '../post/social';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { ChatInput, LiveBadge, LiveChat, LiveSlide, OptionRow, Pill, Sheet, TINTS, Toast, liveStyles as L, tap, useFloaters, useToast, type LiveMsg } from '../talk/LiveKit';
 import { useTalkAbsences } from '../talk/TalkExtras';
 import { useChatAccess } from './chatAccess';
@@ -19,6 +20,7 @@ import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import { LiveShareSheet } from './LiveShareSheet';
 import { GiftDrawer } from './GiftDrawer';
+import { GuestHead, type LivePerson } from './GuestCard';
 import { ASK_TOPIC, REPLY_TOPIC, guestActions, makeAskLimit, readAsk, readReply, type AskWhat, type GuestAction } from './guestAsk';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
@@ -266,13 +268,17 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     if (!free) return toast.show(`Les ${SLOTS} places sont prises : fais descendre quelqu’un d’abord`);
     run(stage.accept(uid, name));
   };
-  // ── un invité touché : ce que l'hôte peut faire pour lui ──
-  const [picked, setPicked] = useState<{ uid: string; name: string } | null>(null);
-  const guestMenu = (uid: string, name: string) => {
+  // ── une personne touchée : sa fiche (profil, suivre, cadeau), et pour l'hôte ce qu'il peut faire ──
+  const [picked, setPicked] = useState<LivePerson | null>(null);
+  const openPerson = (uid: string, name: string) => {
+    if (!uid || uid === me) return;
     tap();
     setPicked({ uid, name });
     setSheet('guest');
   };
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
+  // à qui va le cadeau : la personne touchée, sinon l'hôte
+  const [giftFor, setGiftFor] = useState<{ name: string; gift?: string } | null>(null);
   const [mayAsk] = useState(() => makeAskLimit());
   const ask = (uid: string, name: string, what: AskWhat) => {
     if (!mayAsk(uid, what)) return toast.show(`Tu viens de demander à ${name} : laisse-lui un instant`);
@@ -400,7 +406,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       {role === 'viewer' && stage.canRequest && <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Annuler ma demande' : 'Demander à monter'} on={asked} onPress={askRise} />}
       {role === 'guest' && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
       <BarButton emoji="🌹" label="Envoyer une rose" onPress={sendRose} />
-      <BarButton emoji="🎁" label="Cadeaux" onPress={() => setSheet('gifts')} />
+      <BarButton emoji="🎁" label="Cadeaux" onPress={() => (setGiftFor(null), setSheet('gifts'))} />
       <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />
       <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
     </View>
@@ -432,15 +438,18 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       {/* en haut : l'hôte, les spectateurs, fermer */}
       <View style={[styles.top, { top: T + 6 }]} pointerEvents="box-none">
         <View style={styles.hostChip}>
-          <Avatar uid={stage.hostUid || (isHost ? me : '')} name={hostName} size={34} />
-          <View style={{ flexShrink: 1 }}>
-            <Text style={styles.hostName} numberOfLines={1}>
-              {hostName}
-            </Text>
-            <Text style={styles.liveTitle} numberOfLines={1}>
-              {title}
-            </Text>
-          </View>
+          {/* un spectateur touche l'hôte : sa fiche */}
+          <Pressable disabled={isHost} onPress={() => openPerson(stage.hostUid, hostName)} style={styles.hostWho} accessibilityRole="button" accessibilityLabel={`Fiche de ${hostName}`}>
+            <Avatar uid={stage.hostUid || (isHost ? me : '')} name={hostName} size={34} />
+            <View style={{ flexShrink: 1 }}>
+              <Text style={styles.hostName} numberOfLines={1}>
+                {hostName}
+              </Text>
+              <Text style={styles.liveTitle} numberOfLines={1}>
+                {title}
+              </Text>
+            </View>
+          </Pressable>
           {!isHost && !!me && !!stage.hostUid && (
             <Pressable
               onPress={() => follow(!following)}
@@ -474,8 +483,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           return (
             <Pressable
               key={p.uid || 'hote'}
-              disabled={!isHost || (p.host && !big)}
-              onPress={() => (p.host ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : guestMenu(p.uid, p.name))}
+              disabled={p.me && !(p.host && big)}
+              onPress={() => (p.host && isHost ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : openPerson(p.uid, p.name))}
               style={[styles.tile, cells ? cells[i] : { width: tileW, height: tileH }, p.speaking && p.mic && styles.tileOn]}
               accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
             >
@@ -559,7 +568,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       </KeyboardAvoidingView>
 
       {fly.layer}
-      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${hostName}`} />
+      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${giftFor?.name ?? hostName}`} first={giftFor?.gift} />
       <Toast text={toast.text} top={T + 70} />
 
       {/* l'hôte : qui veut monter, qui est déjà là */}
@@ -618,9 +627,25 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           </LinearGradient>
         </Pressable>
       </Sheet>
-      {/* l'hôte touche un invité */}
-      <Sheet open={sheet === 'guest'} onClose={close} title={picked?.name}>
+      {/* une personne du live touchée : sa fiche ; pour l'hôte, ses actions en dessous */}
+      <Sheet open={sheet === 'guest'} onClose={close}>
+        {!!picked && (
+          <GuestHead
+            key={picked.uid}
+            person={picked}
+            onProfile={() => {
+              close();
+              setTimeout(() => setProfileOf({ uid: picked.uid, pseudo: picked.name, name: picked.name }), 240);
+            }}
+            onGift={(gift) => {
+              close();
+              setGiftFor({ name: picked.name, gift });
+              setTimeout(() => setSheet('gifts'), 260);
+            }}
+          />
+        )}
         {!!picked &&
+          isHost &&
           [
             layout.big === picked.uid
               ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
@@ -647,6 +672,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             />
           ))}
       </Sheet>
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} overLive />
       <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
         {role !== 'viewer' && (
@@ -731,6 +757,7 @@ const styles = StyleSheet.create({
 
   top: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   hostChip: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 3, paddingRight: 10, paddingVertical: 3, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)' },
+  hostWho: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7 },
   hostName: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
   liveTitle: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600' },
 
