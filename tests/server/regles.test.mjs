@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { admin, closeAll, code, db, member, phone, wipe } from './outils.mjs';
 
+const { Timestamp } = admin;
 const HOST = 'hostAAAA1111';
 const VIEW = 'viewBBBB2222';
 const ROOM = `live-${HOST}`;
@@ -128,5 +129,4 @@ test('nombre de spectateurs : l’hôte ne peut pas le gonfler', async () => {
   const me = doc(phone(HOST), 'onAir', ROOM);
   assert.equal(await code(updateDoc(me, { aliveAt: serverTimestamp() })), 'ok');
   assert.equal(await code(updateDoc(me, { viewers: 5000 })), NO);
-  assert.ok(admin);
 });
