@@ -11,7 +11,7 @@ const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { AccessToken, TrackSource } = require('livekit-server-sdk');
-const { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageSources, cleanError } = require('./live');
+const { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError } = require('./live');
 
 initializeApp();
 
@@ -82,7 +82,6 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
     return created;
   });
   const onStage = host || (Array.isArray(live.stage) && live.stage.includes(uid));
-  const muted = !host && Array.isArray(live.muted) && live.muted.includes(uid);
 
   // le code sert seulement à entrer : 10 minutes suffisent (une fois dans la salle, LiveKit le renouvelle)
   const at = new AccessToken(LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value(), { identity: uid, name, ttl: '10m' });
@@ -92,7 +91,7 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
     canSubscribe: true,
     canPublish: onStage,
     canPublishData: true,
-    ...(onStage && format === 'live' ? { canPublishSources: stageSources(muted, TrackSource) } : {}),
+    ...(onStage && format === 'live' ? stageRights(host ? '' : uid, live, TrackSource) : {}),
   });
   return { url: LIVEKIT_URL, token: await at.toJwt(), onStage, host };
 });
@@ -113,13 +112,15 @@ exports.liveStageChanged = onDocumentUpdated(
     const after = ids(cur.stage);
     const mutedBefore = ids(old.muted);
     const muted = ids(cur.muted);
+    const camBefore = ids(old.camOff);
+    const camOff = ids(cur.camOff);
     const up = [...after].filter((x) => !before.has(x));
     const down = [...before].filter((x) => !after.has(x) && x !== cur.host);
-    // micro coupé ou rendu par l'hôte à une personne déjà sur scène
-    const changed = [...after].filter((x) => before.has(x) && x !== cur.host && mutedBefore.has(x) !== muted.has(x));
+    // micro ou caméra coupés ou rendus par l'hôte à une personne déjà sur scène
+    const changed = [...after].filter((x) => before.has(x) && x !== cur.host && (mutedBefore.has(x) !== muted.has(x) || camBefore.has(x) !== camOff.has(x)));
     if (!up.length && !down.length && !changed.length) return;
     const svc = roomService();
-    // live normal : le serveur retire vraiment le droit d'ouvrir le micro ; une app modifiée ne peut pas passer outre
+    // live normal : le serveur retire vraiment le droit d'ouvrir le micro ou la caméra ; une app modifiée ne peut pas passer outre
     const strict = room.startsWith('live-');
     const set = (identity, canPublish) =>
       svc
@@ -128,7 +129,7 @@ exports.liveStageChanged = onDocumentUpdated(
             canPublish,
             canSubscribe: true,
             canPublishData: true,
-            ...(strict && canPublish ? { canPublishSources: stageSources(muted.has(identity), TrackSource) } : {}),
+            ...(strict && canPublish ? stageRights(identity, cur, TrackSource) : {}),
           },
         })
         .catch(() => {}); // pas encore connecté : il recevra le bon droit à sa connexion

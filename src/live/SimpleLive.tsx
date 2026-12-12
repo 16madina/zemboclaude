@@ -7,7 +7,7 @@ import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { Avatar } from '../lib/profiles';
-import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
+import { useMessageMenu, useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 import { AwayBadge } from '../games/presence';
 import { FILTERS } from '../post/edit';
@@ -19,6 +19,7 @@ import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import { LiveShareSheet } from './LiveShareSheet';
 import { GiftDrawer } from './GiftDrawer';
+import { ASK_TOPIC, REPLY_TOPIC, guestActions, makeAskLimit, readAsk, readReply, type AskWhat, type GuestAction } from './guestAsk';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
@@ -46,6 +47,15 @@ import { useStage } from './stage';
 const SLOTS = MAX_GUESTS;
 /** une rose envoyée : elle s'envole sur tous les téléphones du live (gratuit, rien n'est enregistré) */
 const ROSE_TOPIC = 'zembo-rose';
+/** Micro et caméra d'un invité : couper tout de suite, ou demander (rallumer à sa place n'est pas possible) */
+const GUEST_ROWS: Record<GuestAction, { emoji: string; title: string; sub: string }> = {
+  mute: { emoji: '🔇', title: 'Couper son micro', sub: 'Personne ne l’entend plus' },
+  unmute: { emoji: '🎙', title: 'Rendre son micro', sub: 'La personne peut de nouveau parler' },
+  askMic: { emoji: '🎙', title: 'Demander d’ouvrir son micro', sub: 'Elle l’a coupé : elle peut accepter ou refuser' },
+  camOff: { emoji: '📷', title: 'Couper sa caméra', sub: 'On voit sa photo à la place' },
+  camBack: { emoji: '🎥', title: 'Rendre sa caméra', sub: 'On lui demande de la rallumer' },
+  askCam: { emoji: '🎥', title: 'Demander d’allumer sa caméra', sub: 'Elle peut accepter ou refuser' },
+};
 
 /** Côté hôte : la préparation, puis le live */
 export function SimpleLive({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -98,6 +108,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
   const asked = stage.role === 'requested';
   const mutedByHost = stage.muted.includes(me);
+  const camBlocked = stage.camOff.includes(me);
 
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(config?.mode !== 'audio');
@@ -118,7 +129,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       .finally(() => setFollowBusy(false));
   };
   useWatching(isHost || ended || !allowed ? null : room);
-  const media = useLiveMedia(ended || !allowed ? null : room, { publish: role !== 'viewer', camera: camOn, mic: micOn && !mutedByHost, name: pseudo });
+  const media = useLiveMedia(ended || !allowed ? null : room, { publish: role !== 'viewer', camera: camOn && !camBlocked, mic: micOn && !mutedByHost, name: pseudo });
 
   // l'apparence et la disposition choisies par l'hôte, envoyées à tout le live (et redite, pour ceux qui arrivent)
   const [look, setLook] = useState<Look>(NO_LOOK);
@@ -181,7 +192,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
 
   const guests = stage.stage
     .filter(Boolean)
-    .map((uid) => ({ uid, me: uid === me, name: stage.names[uid] || 'Invité', mic: !stage.muted.includes(uid) && !(uid === me && !micOn), speaking: speakers.has(uid === me ? 'me' : uid) }));
+    .map((uid) => ({ uid, me: uid === me, name: stage.names[uid] || 'Invité', mic: !stage.muted.includes(uid) && (uid === me ? micOn : media.status !== 'on' || media.micOn(uid)), speaking: speakers.has(uid === me ? 'me' : uid) }));
   const free = SLOTS - guests.length;
 
   // ── commentaires ──
@@ -230,7 +241,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageKey]);
 
-  const [sheet, setSheet] = useState<'guests' | 'invite' | 'more' | 'gifts' | null>(config?.mode === 'multi' && !config.rehearsal ? 'guests' : null);
+  const [sheet, setSheet] = useState<'guests' | 'guest' | 'invite' | 'more' | 'gifts' | null>(config?.mode === 'multi' && !config.rehearsal ? 'guests' : null);
   const [shareOpen, setShareOpen] = useState(false);
   const close = () => setSheet(null);
   // en répétition, personne ne peut entrer : ni invitation, ni partage
@@ -255,18 +266,80 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     if (!free) return toast.show(`Les ${SLOTS} places sont prises : fais descendre quelqu’un d’abord`);
     run(stage.accept(uid, name));
   };
+  // ── un invité touché : ce que l'hôte peut faire pour lui ──
+  const [picked, setPicked] = useState<{ uid: string; name: string } | null>(null);
   const guestMenu = (uid: string, name: string) => {
     tap();
-    const quiet = stage.muted.includes(uid);
-    showMenu(name, [
-      layout.big === uid
-        ? { label: 'Me remettre en grand', onPress: () => setLayout((l) => ({ ...l, big: '' })) }
-        : { label: 'Agrandir', onPress: () => setLayout((l) => ({ ...l, big: uid })) },
-      { label: quiet ? 'Rouvrir son micro' : 'Couper son micro', onPress: () => run(stage.toggleMute(uid)) },
-      { label: 'Faire descendre', onPress: () => run(stage.remove(uid)) },
-      { label: 'Exclure du live', destructive: true, onPress: () => room && safety.exclude(room, uid, name) },
-    ]);
+    setPicked({ uid, name });
+    setSheet('guest');
   };
+  const [mayAsk] = useState(() => makeAskLimit());
+  const ask = (uid: string, name: string, what: AskWhat) => {
+    if (!mayAsk(uid, what)) return toast.show(`Tu viens de demander à ${name} : laisse-lui un instant`);
+    const sent = media.sendData(ASK_TOPIC, { what }, true, uid);
+    toast.show(sent ? `Demande envoyée à ${name}` : `${name} n’est pas connecté(e) pour le moment`);
+  };
+  const doGuest = (uid: string, name: string, a: GuestAction) => {
+    if (a === 'askMic') return ask(uid, name, 'mic');
+    if (a === 'askCam') return ask(uid, name, 'cam');
+    if (a === 'mute' || a === 'unmute') return run(stage.toggleMute(uid));
+    run(stage.toggleCam(uid));
+    // rendue, mais toujours éteinte : c'est à l'invité de l'allumer
+    if (a === 'camBack') ask(uid, name, 'cam');
+  };
+
+  // côté invité : l'hôte me demande d'allumer ; je choisis
+  const mine = useRef({ guest: false, cam: camOn, mic: micOn });
+  useEffect(() => {
+    mine.current = { guest: role === 'guest', cam: camOn && !camBlocked, mic: micOn && !mutedByHost };
+  });
+  const asking = useRef(false);
+  useEffect(() => {
+    if (isHost) return;
+    return subscribe(ASK_TOPIC, (data, from) => {
+      const what = readAsk(data);
+      if (!what || from !== hostUid.current || !mine.current.guest || asking.current) return;
+      const reply = (ok: boolean) => {
+        asking.current = false;
+        if (ok) (what === 'cam' ? setCamOn : setMicOn)(true);
+        sendData.current(REPLY_TOPIC, { what, ok }, true, from);
+      };
+      if (mine.current[what]) return reply(true);
+      asking.current = true;
+      const thing = what === 'cam' ? 'ta caméra' : 'ton micro';
+      Alert.alert(`L’hôte te demande d’allumer ${thing}`, 'Tu peux refuser.', [
+        { text: 'Pas maintenant', style: 'cancel', onPress: () => reply(false) },
+        { text: 'Allumer', onPress: () => reply(true) },
+      ]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost]);
+  // caméra coupée par l'hôte : elle ne se rallume pas toute seule quand il la rend
+  const [wasBlocked, setWasBlocked] = useState(false);
+  if (camBlocked !== wasBlocked) {
+    setWasBlocked(camBlocked);
+    if (camBlocked) setCamOn(false);
+  }
+  useEffect(() => {
+    if (camBlocked && role === 'guest') toast.show('L’hôte a coupé ta caméra');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camBlocked]);
+
+  // côté hôte : la réponse de l'invité
+  const nameOf = useRef<(uid: string) => string | undefined>(() => undefined);
+  useEffect(() => {
+    nameOf.current = (uid) => guests.find((g) => g.uid === uid)?.name;
+  });
+  useEffect(() => {
+    if (!isHost) return;
+    return subscribe(REPLY_TOPIC, (data, from) => {
+      const r = readReply(data);
+      const name = nameOf.current(from);
+      if (r && name) toast.show(r.ok ? `${name} allume ${r.what === 'cam' ? 'sa caméra' : 'son micro'}` : `${name} préfère ne pas allumer ${r.what === 'cam' ? 'sa caméra' : 'son micro'}`);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost]);
+
   const askRise = () => {
     if (asked) {
       run(stage.cancelRequest());
@@ -315,8 +388,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // les cases vides : toutes celles de la disposition ; « Moi en grand » garde une seule case « Inviter » sous les invités
   const empty = shown === 'solo' ? (isHost && others.length && free ? 1 : 0) : Math.max(0, seatsOf(shown) - others.length);
   // « Latéral droit » : six cases, un peu plus petites pour laisser voir l'hôte
-  const tileW = shown === 'side' ? 80 : 92;
-  const tileH = Math.min(shown === 'side' ? 84 : 124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
+  const tileW = shown === 'side' ? 87 : 92;
+  const tileH = Math.min(shown === 'side' ? 92 : 124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
   const note = media.status === 'error' ? (media.why ?? 'Connexion à la vidéo impossible pour le moment') : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
 
   const toggleMic = () => (mutedByHost ? toast.show('L’hôte a coupé ton micro') : setMicOn((v) => !v));
@@ -545,6 +618,35 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           </LinearGradient>
         </Pressable>
       </Sheet>
+      {/* l'hôte touche un invité */}
+      <Sheet open={sheet === 'guest'} onClose={close} title={picked?.name}>
+        {!!picked &&
+          [
+            layout.big === picked.uid
+              ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
+              : { emoji: '🔍', title: 'Agrandir', sub: 'Cette personne prend la grande place', action: () => setLayout((l) => ({ ...l, big: picked.uid })), danger: false },
+            ...guestActions({
+              muted: stage.muted.includes(picked.uid),
+              micOn: media.status !== 'on' || media.micOn(picked.uid),
+              camBlocked: stage.camOff.includes(picked.uid),
+              camOn: !!media.cameraOf(picked.uid),
+            }).map((a) => ({ ...GUEST_ROWS[a], action: () => doGuest(picked.uid, picked.name, a), danger: false })),
+            { emoji: '⬇️', title: 'Faire descendre', sub: 'La personne redevient spectatrice', action: () => run(stage.remove(picked.uid)), danger: false },
+            { emoji: '🚫', title: 'Exclure du live', sub: 'Elle sort et ne peut pas revenir avant la fin', action: () => room && safety.exclude(room, picked.uid, picked.name), danger: true },
+          ].map((it) => (
+            <OptionRow
+              key={it.title}
+              emoji={it.emoji}
+              title={it.title}
+              sub={it.sub}
+              danger={it.danger}
+              onPress={() => {
+                close();
+                setTimeout(it.action, 240);
+              }}
+            />
+          ))}
+      </Sheet>
       <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
         {role !== 'viewer' && (
@@ -552,9 +654,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             look={look}
             host={isHost}
             mic={micOn && !mutedByHost}
-            cam={camOn}
+            cam={camOn && !camBlocked}
             onMic={toggleMic}
-            onCam={() => setCamOn((v) => !v)}
+            onCam={() => (camBlocked ? fromMore(() => toast.show('L’hôte a coupé ta caméra')) : setCamOn((v) => !v))}
             onTool={(t) => fromMore(() => setTool(t), true)}
             onFlip={() => fromMore(() => void media.flipCamera(), true)}
             say={(text) => fromMore(() => toast.show(text))}

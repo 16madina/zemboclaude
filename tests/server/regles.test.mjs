@@ -130,3 +130,13 @@ test('nombre de spectateurs : l’hôte ne peut pas le gonfler', async () => {
   assert.equal(await code(updateDoc(me, { aliveAt: serverTimestamp() })), 'ok');
   assert.equal(await code(updateDoc(me, { viewers: 5000 })), NO);
 });
+
+test('couper une caméra : l’hôte seulement ; l’invité ne peut pas se la rendre', async () => {
+  await go();
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: [VIEW, ''], names: {}, muted: [], camOff: [VIEW] });
+  const at = (u) => doc(phone(u), 'lives', ROOM);
+  assert.equal(await code(updateDoc(at(VIEW), { camOff: [] })), NO);
+  assert.equal(await code(updateDoc(at(VIEW), { muted: [] })), NO);
+  assert.equal(await code(updateDoc(at(HOST), { camOff: [] })), 'ok');
+  assert.equal(await code(updateDoc(at(HOST), { camOff: 'tout' })), NO);
+});

@@ -203,13 +203,15 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   // (quand l'hôte fait monter quelqu'un, le serveur lui donne le droit d'envoyer : on réessaie alors)
   const perms = status === 'on' ? roomRef.current?.localParticipant.permissions : undefined;
   const canPublish = !!perms?.canPublish;
-  // l'hôte a coupé mon micro : le serveur m'a retiré ce droit (2 = micro ; liste vide = tout est permis)
-  const canMic = canPublish && (!perms?.canPublishSources?.length || perms.canPublishSources.some((x) => Number(x) === 2));
+  // l'hôte a coupé mon micro ou ma caméra : le serveur m'a retiré ce droit (1 = caméra, 2 = micro ; liste vide = tout est permis)
+  const may = (source: number) => canPublish && (!perms?.canPublishSources?.length || perms.canPublishSources.some((x) => Number(x) === source));
+  const canCam = may(1);
+  const canMic = may(2);
   useEffect(() => {
     const r = roomRef.current;
     if (status !== 'on' || !r) return;
     const can = !!r.localParticipant.permissions?.canPublish;
-    const wantCam = can && opts.publish && opts.camera !== false;
+    const wantCam = can && canCam && opts.publish && opts.camera !== false;
     const wantMic = can && canMic && opts.publish && opts.mic;
     let off = false;
     void (async () => {
@@ -223,7 +225,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return () => {
       off = true;
     };
-  }, [status, canPublish, canMic, opts.publish, opts.mic, opts.camera]);
+  }, [status, canPublish, canCam, canMic, opts.publish, opts.mic, opts.camera]);
 
   /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */
   const micOn = (id: string): boolean => {

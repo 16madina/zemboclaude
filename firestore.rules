@@ -367,18 +367,22 @@ service cloud.firestore {
       function openOk() {
         return request.resource.data.get('open', false) is bool;
       }
+      // caméras coupées par l'hôte
+      function camOk() {
+        return request.resource.data.get('camOff', []) is list && request.resource.data.get('camOff', []).size() <= 20;
+      }
       allow read: if signedIn();
       allow create: if signedIn()
         && room.split('-').size() == 2 && room.split('-')[1] == request.auth.uid
         && request.resource.data.host == request.auth.uid
-        && request.resource.data.keys().hasOnly(['host', 'stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'createdAt', 'seating', 'open'])
-        && stageOk() && seatingOk() && openOk();
+        && request.resource.data.keys().hasOnly(['host', 'stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'createdAt', 'seating', 'open', 'camOff'])
+        && stageOk() && seatingOk() && openOk() && camOk();
       allow update: if signedIn() && (
         // l'hôte
         (request.auth.uid == resource.data.host
           && request.resource.data.host == resource.data.host
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'seating', 'open'])
-          && stageOk() && perfMusicOk() && seatingOk() && openOk())
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage', 'names', 'muted', 'capacity', 'perf', 'queue', 'since', 'seating', 'open', 'camOff'])
+          && stageOk() && perfMusicOk() && seatingOk() && openOk() && camOk())
         // Défi des Champions : un spectateur prend lui-même UNE place libre, si l'hôte a ouvert les places
         // (sans toucher aux autres places ; seulement son propre pseudo ; pas s'il est exclu ; entre amis : seulement un invité)
         || (resource.data.get('open', false) == true

@@ -67,6 +67,8 @@ type LiveDoc = {
   stage?: string[];
   names?: Record<string, string>;
   muted?: string[];
+  /** caméras coupées par l'hôte (live normal) */
+  camOff?: string[];
   capacity?: number;
   perf?: Perf | null;
   since?: Timestamp;
@@ -121,6 +123,8 @@ export function useStage(
         },
         { merge: true },
       );
+      // les caméras coupées pendant le live d'avant ne le restent pas
+      await updateDoc(ref, { camOff: [] }).catch(() => {});
       const old = [...(await getDocs(collection(db, 'lives', room, 'requests'))).docs, ...(await getDocs(collection(db, 'lives', room, 'hands'))).docs];
       await Promise.all(old.map((d) => deleteDoc(d.ref).catch(() => {})));
     })()
@@ -181,6 +185,7 @@ export function useStage(
   const hostUid = live?.host ?? (room ? room.slice(room.indexOf('-') + 1) : '');
   const names = live?.names ?? {};
   const muted = live?.muted ?? [];
+  const camOff = live?.camOff ?? [];
   const onStage = !!me && stage.includes(me);
   const requested = !onStage && requests.some((r) => r.uid === me);
   const role: StageRole = opts.host || (me && me === hostUid) ? 'host' : onStage ? 'stage' : requested ? 'requested' : 'viewer';
@@ -224,7 +229,7 @@ export function useStage(
   /** L'hôte fait descendre quelqu'un : il redevient spectateur */
   const remove = async (uid: string) => {
     if (!room) return;
-    await updateDoc(ref(), { stage: stage.map((x) => (x === uid ? '' : x)), muted: arrayRemove(uid) });
+    await updateDoc(ref(), { stage: stage.map((x) => (x === uid ? '' : x)), muted: arrayRemove(uid), ...(camOff.includes(uid) ? { camOff: arrayRemove(uid) } : {}) });
   };
 
   /** L'hôte place d'un coup les personnes sur scène (jeux : les vrais joueurs de la partie) */
@@ -268,6 +273,12 @@ export function useStage(
   const toggleMute = async (uid: string) => {
     if (!room) return;
     await updateDoc(ref(), { muted: muted.includes(uid) ? arrayRemove(uid) : arrayUnion(uid) });
+  };
+
+  /** L'hôte coupe (ou rend) la caméra de quelqu'un ; la personne la rallume elle-même */
+  const toggleCam = async (uid: string) => {
+    if (!room) return;
+    await updateDoc(ref(), { camOff: camOff.includes(uid) ? arrayRemove(uid) : arrayUnion(uid) });
   };
 
   /** L'hôte change le passage en cours (Mic d'Or Thérapie) */
@@ -371,6 +382,8 @@ export function useStage(
     leave,
     setStageList,
     toggleMute,
+    camOff,
+    toggleCam,
     setPerf,
     queue,
     setQueue,

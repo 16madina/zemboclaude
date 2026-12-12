@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseRoom, isAdult, sessionId, liveCard, stageSources, cleanError, LIVE_FORMATS } = require('../live');
+const { parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError, LIVE_FORMATS } = require('../live');
 
 test('salle : tous les formats de Zembo sont acceptés, rien d’autre', () => {
   for (const f of LIVE_FORMATS) assert.deepEqual(parseRoom(`${f}-abcDEF123456`), { format: f, owner: 'abcDEF123456' });
@@ -30,10 +30,15 @@ test('carte de la liste : le nécessaire, jamais un nombre négatif', () => {
   assert.ok(!('description' in c));
 });
 
-test('micro coupé : la caméra seulement', () => {
+test('droits sur scène : micro coupé, caméra coupée, les deux', () => {
   const S = { CAMERA: 1, MICROPHONE: 2 };
-  assert.deepEqual(stageSources(true, S), [1]);
-  assert.deepEqual(stageSources(false, S), [1, 2]);
+  const r = (live) => stageRights('u', live, S);
+  assert.deepEqual(r({}), { canPublish: true, canPublishSources: [1, 2] });
+  assert.deepEqual(r({ muted: ['u'] }), { canPublish: true, canPublishSources: [1] });
+  assert.deepEqual(r({ camOff: ['u'] }), { canPublish: true, canPublishSources: [2] });
+  // liste vide = « tout » pour LiveKit : il faut retirer le droit entier
+  assert.equal(r({ muted: ['u'], camOff: ['u'] }).canPublish, false);
+  assert.deepEqual(r({ muted: ['autre'], camOff: ['autre'] }).canPublishSources, [1, 2]);
 });
 
 test('erreur remontée : ni jeton, ni email, ni identifiant de compte', () => {

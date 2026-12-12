@@ -39,8 +39,15 @@ function liveCard(room, d) {
   };
 }
 
-/** Ce que l'hôte autorise une personne à envoyer : caméra et micro, ou caméra seule si son micro est coupé */
-const stageSources = (muted, S) => (muted ? [S.CAMERA] : [S.CAMERA, S.MICROPHONE]);
+/**
+ * Ce qu'une personne sur scène peut envoyer, d'après ce que l'hôte a coupé (micro, caméra).
+ * Pour LiveKit, une liste vide veut dire « tout est permis » : si les deux sont coupés, c'est canPublish qui devient faux.
+ */
+function stageRights(uid, live, S) {
+  const off = (l) => Array.isArray(l) && l.includes(uid);
+  const sources = [...(off(live.camOff) ? [] : [S.CAMERA]), ...(off(live.muted) ? [] : [S.MICROPHONE])];
+  return { canPublish: sources.length > 0, canPublishSources: sources };
+}
 
 /** Une erreur venue d'un téléphone : on retire ce qui pourrait identifier quelqu'un ou ouvrir un accès */
 function cleanError(text, max) {
@@ -52,4 +59,4 @@ function cleanError(text, max) {
     .slice(0, max);
 }
 
-module.exports = { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageSources, cleanError };
+module.exports = { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError };
