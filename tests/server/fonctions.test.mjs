@@ -445,3 +445,22 @@ test('live à deux : bloquer ou exclure l’autre créateur l’arrête tout de 
   await fire('liveBanned', { room: ROOM, uid: YVES });
   assert.deepEqual([await duoOf(ROOM), await duoOf(YROOM)], [undefined, undefined]);
 });
+
+test('demande de monter : l’hôte est prévenu, sauf s’il a invité la personne ou déjà répondu', async () => {
+  await db.doc(`users/${HOST}`).update({ pushTokens: ['ExponentPushToken[x]'] });
+  const ref = db.doc(`lives/${ROOM}/requests/${VIEW}`);
+  const activity = async () => (await db.collection(`users/${HOST}/activity`).get()).size;
+  const ask = async () => fire('stageRequest', { room: ROOM, uid: VIEW }, await ref.get());
+  await ref.set({ pseudo: 'view' });
+  await db.doc(`lives/${ROOM}/calls/${VIEW}`).set({});
+  await ask();
+  assert.equal(await activity(), 0);
+  await db.doc(`lives/${ROOM}/calls/${VIEW}`).delete();
+  const snap = await ref.get();
+  await ref.delete();
+  await fire('stageRequest', { room: ROOM, uid: VIEW }, snap);
+  assert.equal(await activity(), 0);
+  await ref.set({ pseudo: 'view' });
+  await ask();
+  assert.equal(await activity(), 1);
+});

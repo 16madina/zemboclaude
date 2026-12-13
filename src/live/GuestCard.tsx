@@ -13,7 +13,7 @@ import { formatCount } from '../utils/format';
 // La fiche d'une personne dans un live, quand on touche sa case (ou l'hôte, en haut) : sa photo ouvre son profil
 // par-dessus le live, on peut la suivre et lui choisir un cadeau. L'hôte a ses actions en dessous (micro, caméra…).
 
-export type LivePerson = { uid: string; name: string };
+export type LivePerson = { uid: string; name: string; /** son commentaire, si c'est lui qu'on a touché */ said?: { id: string; text: string } };
 
 export function GuestHead({ person, onProfile, onGift }: { person: LivePerson; onProfile: () => void; onGift: (gift: string) => void }) {
   const me = auth.currentUser?.uid;

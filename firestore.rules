@@ -481,6 +481,13 @@ service cloud.firestore {
         allow delete: if signedIn() && hostOf(room) == request.auth.uid;
         allow update: if false;
       }
+      // « Inviter à monter » : l'hôte appelle une personne ; elle seule (et lui) voit l'appel et peut l'effacer
+      match /calls/{uid} {
+        allow read: if isMe(uid) || (signedIn() && hostOf(room) == request.auth.uid);
+        allow create, update: if inOrder() && hostOf(room) == request.auth.uid && uid != request.auth.uid && stampOnly()
+          && !exists(/databases/$(database)/documents/lives/$(room)/bans/$(uid));
+        allow delete: if isMe(uid) || (signedIn() && hostOf(room) == request.auth.uid);
+      }
       // mains levées (« demander à parler ») : chacun la sienne ; l'hôte peut les baisser
       match /hands/{uid} {
         allow read: if signedIn();
@@ -538,10 +545,16 @@ service cloud.firestore {
           || get(/databases/$(database)/documents/onAir/$(room)).data.get('audience', 'all') == 'all'
           || exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
       }
+      // réponse : le commentaire cité existe, avec exactement ces mots (on ne fait dire à personne ce qu'il n'a pas écrit)
+      function replyOk() {
+        let r = request.resource.data.reply;
+        let m = get(/databases/$(database)/documents/onAir/$(room)/chat/$(r.id)).data;
+        return r.keys().hasOnly(['id', 'uid', 'pseudo', 'text']) && r.uid == m.uid && r.pseudo == m.pseudo && r.text == m.text;
+      }
       match /chat/{cid} {
         allow read: if canWatch();
         allow create: if inOrder()
-          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'filtered', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'text', 'filtered', 'createdAt', 'reply'])
           && (!('filtered' in request.resource.data) || request.resource.data.filtered is int)
           && request.resource.data.uid == request.auth.uid
           && pseudoIsMine()
@@ -553,7 +566,8 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 200
           && request.resource.data.createdAt == request.time
           && exists(/databases/$(database)/documents/onAir/$(room))
-          && chatOpen(room);
+          && chatOpen(room)
+          && (!('reply' in request.resource.data) || replyOk());
         allow delete: if signedIn()
           && (resource.data.uid == request.auth.uid
             || get(/databases/$(database)/documents/onAir/$(room)).data.uid == request.auth.uid);

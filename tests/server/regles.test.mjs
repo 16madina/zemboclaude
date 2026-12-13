@@ -161,3 +161,31 @@ test('live à deux : seul le serveur écrit l’autre créateur et les invitatio
   for (const [uid, res] of [[HOST, 'ok'], [VIEW, 'ok'], ['autreDDDD4444', NO]]) assert.equal(await code(getDoc(doc(phone(uid), 'duoAsks', 'a'))), res, uid);
   assert.equal(await code(setDoc(doc(phone(VIEW), 'duoAsks', 'b'), { from: HOST, to: VIEW, state: 'wait' })), NO);
 });
+
+test('répondre à un commentaire : le vrai commentaire, mot pour mot', async () => {
+  await go(HOST);
+  const first = await chat(HOST);
+  const at = collection(phone(VIEW), 'onAir', ROOM, 'chat');
+  const said = (reply) => addDoc(at, { uid: VIEW, pseudo: VIEW.toLowerCase().slice(0, 12), text: 'bien dit', createdAt: serverTimestamp(), reply });
+  const good = { id: first.id, uid: HOST, pseudo: HOST.toLowerCase().slice(0, 12), text: 'bonjour' };
+  assert.equal(await code(said(good)), 'ok');
+  for (const bad of [{ ...good, text: 'autre chose' }, { ...good, uid: VIEW }, { ...good, pseudo: 'x' }, { ...good, id: 'absent' }, { ...good, plus: 1 }, { id: first.id }, 'texte']) assert.equal(await code(said(bad)), NO, JSON.stringify(bad));
+  assert.equal(await code(chat(VIEW)), 'ok');
+});
+
+test('inviter à monter : seulement l’hôte, vu et effacé par la personne invitée, pas une personne exclue', async () => {
+  const OTHER = 'autrDDDD4444';
+  await member(OTHER);
+  const call = (as, uid = VIEW, data = { createdAt: serverTimestamp() }) => setDoc(doc(phone(as), 'lives', ROOM, 'calls', uid), data);
+  assert.equal(await code(call(OTHER)), NO);
+  assert.equal(await code(call(VIEW)), NO);
+  assert.equal(await code(call(HOST, VIEW, { createdAt: serverTimestamp(), plus: 1 })), NO);
+  assert.equal(await code(call(HOST)), 'ok');
+  assert.equal(await code(getDoc(doc(phone(VIEW), 'lives', ROOM, 'calls', VIEW))), 'ok');
+  assert.equal(await code(getDoc(doc(phone(OTHER), 'lives', ROOM, 'calls', VIEW))), NO);
+  assert.equal(await code(deleteDoc(doc(phone(OTHER), 'lives', ROOM, 'calls', VIEW))), NO);
+  assert.equal(await code(getDocs(collection(phone(HOST), 'lives', ROOM, 'calls'))), 'ok');
+  assert.equal(await code(deleteDoc(doc(phone(VIEW), 'lives', ROOM, 'calls', VIEW))), 'ok');
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
+  assert.equal(await code(call(HOST)), NO);
+});

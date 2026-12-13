@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,12 +40,14 @@ import {
   type GuestAction,
   type RaisedHand,
 } from './guestAsk';
+import { useHostCalls, useMyCall } from './calls';
+import { CallSheet } from './CallSheet';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
-import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from './onair';
+import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
 import { useStage } from './stage';
 
 // « Lancer un live » : le live normal, comme sur TikTok.
@@ -239,12 +241,28 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const access = useChatAccess(air ?? start, isHost);
   const msgs: LiveMsg[] = useMemo(
     () =>
-      feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
+      feed.map((m, i) => ({
+        id: m.id,
+        uid: m.uid,
+        user: m.pseudo,
+        text: m.text,
+        tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length],
+        me: m.uid === me,
+        real: true,
+        reply: m.reply && { user: m.reply.uid === me ? 'toi' : m.reply.pseudo, text: m.reply.text },
+      })),
     [feed, me],
   );
-  const send = (t: string) => {
+  const send = (t: string, reply?: LiveReply) => {
     if (rehearsal) return toast.show('Répétition : les commentaires sont coupés');
-    if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => toast.show('Message non envoyé'));
+    if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => toast.show('Message non envoyé'));
+  };
+  // répondre à un commentaire : le champ s'ouvre avec le commentaire choisi au-dessus
+  const [replyTo, setReplyTo] = useState<LiveReply | null>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const startReply = (r: LiveReply) => {
+    setReplyTo(r);
+    setTimeout(() => inputRef.current?.focus(), 60);
   };
 
   // un invité qui perd le réseau ou prend un appel garde sa place 2 minutes
@@ -259,11 +277,13 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     remove: (uid) => void stage.remove(uid).catch(() => {}),
   });
 
-  // quelqu'un demande à monter : l'hôte le voit tout de suite
+  // quelqu'un demande à monter : l'hôte le voit tout de suite (sauf si c'est lui qui l'a invité)
+  const calledRef = useRef<ReadonlyMap<string, string>>(new Map());
   const waitingCount = useRef(0);
   const lastRequest = stage.requests[stage.requests.length - 1];
   useEffect(() => {
-    if (isHost && !audio && stage.requests.length > waitingCount.current && lastRequest) toast.show(`${lastRequest.pseudo || 'Quelqu’un'} veut monter : touche « Invités »`);
+    if (isHost && !audio && stage.requests.length > waitingCount.current && lastRequest && !calledRef.current.has(lastRequest.uid))
+      toast.show(`${lastRequest.pseudo || 'Quelqu’un'} veut monter : touche « Invités »`);
     waitingCount.current = stage.requests.length;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage.requests.length]);
@@ -347,12 +367,42 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   };
   // ── une personne touchée : sa fiche (profil, suivre, cadeau), et pour l'hôte ce qu'il peut faire ──
   const [picked, setPicked] = useState<LivePerson | null>(null);
-  const openPerson = (uid: string, name: string) => {
+  const openPerson = (uid: string, name: string, said?: LivePerson['said']) => {
     if (!uid || uid === me) return;
     tap();
-    setPicked({ uid, name });
+    setPicked({ uid, name, said });
     setSheet('guest');
   };
+  // ── « Inviter à monter » : l'hôte appelle une personne du public ; elle accepte ou refuse ──
+  const calls = useHostCalls(room, isHost && !rehearsal, (name) => toast.show(`${name} préfère ne pas monter`));
+  useEffect(() => {
+    calledRef.current = calls.called;
+  });
+  const myCall = useMyCall(room, me, role === 'viewer' && !ended && !duo);
+  const callUp = (uid: string, name: string) => {
+    if (alone()) return;
+    if (!free) return toast.show(`Les ${SLOTS} places sont prises : fais descendre quelqu’un d’abord`);
+    if (media.present(uid) === false) return toast.show(`${name} n’est plus dans le live`);
+    toast.show(`Invitation envoyée à ${name}`);
+    run(calls.call(uid, name));
+  };
+  const answerCall = async (yes: boolean) => {
+    try {
+      if (!yes) return await myCall.refuse();
+      if (!asked) await stage.request(pseudo);
+      myCall.accepted();
+    } catch {
+      toast.show('Action impossible pour le moment');
+    }
+  };
+  // la personne que j'ai appelée a dit oui : elle monte tout de suite (elle passe d'abord par son aperçu)
+  const saidYes = isHost && !duo ? stage.requests.find((r) => calls.called.has(r.uid)) : undefined;
+  useEffect(() => {
+    if (!saidYes) return;
+    calls.endCall(saidYes.uid);
+    promote(saidYes.uid, saidYes.pseudo || 'Invité');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saidYes?.uid]);
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   // à qui va le cadeau : la personne touchée, sinon l'hôte
   const [giftFor, setGiftFor] = useState<{ name: string; gift?: string } | null>(null);
@@ -542,6 +592,29 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       : { emoji: '🔇', title: 'Couper son son', sub: `Seulement dans ton live : ${duoName} garde son micro dans le sien`, action: () => duoDo('hush', true), danger: false },
     { emoji: '⏹', title: 'Arrêter le live à deux', sub: 'Vos deux lives continuent séparément', action: stopDuo, danger: true },
   ];
+  /** l'hôte touche quelqu'un du public */
+  const outsideRows = (p: LivePerson) => {
+    const waits = stage.requests.some((r) => r.uid === p.uid);
+    const called = calls.called.has(p.uid);
+    return [
+      ...(duo
+        ? []
+        : [
+            called
+              ? { emoji: '⏳', title: 'Invitation envoyée', sub: 'Touche pour l’annuler', action: () => calls.endCall(p.uid), danger: false }
+              : waits
+                ? {
+                    emoji: '✋',
+                    title: audio ? 'Donner la parole' : 'Accepter sa demande',
+                    sub: 'Cette personne a demandé à monter',
+                    action: () => promote(p.uid, p.name),
+                    danger: false,
+                  }
+                : { emoji: '🎤', title: audio ? 'Inviter à parler' : 'Inviter à monter', sub: 'La personne accepte ou refuse', action: () => callUp(p.uid, p.name), danger: false },
+          ]),
+      { emoji: '🚫', title: 'Exclure du live', sub: 'Elle sort et ne peut pas revenir avant la fin', action: () => room && safety.exclude(room, p.uid, p.name), danger: true },
+    ];
+  };
   // à droite du champ (maquette) : invités, rose, cadeau, partage, trois points
   const buttons = (
     <View style={styles.buttons}>
@@ -752,7 +825,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       {/* en bas : les commentaires, les boutons, la saisie */}
       <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (own || !!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
         <View style={[styles.comments, { height: chatH }, !own && !kbOpen && !cells && rest.length + empty > 0 && { marginRight: tileW + 18 }]} pointerEvents="box-none">
-          <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={msgMenu} />
+          <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={msgMenu} onPress={(m) => m.uid && openPerson(m.uid, m.user, { id: String(m.id), text: m.text })} />
         </View>
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
           {!kbOpen && !!tool && (
@@ -796,7 +869,30 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             </Pressable>
           )}
           {access.canChat ? (
-            <ChatInput onSend={send} placeholder="Commenter…" smileyEnd right={kbOpen ? null : buttons} />
+            <>
+              {!!replyTo && (
+                <View style={styles.reply}>
+                  <Ionicons name="arrow-undo" size={15} color={colors.goldLight} />
+                  <Text style={styles.replyText} numberOfLines={1}>
+                    <Text style={{ color: colors.goldLight, fontWeight: '800' }}>{`Réponse à ${replyTo.pseudo}  `}</Text>
+                    {replyTo.text}
+                  </Text>
+                  <Pressable onPress={() => setReplyTo(null)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Ne plus répondre">
+                    <Ionicons name="close" size={18} color="rgba(255,255,255,0.75)" />
+                  </Pressable>
+                </View>
+              )}
+              <ChatInput
+                ref={inputRef}
+                onSend={(t) => {
+                  send(t, replyTo ?? undefined);
+                  setReplyTo(null);
+                }}
+                placeholder={replyTo ? 'Ta réponse…' : 'Commenter…'}
+                smileyEnd
+                right={kbOpen ? null : buttons}
+              />
+            </>
           ) : (
             <View style={[styles.closedRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
               <Text style={styles.closed} numberOfLines={2}>
@@ -919,43 +1015,57 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             }}
           />
         )}
+        {!!picked?.said && access.canChat && (
+          <OptionRow
+            emoji="💬"
+            title="Répondre"
+            sub={`« ${picked.said.text.length > 60 ? `${picked.said.text.slice(0, 59).trimEnd()}…` : picked.said.text} »`}
+            onPress={() => {
+              const { uid, name, said } = picked;
+              close();
+              if (said) setTimeout(() => startReply({ id: said.id, uid, pseudo: name, text: said.text }), 260);
+            }}
+          />
+        )}
         {!!picked &&
           isHost &&
-          (duo
-            ? picked.uid === duo.uid
-              ? duoRows
-              : []
-            : [
-                ...(audio
-                  ? []
-                  : [
-                      layout.big === picked.uid
-                        ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
-                        : {
-                            emoji: '🔍',
-                            title: 'Agrandir',
-                            sub: 'Cette personne prend la grande place',
-                            action: () => setLayout((l) => ({ ...l, big: picked.uid })),
-                            danger: false,
-                          },
-                    ]),
-                ...guestActions({
-                  muted: stage.muted.includes(picked.uid),
-                  micOn: media.status !== 'on' || media.micOn(picked.uid),
-                  camBlocked: stage.camOff.includes(picked.uid),
-                  camOn: !!media.cameraOf(picked.uid),
-                })
-                  .slice(0, audio ? 1 : 2)
-                  .map((a) => ({ ...GUEST_ROWS[a], action: () => doGuest(picked.uid, picked.name, a), danger: false })),
-                { emoji: '⬇️', title: 'Faire descendre', sub: 'La personne redevient spectatrice', action: () => bringDown(picked.uid), danger: false },
-                {
-                  emoji: '🚫',
-                  title: 'Exclure du live',
-                  sub: 'Elle sort et ne peut pas revenir avant la fin',
-                  action: () => room && safety.exclude(room, picked.uid, picked.name),
-                  danger: true,
-                },
-              ]
+          (!stage.stage.includes(picked.uid) && picked.uid !== duo?.uid
+            ? outsideRows(picked)
+            : duo
+              ? picked.uid === duo.uid
+                ? duoRows
+                : []
+              : [
+                  ...(audio
+                    ? []
+                    : [
+                        layout.big === picked.uid
+                          ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
+                          : {
+                              emoji: '🔍',
+                              title: 'Agrandir',
+                              sub: 'Cette personne prend la grande place',
+                              action: () => setLayout((l) => ({ ...l, big: picked.uid })),
+                              danger: false,
+                            },
+                      ]),
+                  ...guestActions({
+                    muted: stage.muted.includes(picked.uid),
+                    micOn: media.status !== 'on' || media.micOn(picked.uid),
+                    camBlocked: stage.camOff.includes(picked.uid),
+                    camOn: !!media.cameraOf(picked.uid),
+                  })
+                    .slice(0, audio ? 1 : 2)
+                    .map((a) => ({ ...GUEST_ROWS[a], action: () => doGuest(picked.uid, picked.name, a), danger: false })),
+                  { emoji: '⬇️', title: 'Faire descendre', sub: 'La personne redevient spectatrice', action: () => bringDown(picked.uid), danger: false },
+                  {
+                    emoji: '🚫',
+                    title: 'Exclure du live',
+                    sub: 'Elle sort et ne peut pas revenir avant la fin',
+                    action: () => room && safety.exclude(room, picked.uid, picked.name),
+                    danger: true,
+                  },
+                ]
           ).map((it) => (
             <OptionRow
               key={it.title}
@@ -970,6 +1080,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             />
           ))}
       </Sheet>
+      <CallSheet left={role === 'viewer' && !duo ? myCall.left : 0} host={hostName} hostUid={stage.hostUid} audio={audio} onAnswer={answerCall} />
       <GuestPrepare
         audio={audio}
         open={role === 'guest' && !ready && !ended}
@@ -1121,6 +1232,20 @@ const styles = StyleSheet.create({
   },
   handName: { color: '#fff', fontSize: 14, fontWeight: '800' },
   duoRow: { borderWidth: 1, borderColor: 'rgba(212,175,55,0.5)', marginBottom: 12 },
+  reply: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+    marginBottom: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(29,20,5,0.95)',
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.5)',
+  },
+  replyText: { flex: 1, color: 'rgba(255,255,255,0.8)', fontSize: 13 },
   handGo: { height: 36, borderRadius: 18, paddingHorizontal: 14, justifyContent: 'center' },
   handGoText: { color: '#1D1405', fontSize: 13, fontWeight: '900' },
   root: { flex: 1, backgroundColor: '#000' },

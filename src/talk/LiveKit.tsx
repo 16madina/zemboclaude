@@ -44,7 +44,7 @@ export const faceOf = (name: string, size = 120): string | number => {
 };
 
 // ── Chat en direct ──
-export type LiveMsg = { id: number | string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string };
+export type LiveMsg = { id: number | string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string; /** le commentaire auquel la personne répond */ reply?: { user: string; text: string } };
 
 export function useLiveChat(initial: [string, string][], auto: [string, string][], every = 3200) {
   const seq = useRef(100);
@@ -74,6 +74,7 @@ export function LiveChat({
   max = 7,
   style,
   onLongPress,
+  onPress,
   stacked,
 }: {
   msgs: LiveMsg[];
@@ -83,6 +84,8 @@ export function LiveChat({
   style?: StyleProp<ViewStyle>;
   /** appui long sur un message (signaler, bloquer, exclure) */
   onLongPress?: (m: LiveMsg) => void;
+  /** un commentaire touché (répondre, voir la personne) */
+  onPress?: (m: LiveMsg) => void;
 }) {
   const shown = msgs.slice(-max);
   return (
@@ -90,7 +93,8 @@ export function LiveChat({
       {shown.map((m, i) => (
         <Pressable
           key={m.id}
-          disabled={!onLongPress}
+          disabled={!onLongPress && !onPress}
+          onPress={onPress && (() => onPress(m))}
           onLongPress={() => onLongPress?.(m)}
           delayLongPress={350}
           style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }]}
@@ -107,6 +111,12 @@ export function LiveChat({
               {m.user}
               {stacked ? '\n' : ' '}
             </Text>
+            {!!m.reply && (
+              <Text style={styles.msgReply}>
+                {`↳ ${m.reply.user} : ${m.reply.text.length > 46 ? `${m.reply.text.slice(0, 45).trimEnd()}…` : m.reply.text}`}
+                {'\n'}
+              </Text>
+            )}
             {m.text}
           </Text>
         </Pressable>
@@ -491,6 +501,7 @@ const styles = StyleSheet.create({
   msg: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
   msgAv: { width: 22, height: 22, borderRadius: 11 },
   msgAvBig: { width: 32, height: 32, borderRadius: 16 },
+  msgReply: { color: 'rgba(255,255,255,0.65)', fontSize: 12, fontWeight: '600' },
   msgText: { flex: 1, color: colors.white, fontSize: 13, lineHeight: 18, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 3 },
   tray: {
     flexDirection: 'row',

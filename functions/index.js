@@ -641,6 +641,9 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
   const host = room.slice(room.indexOf('-') + 1);
   if (!host || host === e.params.uid) return;
   const r = e.data?.data() || {};
+  // l'hôte l'a invitée lui-même, ou a déjà répondu : pas besoin de le prévenir
+  const [call, still] = await getFirestore().getAll(getFirestore().doc(`lives/${room}/calls/${e.params.uid}`), getFirestore().doc(`lives/${room}/requests/${e.params.uid}`));
+  if (call.exists || !still.exists) return;
   if (!(await withinRate(`${e.params.uid}_request_${room}`, 3, 600))) return;
   const isTable = room.startsWith('table-');
   await addActivity(host, { kind: 'request', from: e.params.uid, pseudo: r.pseudo || '', text: isTable ? 'veut s’asseoir à ta table' : 'veut monter sur scène', room });
@@ -660,6 +663,11 @@ exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (
     return;
   }
   await filterField(e.data.ref, 'text', m, 'Chat de live');
+  // le commentaire cité dans une réponse passe aussi au filtre
+  if (m.reply?.text) {
+    const quoted = moderation.scan(String(m.reply.text));
+    if (quoted.hits) await e.data.ref.update({ 'reply.text': quoted.text }).catch(() => {});
+  }
 });
 
 /** Un live signalé : le signalement retrouve sa séance, et ses messages sont gardés plus longtemps */

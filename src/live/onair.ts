@@ -75,7 +75,9 @@ export type OnAirLive = {
   face?: number | string;
 };
 
-export type LiveChatMsg = { id: string; uid: string; pseudo: string; text: string; at: number };
+/** `reply` : le commentaire auquel la personne répond */
+export type LiveReply = { id: string; uid: string; pseudo: string; text: string };
+export type LiveChatMsg = { id: string; uid: string; pseudo: string; text: string; at: number; reply?: LiveReply };
 
 const BEAT = 15_000;
 const STALE = 90_000;
@@ -211,7 +213,7 @@ export function useLiveChatFeed(room: string | null, max = 40) {
             snap.docs
               .map((s) => {
                 const d = s.data();
-                return { id: s.id, uid: d.uid, pseudo: d.pseudo, text: d.text, at: ms(d.createdAt) || Date.now() };
+                return { id: s.id, uid: d.uid, pseudo: d.pseudo, text: d.text, at: ms(d.createdAt) || Date.now(), ...(d.reply ? { reply: d.reply as LiveReply } : {}) };
               })
               .reverse(),
           ),
@@ -228,16 +230,16 @@ export function useLiveChatFeed(room: string | null, max = 40) {
   }, [room, max]);
   // les messages des comptes bloqués sont masqués
   const hidden = useHidden();
-  return useMemo(() => (hidden.size ? msgs.filter((m) => !hidden.has(m.uid)) : msgs), [msgs, hidden]);
+  return useMemo(() => (hidden.size ? msgs.filter((m) => !hidden.has(m.uid) && !hidden.has(m.reply?.uid ?? '')) : msgs), [msgs, hidden]);
 }
 
 /** Envoie un message dans le chat d'un live */
-export async function sendLiveMessage(room: string, pseudo: string, text: string) {
+export async function sendLiveMessage(room: string, pseudo: string, text: string, reply?: LiveReply) {
   const uid = auth.currentUser?.uid;
   // insultes masquées avant l'envoi
   const { text: t, filtered } = prepare(text.trim().slice(0, 200));
   if (!uid || !t) return;
-  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), createdAt: serverTimestamp() });
+  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), ...(reply ? { reply } : {}), createdAt: serverTimestamp() });
 }
 
 /** L'hôte change, pendant le live, qui peut commenter (tout le monde, ses abonnés, personne) */
