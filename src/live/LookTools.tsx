@@ -52,7 +52,7 @@ export function LookTools({
           <Tool icon="creation" label="Beauté" on={mine.beauty > 0} onPress={() => onTool('beauty')} />
           <Tool icon="vector-circle-variant" circles label="Filtres" on={look.filter !== 'none'} onPress={() => onTool('filter')} />
           <Tool icon="auto-fix" label="Effets" on={look.effect !== 'none'} onPress={() => onTool('effect')} />
-          <Tool icon="image-outline" label="Arrière-plan" on={mine.background !== 'none'} onPress={() => onTool('background')} />
+          <Tool icon="image-outline" label="Arrière-plan" on={mine.background !== 'none' && mine.background !== 'vert'} onPress={() => onTool('background')} />
           <Tool icon="account-box-outline" label="Écran vert" on={mine.background === 'vert'} onPress={() => onTool('green')} />
           <Tool icon="lightbulb-on-outline" label="Éclairage" on={look.light !== 'none'} onPress={() => onTool('light')} />
           <Tool icon="monitor-share" label={sharing ? 'Arrêter l’écran' : 'Mon écran'} on={sharing} onPress={onScreen} />

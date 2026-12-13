@@ -43,7 +43,19 @@ export function LiveBars({ color = '#fff', height = 9 }: { color?: string; heigh
   );
 }
 
-export function LivePhoto({ uid, name, size = 64, photo }: { uid: string; name: string; size?: number; /** photo fictive (exemples) */ photo?: number }) {
+export function LivePhoto({
+  uid,
+  name,
+  size = 64,
+  photo,
+  face = '50%',
+}: {
+  uid: string;
+  name: string;
+  size?: number;
+  /** photo fictive (exemples) */ photo?: number;
+  /** hauteur du visage dans la photo fictive (0 % : tout en haut) */ face?: `${number}%`;
+}) {
   const [beat] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(beat, { toValue: 1, duration: 1500, easing: Easing.out(Easing.quad), useNativeDriver: true }));
@@ -66,7 +78,11 @@ export function LivePhoto({ uid, name, size = 64, photo }: { uid: string; name: 
         ]}
       />
       <View style={[styles.ring, styles.center, { width: box, height: box, borderRadius: box / 2 }]}>
-        {photo ? <Image source={photo} style={{ width: size, height: size, borderRadius: size / 2 }} contentFit="cover" /> : <Avatar uid={uid} name={name} size={size} />}
+        {photo ? (
+          <Image source={photo} style={{ width: size, height: size, borderRadius: size / 2 }} contentFit="cover" contentPosition={{ left: '50%', top: face }} />
+        ) : (
+          <Avatar uid={uid} name={name} size={size} />
+        )}
       </View>
       <View style={styles.tag}>
         <LiveBars />

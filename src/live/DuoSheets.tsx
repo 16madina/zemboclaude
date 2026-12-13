@@ -21,11 +21,11 @@ import { SideDrawer } from './SideDrawer';
 // a peu de lives. Toujours signalées « Exemple », jamais invitées pour de vrai. À passer à `false` avant l'ouverture au public.
 const SHOW_EXAMPLES = true;
 const EXAMPLES = [
-  { id: 'awa', viewers: 1240 },
-  { id: 'moussa', viewers: 862 },
-  { id: 'elena', viewers: 415 },
-  { id: 'kenji', viewers: 238 },
-  { id: 'chloe', viewers: 96 },
+  { id: 'awa', viewers: 1240, face: '0%' },
+  { id: 'moussa', viewers: 862, face: '75%' },
+  { id: 'elena', viewers: 415, face: '12%' },
+  { id: 'kenji', viewers: 238, face: '0%' },
+  { id: 'chloe', viewers: 96, face: '30%' },
 ] as const;
 
 const down = (n: number) => (n > 1 ? `Tes ${n} invités vont redescendre` : 'Ton invité va redescendre');
@@ -126,7 +126,7 @@ function Examples({ say }: { say: (t: string) => void }) {
         const { name, photo } = findPerson(e.id);
         return (
           <View key={e.id} style={styles.row}>
-            <LivePhoto uid="" name={name} photo={photo} />
+            <LivePhoto uid="" name={name} photo={photo} face={e.face} />
             <View style={{ flex: 1 }}>
               <Text style={styles.name} numberOfLines={1}>
                 {name}
@@ -190,7 +190,7 @@ const styles = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', marginBottom: 8 },
   input: { flex: 1, color: colors.text, fontSize: 14.5 },
   empty: { color: colors.textDim, fontSize: 13.5, textAlign: 'center', marginVertical: 26, lineHeight: 19 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 9 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 9, paddingLeft: 6 },
   name: { color: colors.text, fontSize: 16, fontWeight: '800' },
   section: { color: colors.goldLight, fontSize: 12.5, fontWeight: '900', marginTop: 8, marginBottom: 2 },
   off: { color: colors.textDim, fontSize: 12.5, fontWeight: '700' },
