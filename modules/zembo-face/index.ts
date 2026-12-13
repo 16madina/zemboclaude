@@ -7,9 +7,16 @@ import type { EventSubscription } from 'expo-modules-core';
 export type FaceInfo =
   { face: false } | { face: true; mouthX: number; mouthY: number; noseY: number; chinY: number; faceW: number; faceH: number; aspect: number; roll: number };
 
+/** beauté de 0 à 1 ; arrière-plan : rien, flou (0 à 1), ou une image du téléphone (file://…) */
+export type NativeLook = { beauty: number; background: 'none' | 'blur' | 'image'; blur?: number; uri?: string };
+
 type ZemboFaceNative = {
   isReady(): boolean;
+  setLook?(look: NativeLook): Promise<boolean>;
+  canShareScreen?(): boolean;
+  showScreenPicker?(): Promise<boolean>;
   addListener(event: 'onFace', listener: (f: FaceInfo) => void): EventSubscription;
+  addListener(event: 'onScreen', listener: (e: { on: boolean }) => void): EventSubscription;
 };
 
 const native = requireOptionalNativeModule<ZemboFaceNative>('ZemboFace');
@@ -24,3 +31,18 @@ export function addFaceListener(cb: (f: FaceInfo) => void): EventSubscription | 
   native.isReady();
   return native.addListener('onFace', cb);
 }
+
+// ── beauté et arrière-plan (iPhone, versions de l'app qui les contiennent) ──
+export const lookAvailable = !!native?.setLook;
+/** Nom de l'effet à poser sur la caméra du live */
+export const LOOK_EFFECT = 'zemboLook';
+/** Faux si l'image d'arrière-plan n'a pas pu être lue */
+export const setNativeLook = async (look: NativeLook) => (native?.setLook ? native.setLook(look) : false);
+
+// ── partage d'écran ──
+/** Le partage d'écran est dans cette version de l'app (iPhone et Android) */
+export const screenShareAvailable = !!native?.canShareScreen?.();
+/** iPhone : la fenêtre d'Apple qui démarre la diffusion (Android demande lui-même, au moment de publier) */
+export const showScreenPicker = async () => (native?.showScreenPicker ? native.showScreenPicker() : false);
+/** La diffusion de l'écran a commencé ou s'est arrêtée */
+export const addScreenListener = (cb: (on: boolean) => void): EventSubscription | null => (native?.showScreenPicker ? native.addListener('onScreen', (e) => cb(e.on)) : null);

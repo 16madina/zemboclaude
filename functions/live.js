@@ -45,12 +45,14 @@ function liveCard(room, d) {
 
 /**
  * Ce qu'une personne sur scène peut envoyer, d'après ce que l'hôte a coupé (micro, caméra).
- * Salon audio (`audioOnly`) : jamais de caméra.
+ * `uid` vide : l'hôte. Salon audio (`audioOnly`) : jamais de caméra.
  * Pour LiveKit, une liste vide veut dire « tout est permis » : si les deux sont coupés, c'est canPublish qui devient faux.
  */
 function stageRights(uid, live, S, audioOnly = false) {
   const off = (l) => Array.isArray(l) && l.includes(uid);
   const sources = [...(audioOnly || off(live.camOff) ? [] : [S.CAMERA]), ...(off(live.muted) ? [] : [S.MICROPHONE])];
+  // l'hôte seulement : partager son écran
+  if (!uid && !audioOnly) sources.push(S.SCREEN_SHARE, S.SCREEN_SHARE_AUDIO);
   return { canPublish: sources.length > 0, canPublishSources: sources };
 }
 

@@ -106,7 +106,7 @@ const failed = (what: string) => (e: unknown) => {
   if (/permission|notallowed|denied|not allowed/i.test(msg)) warnBlocked(what);
 };
 
-export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; /** cette personne est muette chez moi (live à deux) */ hush?: string | null }) {
+export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; /** cette personne est muette chez moi (live à deux) */ hush?: string | null; /** mon écran est partagé (hôte) */ screen?: boolean; onScreenFail?: () => void }) {
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -208,6 +208,21 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   const may = (source: number) => canPublish && (!perms?.canPublishSources?.length || perms.canPublishSources.some((x) => Number(x) === source));
   const canCam = may(1);
   const canMic = may(2);
+  const canScreen = may(3);
+  const screenFail = useRef(opts.onScreenFail);
+  useEffect(() => {
+    screenFail.current = opts.onScreenFail;
+  });
+  useEffect(() => {
+    const r = roomRef.current;
+    if (status !== 'on' || !r || !canScreen) return;
+    const want = !!opts.screen;
+    if (r.localParticipant.isScreenShareEnabled === want) return;
+    r.localParticipant
+      .setScreenShareEnabled(want, { audio: false })
+      .then(refresh)
+      .catch(() => want && screenFail.current?.());
+  }, [status, canScreen, opts.screen]);
   useEffect(() => {
     const r = roomRef.current;
     if (status !== 'on' || !r) return;
@@ -276,6 +291,16 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     const pub = p?.getTrackPublication(lk.Track.Source.Camera);
     if (!p || !pub?.track || pub.isMuted) return null;
     return { participant: p, publication: pub, source: lk.Track.Source.Camera } as TrackRef;
+  };
+
+  /** L'écran partagé par cette personne ('me' pour toi), ou null */
+  const screenOf = (who: string): TrackRef | null => {
+    const r = roomRef.current;
+    if (!lk || !r || status !== 'on') return null;
+    const p: Participant | undefined = who === 'me' ? r.localParticipant : r.remoteParticipants.get(who);
+    const pub = p?.getTrackPublication(lk.Track.Source.ScreenShare);
+    if (!p || !pub?.track || pub.isMuted) return null;
+    return { participant: p, publication: pub, source: lk.Track.Source.ScreenShare } as TrackRef;
   };
 
   /** Toutes les caméras allumées des autres personnes de la salle (pour les spectateurs) */
@@ -349,14 +374,14 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     };
   };
 
-  return { status, error, why, lost, cameraOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
+  return { status, error, why, lost, cameraOf, screenOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */
-export function CameraFeed({ trackRef, mirror, style }: { trackRef: TrackRef | null; mirror?: boolean; style?: ViewStyle }) {
+export function CameraFeed({ trackRef, mirror, style, fit = 'cover' }: { trackRef: TrackRef | null; mirror?: boolean; style?: ViewStyle; /** contain : l'image entière (écran partagé) */ fit?: 'cover' | 'contain' }) {
   if (!rn || !trackRef) return null;
   const Video = rn.VideoTrack;
-  return <Video trackRef={trackRef} style={style} objectFit="cover" mirror={mirror} />;
+  return <Video trackRef={trackRef} style={style} objectFit={fit} mirror={mirror} />;
 }
 
 /** Aperçu de ta caméra avant de monter sur scène, sans la diffuser */

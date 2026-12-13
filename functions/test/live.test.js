@@ -31,7 +31,7 @@ test('carte de la liste : le nécessaire, jamais un nombre négatif', () => {
 });
 
 test('droits sur scène : micro coupé, caméra coupée, les deux', () => {
-  const S = { CAMERA: 1, MICROPHONE: 2 };
+  const S = { CAMERA: 1, MICROPHONE: 2, SCREEN_SHARE: 3, SCREEN_SHARE_AUDIO: 4 };
   const r = (live) => stageRights('u', live, S);
   assert.deepEqual(r({}), { canPublish: true, canPublishSources: [1, 2] });
   assert.deepEqual(r({ muted: ['u'] }), { canPublish: true, canPublishSources: [1] });
@@ -40,6 +40,9 @@ test('droits sur scène : micro coupé, caméra coupée, les deux', () => {
   assert.equal(r({ muted: ['u'], camOff: ['u'] }).canPublish, false);
   // salon audio : le micro seulement, même si rien n'est coupé
   assert.deepEqual(stageRights('u', {}, S, true).canPublishSources, [2]);
+  // partage d'écran : l'hôte seulement, jamais dans un salon audio
+  assert.deepEqual(stageRights('', {}, S).canPublishSources, [1, 2, 3, 4]);
+  assert.deepEqual(stageRights('', {}, S, true).canPublishSources, [2]);
   assert.equal(stageRights('u', { muted: ['u'] }, S, true).canPublish, false);
   assert.deepEqual(r({ muted: ['autre'], camOff: ['autre'] }).canPublishSources, [1, 2]);
 });

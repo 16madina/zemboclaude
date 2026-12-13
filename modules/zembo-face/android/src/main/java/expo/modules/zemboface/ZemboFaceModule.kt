@@ -35,6 +35,9 @@ class ZemboFaceModule : Module() {
     }
 
     Function("isReady") { true }
+
+    // partage d'écran : l'autorisation est déclarée par plugins/withZemboEcran.js
+    Function("canShareScreen") { true }
   }
 }
 

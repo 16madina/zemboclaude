@@ -2,6 +2,8 @@ import ExpoModulesCore
 import Vision
 import CoreVideo
 import LiveKitWebRTC
+import ReplayKit
+import UIKit
 import livekit_react_native_webrtc
 
 // Suivi du visage du micro Zembo (Mic d'Or Thérapie).
@@ -11,16 +13,36 @@ import livekit_react_native_webrtc
 // Coordonnées entre 0 et 1, dans l'image remise droite (non miroir), origine en haut à gauche.
 
 public class ZemboFaceModule: Module {
+  private var screen: ZemboScreenWatcher?
+
   public func definition() -> ModuleDefinition {
     Name("ZemboFace")
-    Events("onFace")
+    Events("onFace", "onScreen")
 
     OnCreate {
       let processor = ZemboFaceProcessor { [weak self] info in
         self?.sendEvent("onFace", info)
       }
       ProcessorProvider.addProcessor(processor, forName: "zemboFace")
+      ProcessorProvider.addProcessor(ZemboLookProcessor.shared, forName: "zemboLook")
+      self.screen = ZemboScreenWatcher { [weak self] on in
+        self?.sendEvent("onScreen", ["on": on])
+      }
     }
+
+    // beauté (0 à 1) et arrière-plan (rien, flou, ou une image du téléphone)
+    AsyncFunction("setLook") { (look: ZemboLookOptions) -> Bool in
+      return ZemboLookProcessor.shared.set(look)
+    }
+
+    /// Le partage d'écran est installé dans cette version de l'app
+    Function("canShareScreen") { () -> Bool in
+      return Bundle.main.object(forInfoDictionaryKey: "RTCScreenSharingExtension") != nil
+    }
+    /// Ouvre la fenêtre de l'iPhone qui démarre (ou arrête) la diffusion de l'écran
+    AsyncFunction("showScreenPicker") { () -> Bool in
+      return ZemboScreenPicker.show()
+    }.runOnQueue(.main)
 
     Function("isReady") { () -> Bool in
       return true
@@ -103,5 +125,109 @@ final class ZemboFaceProcessor: NSObject, VideoFrameProcessorDelegate {
       ])
     }
     return frame
+  }
+}
+
+// ── Beauté et arrière-plan (voir ZemboLook.swift) ──
+struct ZemboLookOptions: Record {
+  @Field var beauty: Double = 0
+  @Field var background: String = "none"
+  @Field var blur: Double = 0
+  @Field var uri: String = ""
+}
+
+final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
+  static let shared = ZemboLookProcessor()
+  private let renderer = ZemboLookRenderer()
+  private let lock = NSLock()
+  private var settings = ZemboLookSettings()
+
+  /** Faux si l'image demandée n'a pas pu être lue (le reste est appliqué) */
+  func set(_ o: ZemboLookOptions) -> Bool {
+    var next = ZemboLookSettings(beauty: max(0, min(1, o.beauty)))
+    var ok = true
+    switch o.background {
+    case "blur": next.background = .blur(max(0, min(1, o.blur)))
+    case "image":
+      if let url = URL(string: o.uri), url.isFileURL, let picture = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]), picture.extent.width > 0 {
+        next.background = .image(Self.small(picture))
+      } else {
+        ok = false
+      }
+    default: break
+    }
+    lock.lock()
+    settings = next
+    lock.unlock()
+    return ok
+  }
+
+  /** Une photo de galerie est énorme : ramenée une fois pour toutes à la taille du live */
+  private static func small(_ picture: CIImage) -> CIImage {
+    let k = min(1, 1400 / max(picture.extent.width, picture.extent.height))
+    let scaled = picture.transformed(by: CGAffineTransform(scaleX: k, y: k))
+    guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return scaled }
+    return CIImage(cgImage: cg)
+  }
+
+  func capturer(_ capturer: LKRTCVideoCapturer, didCapture frame: LKRTCVideoFrame) -> LKRTCVideoFrame {
+    lock.lock()
+    let now = settings
+    lock.unlock()
+    guard !now.isPlain, let buffer = frame.buffer as? LKRTCCVPixelBuffer, !buffer.requiresCropping() else { return frame }
+    let orientation: CGImagePropertyOrientation
+    switch frame.rotation.rawValue {
+    case 90: orientation = .right
+    case 180: orientation = .down
+    case 270: orientation = .left
+    default: orientation = .up
+    }
+    return autoreleasepool {
+      guard let out = renderer.render(buffer.pixelBuffer, orientation: orientation, settings: now) else { return frame }
+      return LKRTCVideoFrame(buffer: LKRTCCVPixelBuffer(pixelBuffer: out), rotation: frame.rotation, timeStampNs: frame.timeStampNs)
+    }
+  }
+}
+
+// ── Partage d'écran ──
+// L'iPhone filme l'écran dans une petite extension à part (targets/ZemboEcran). Elle nous prévient quand la
+// diffusion commence et finit, et envoie ses images à l'app, qui les met dans le live.
+private let screenStarted = "com.zembo.app.ecran.debut"
+private let screenStopped = "com.zembo.app.ecran.fin"
+
+final class ZemboScreenWatcher {
+  private let tell: (Bool) -> Void
+  init(tell: @escaping (Bool) -> Void) {
+    self.tell = tell
+    let center = CFNotificationCenterGetDarwinNotifyCenter()
+    for name in [screenStarted, screenStopped] {
+      CFNotificationCenterAddObserver(center, Unmanaged.passUnretained(self).toOpaque(), { _, me, name, _, _ in
+        guard let me, let name else { return }
+        let watcher = Unmanaged<ZemboScreenWatcher>.fromOpaque(me).takeUnretainedValue()
+        watcher.tell((name.rawValue as String) == screenStarted)
+      }, name as CFString, nil, .deliverImmediately)
+    }
+  }
+  deinit {
+    CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque())
+  }
+}
+
+enum ZemboScreenPicker {
+  private static var view: RPSystemBroadcastPickerView?
+  /** Le bouton officiel d'Apple, invisible, touché à la place de l'hôte */
+  static func show() -> Bool {
+    guard let id = Bundle.main.object(forInfoDictionaryKey: "RTCScreenSharingExtension") as? String,
+          let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow)
+    else { return false }
+    view?.removeFromSuperview()
+    let picker = RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
+    picker.preferredExtension = id
+    picker.showsMicrophoneButton = false
+    window.addSubview(picker)
+    view = picker
+    guard let button = picker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
+    button.sendActions(for: .touchUpInside)
+    return true
   }
 }

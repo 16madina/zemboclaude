@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import { addScreenListener, lookAvailable, screenShareAvailable, showScreenPicker } from '../../modules/zembo-face';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
@@ -46,6 +48,8 @@ import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fi
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
+import { MY_LOOK, useMyLook, type MyLook } from './nativeLook';
+import { ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
 import { useStage } from './stage';
@@ -142,6 +146,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // live à deux (sans battle) : l'autre créateur, dans sa propre salle, envoyé ici par le serveur
   const duo = audio ? null : ((ended ? null : air?.duo) ?? null);
 
+  const [sharing, setSharing] = useState(false);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(config?.mode !== 'audio');
   // live réservé aux abonnés : on entre dès qu'on est abonné (l'abonnement doit d'abord être enregistré)
@@ -167,8 +172,46 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     mic: micOn && !mutedByHost,
     name: pseudo,
     hush: duo?.hush ? duo.uid : null,
+    screen: sharing,
+    onScreenFail: () => setSharing(false),
   });
   useDuoRepair(isHost && duo ? duo.uid : null, duo ? media.present(duo.uid) : null);
+
+  // ── partage d'écran (hôte) ; l'iPhone prévient quand la diffusion commence ou s'arrête ──
+  useEffect(() => {
+    if (!isHost || audio) return;
+    const sub = addScreenListener(setSharing);
+    return () => sub?.remove();
+  }, [isHost, audio]);
+  const shareScreen = () => {
+    if (sharing) return setSharing(false);
+    if (!screenShareAvailable) return toast.show('Le partage d’écran demande la nouvelle version de l’app');
+    if (duo) return toast.show('Arrête d’abord le live à deux pour partager ton écran');
+    if (Platform.OS === 'android') return setSharing(true);
+    showScreenPicker()
+      .then((ok) => !ok && toast.show('Action impossible pour le moment'))
+      .catch(() => toast.show('Action impossible pour le moment'));
+  };
+  // « Écran » choisi avant le live : la fenêtre s'ouvre dès que le live est prêt
+  const screenAsked = useRef(config?.mode !== 'screen');
+  useEffect(() => {
+    if (screenAsked.current || media.status !== 'on') return;
+    screenAsked.current = true;
+    const t = setTimeout(shareScreen, 900);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.status]);
+
+  // ── ma beauté et mon arrière-plan : retouchés dans mon téléphone, avant l'envoi ──
+  const [myLook, setMyLook] = useState<MyLook>(MY_LOOK);
+  useMyLook(media, myLook, () => toast.show('Cette image n’a pas pu être utilisée'));
+  const pickLook = async (next: MyLook) => {
+    // « Ma photo » : on la choisit la première fois, ou en touchant de nouveau le même choix pour la changer
+    if (next.background !== 'photo' || next.beauty !== myLook.beauty || (myLook.background !== 'photo' && myLook.photo)) return setMyLook(next);
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 }).catch(() => null);
+    const photo = res && !res.canceled ? res.assets[0]?.uri : undefined;
+    if (photo) setMyLook({ ...next, photo });
+  };
 
   // l'apparence et la disposition choisies par l'hôte, envoyées à tout le live (et redite, pour ceux qui arrivent)
   const [look, setLook] = useState<Look>(NO_LOOK);
@@ -226,6 +269,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   };
   const speakers = media.speakers();
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
+  // l'écran partagé par l'hôte (le live à deux passe devant)
+  const screenTrack = audio || duo ? null : media.screenOf(isHost ? 'me' : stage.hostUid);
   const hostCam = role === 'host' ? media.cameraOf('me') : media.cameraOf(stage.hostUid);
   const title = (isHost ? config?.title : air?.title || start?.title) || 'Live';
 
@@ -338,6 +383,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     ]);
   const openDuo = () => {
     if (alone()) return;
+    if (sharing) return toast.show('Arrête d’abord le partage d’écran');
     if (config?.audience === 'followers') return toast.show('Ton live est réservé à tes abonnés : le live à deux demande un live ouvert à tous');
     setSheet('duo');
   };
@@ -549,8 +595,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // clavier ouvert : les commentaires montent sur un fond sombre, bien séparés des cadres
   const [audioH, setAudioH] = useState(H < 740 ? 300 : 390);
   // salon audio et live à deux : leur propre scène en haut, les commentaires prennent le reste
-  const own = audio || !!duo;
-  const ownH = duo ? Math.min(Math.round(W * 0.82), avail - 120) : audioH;
+  const own = audio || !!duo || !!screenTrack;
+  const ownH = screenTrack ? Math.round(Math.min(avail - 120, avail * 0.7)) : duo ? Math.min(Math.round(W * 0.82), avail - 120) : audioH;
   const chatH = kbOpen ? 120 : own ? Math.max(100, avail - ownH - 8) : cells ? Math.max(110, Math.min(avail - gridH - 14, H * 0.32)) : H * 0.32;
   const main = big ?? hostPerson;
   const mainCam = big ? media.cameraOf(big.me ? 'me' : big.uid) : hostCam;
@@ -737,6 +783,24 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         </Pressable>
       </View>
 
+      {!!screenTrack && (
+        <ScreenStage
+          track={screenTrack}
+          mine={isHost}
+          top={T + 62}
+          height={ownH}
+          onPerson={openPerson}
+          onStop={() => setSharing(false)}
+          people={[hostPerson, ...others].map((p) => ({
+            uid: p.uid,
+            name: p.name,
+            me: p.me,
+            mic: p.mic,
+            cam: media.cameraOf(p.me ? 'me' : p.uid),
+            mirror: p.me && media.facing === 'user',
+          }))}
+        />
+      )}
       {audio && (
         <AudioStage
           host={hostPerson}
@@ -833,7 +897,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
           {!kbOpen && !!tool && (
             <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-              <LookPanel look={look} tool={tool} onLook={setLook} onClose={() => setTool(null)} />
+              <LookPanel look={look} mine={myLook} tool={tool} onLook={setLook} onMine={(l) => void pickLook(l)} onClose={() => setTool(null)} />
             </View>
           )}
           {!kbOpen && !!raised.length && (
@@ -1113,9 +1177,15 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             cam={camOn && !camBlocked}
             onMic={toggleMic}
             onCam={() => (camBlocked ? fromMore(() => toast.show('L’hôte a coupé ta caméra')) : setCamOn((v) => !v))}
-            onTool={(t) => fromMore(() => setTool(t), true)}
+            onTool={(t) =>
+              (t === 'beauty' || t === 'background') && !lookAvailable
+                ? fromMore(() => toast.show(Platform.OS === 'ios' ? 'Cette retouche demande la nouvelle version de l’app' : 'Cette retouche arrive bientôt sur Android'))
+                : fromMore(() => setTool(t), true)
+            }
             onFlip={() => fromMore(() => void media.flipCamera(), true)}
-            say={(text) => fromMore(() => toast.show(text))}
+            mine={myLook}
+            sharing={sharing}
+            onScreen={() => fromMore(shareScreen)}
           />
         )}
         {(isHost

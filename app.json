@@ -82,6 +82,7 @@
           "color": "#D4AF37"
         }
       ],
+      "./plugins/withZemboEcran",
       "expo-font",
       [
         "expo-splash-screen",

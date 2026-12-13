@@ -19,7 +19,7 @@ Pod::Spec.new do |s|
   # la caméra du live (LiveKit) : on s'inscrit comme lecteur d'images
   s.dependency 'livekit-react-native-webrtc'
   s.dependency 'LiveKitWebRTC'
-  s.frameworks = 'Vision', 'CoreVideo'
+  s.frameworks = 'Vision', 'CoreVideo', 'CoreImage', 'ReplayKit'
 
   s.source_files = "**/*.{h,m,swift}"
   s.pod_target_xcconfig = {

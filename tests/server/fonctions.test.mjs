@@ -38,7 +38,7 @@ after(closeAll);
 test('accès vidéo : l’hôte publie, le spectateur regarde, 10 minutes au plus', async () => {
   const h = jwt((await call('livekitToken', HOST, { room: ROOM })).token);
   assert.equal(h.video.canPublish, true);
-  assert.deepEqual(h.video.canPublishSources, ['camera', 'microphone']);
+  assert.deepEqual(h.video.canPublishSources, ['camera', 'microphone', 'screen_share', 'screen_share_audio']);
   assert.ok(h.exp - Math.floor(Date.now() / 1000) <= 600);
   await onAir();
   const v = await call('livekitToken', VIEW, { room: ROOM });
@@ -119,7 +119,7 @@ test('caméra coupée par l’hôte : droit retiré, rendu, et refusé aussi à 
   await db.doc(`lives/${ROOM}`).set({ ...base, camOff: [GUEST] });
   await onAir();
   assert.deepEqual(jwt((await call('livekitToken', GUEST, { room: ROOM })).token).video.canPublishSources, ['microphone']);
-  assert.deepEqual(jwt((await call('livekitToken', HOST, { room: ROOM })).token).video.canPublishSources, ['camera', 'microphone']);
+  assert.deepEqual(jwt((await call('livekitToken', HOST, { room: ROOM })).token).video.canPublishSources, ['camera', 'microphone', 'screen_share', 'screen_share_audio']);
 });
 
 test('salon audio : aucune caméra possible, ni à l’entrée ni en montant', async () => {

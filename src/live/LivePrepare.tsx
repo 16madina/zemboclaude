@@ -18,6 +18,7 @@ import { useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 import { OptionRow, Sheet, Toast, tap, useToast } from '../talk/LiveKit';
 import { showLiveInfo } from './chatAccess';
+import { screenShareAvailable } from '../../modules/zembo-face';
 import { CameraPreview, mediaAvailable } from './media';
 import type { AudienceMode, CommentsMode } from './onair';
 
@@ -29,8 +30,8 @@ export type LiveConfig = {
   category: string;
   audience: AudienceMode;
   comments: CommentsMode;
-  /** audio : salon audio (pas de caméra, huit places) ; multi : la liste des invités s'ouvre tout de suite */
-  mode: 'video' | 'audio' | 'multi';
+  /** audio : salon audio (pas de caméra, huit places) ; multi : la liste des invités s'ouvre tout de suite ; screen : le partage d'écran aussi */
+  mode: 'video' | 'audio' | 'multi' | 'screen';
   /** répétition : la vidéo marche, mais le live n'est annoncé à personne */
   rehearsal: boolean;
   /** lien de la photo de couverture */
@@ -53,7 +54,7 @@ const COMMENTS: { id: CommentsMode; label: string }[] = [
 
 type MciName = keyof typeof MaterialCommunityIcons.glyphMap;
 
-const MODES: { id: LiveConfig['mode'] | 'screen' | 'gaming'; label: string; icon: MciName }[] = [
+const MODES: { id: LiveConfig['mode'] | 'gaming'; label: string; icon: MciName }[] = [
   { id: 'video', label: 'LIVE Vidéo', icon: 'video-outline' },
   { id: 'audio', label: 'Audio', icon: 'microphone-outline' },
   { id: 'multi', label: 'Multi-invité', icon: 'account-group-outline' },
@@ -142,7 +143,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
   const pickMode = (m: (typeof MODES)[number]['id']) => {
     tap();
     if (m === 'gaming') return setSheet('gaming');
-    if (m === 'screen') return toast.show('Le partage d’écran arrive avec une prochaine version de l’app');
+    if (m === 'screen' && !screenShareAvailable) return toast.show('Le partage d’écran demande la nouvelle version de l’app');
     setMode(m);
   };
 
