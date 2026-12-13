@@ -79,7 +79,7 @@ module.exports = function withZemboEcran(config) {
     project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
     // mêmes réglages de signature que l'app
     const app = Object.values(project.pbxXCBuildConfigurationSection()).find((b) => b.buildSettings && String(b.buildSettings.PRODUCT_BUNDLE_IDENTIFIER).replace(/"/g, '') === appId);
-    const team = app && app.buildSettings.DEVELOPMENT_TEAM;
+    const team = (app && app.buildSettings.DEVELOPMENT_TEAM) || config.ios.appleTeamId;
     for (const b of Object.values(project.pbxXCBuildConfigurationSection())) {
       if (!b.buildSettings || String(b.buildSettings.PRODUCT_NAME).replace(/"/g, '') !== NAME) continue;
       Object.assign(b.buildSettings, {
@@ -97,6 +97,17 @@ module.exports = function withZemboEcran(config) {
         SKIP_INSTALL: 'YES',
         LD_RUNPATH_SEARCH_PATHS: '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"',
       });
+    }
+    // Xcode range alors le groupe partagé dans les papiers Apple des deux parties
+    const attributes = project.getFirstProject().firstProject.attributes;
+    attributes.TargetAttributes = attributes.TargetAttributes || {};
+    for (const uuid of [project.getFirstTarget().uuid, target.uuid]) {
+      attributes.TargetAttributes[uuid] = {
+        ...attributes.TargetAttributes[uuid],
+        ProvisioningStyle: 'Automatic',
+        ...(config.ios.appleTeamId ? { DevelopmentTeam: config.ios.appleTeamId } : {}),
+        SystemCapabilities: { 'com.apple.ApplicationGroups.iOS': { enabled: 1 } },
+      };
     }
     return c;
   });

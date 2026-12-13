@@ -9,6 +9,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.zembo.app",
+      "appleTeamId": "6XW2XM3NDF",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
