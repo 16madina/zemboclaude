@@ -1,15 +1,16 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient, textShadow } from '../theme';
 
-export type FeedTab = 'explore' | 'following' | 'foryou';
+export type FeedTab = 'foryou' | 'following' | 'games' | 'explore';
 
 const TABS: { key: FeedTab; label: string; dot?: boolean }[] = [
-  { key: 'explore', label: 'Explorer' },
-  { key: 'following', label: 'Suivis', dot: true },
   { key: 'foryou', label: 'Pour toi' },
+  { key: 'following', label: 'Suivis', dot: true },
+  { key: 'games', label: 'Zembo Game' },
+  { key: 'explore', label: 'Explorer' },
 ];
 
 // Barre du haut posée sur la vidéo : LIVE · onglets · recherche
@@ -24,20 +25,21 @@ export function TopTabs({ value, onChange, onLive, onSearch }: { value: FeedTab;
         </LinearGradient>
       </Pressable>
 
-      <View style={styles.tabs}>
+      {/* petit téléphone ou grands caractères : les onglets glissent */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.tabs}>
         {TABS.map((t) => {
           const active = t.key === value;
           return (
             <Pressable key={t.key} onPress={() => onChange(t.key)} style={styles.tab} hitSlop={6}>
               <View>
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t.label}</Text>
+                <Text numberOfLines={1} style={[styles.tabText, active && styles.tabTextActive]}>{t.label}</Text>
                 {t.dot && !active && <View style={styles.dot} />}
               </View>
               <View style={[styles.underline, !active && { opacity: 0 }]} />
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       <Pressable onPress={onSearch} style={[styles.side, { alignItems: 'flex-end' }]} hitSlop={10} accessibilityLabel="Rechercher">
         <Ionicons name="search" size={26} color={colors.white} style={textShadow} />
@@ -54,9 +56,9 @@ const styles = StyleSheet.create({
     right: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
   },
-  side: { width: 44, alignItems: 'flex-start', justifyContent: 'center' },
+  side: { width: 36, alignItems: 'flex-start', justifyContent: 'center' },
   liveTag: {
     position: 'absolute',
     bottom: -4,
@@ -65,9 +67,9 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   liveTagText: { color: colors.bg, fontSize: 8, fontWeight: '900', letterSpacing: 0.4 },
-  tabs: { flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 18 },
+  tabs: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', gap: 13, paddingHorizontal: 6 },
   tab: { alignItems: 'center', paddingTop: 4 },
-  tabText: { color: 'rgba(255,255,255,0.65)', fontSize: 17, fontWeight: '600', ...textShadow },
+  tabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '600', ...textShadow },
   tabTextActive: { color: colors.white, fontWeight: '800' },
   dot: {
     position: 'absolute',

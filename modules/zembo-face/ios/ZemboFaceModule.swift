@@ -2,6 +2,7 @@ import ExpoModulesCore
 import Vision
 import CoreVideo
 import LiveKitWebRTC
+import AVKit
 import ReplayKit
 import UIKit
 import livekit_react_native_webrtc
@@ -14,10 +15,11 @@ import livekit_react_native_webrtc
 
 public class ZemboFaceModule: Module {
   private var screen: ZemboScreenWatcher?
+  private var camera: ZemboCameraWatcher?
 
   public func definition() -> ModuleDefinition {
     Name("ZemboFace")
-    Events("onFace", "onScreen")
+    Events("onFace", "onScreen", "onCamera")
 
     OnCreate {
       let processor = ZemboFaceProcessor { [weak self] info in
@@ -27,6 +29,9 @@ public class ZemboFaceModule: Module {
       ProcessorProvider.addProcessor(ZemboLookProcessor.shared, forName: "zemboLook")
       self.screen = ZemboScreenWatcher { [weak self] on in
         self?.sendEvent("onScreen", ["on": on])
+      }
+      self.camera = ZemboCameraWatcher { [weak self] on in
+        self?.sendEvent("onCamera", ["on": on])
       }
     }
 
@@ -42,6 +47,16 @@ public class ZemboFaceModule: Module {
     /// Ouvre la fenêtre de l'iPhone qui démarre (ou arrête) la diffusion de l'écran
     AsyncFunction("showScreenPicker") { () -> Bool in
       return ZemboScreenPicker.show()
+    }.runOnQueue(.main)
+
+    /// Hors de Zembo, ma caméra reste ouverte dans un mini lecteur posé sur l'écran
+    Function("canFloat") { () -> Bool in
+      guard #available(iOS 18.0, *) else { return false }
+      return Bundle.main.object(forInfoDictionaryKey: "io.livekit.reactnative.expo.ENABLE_MULTITASKING_CAMERA_ACCESS") as? Bool == true && AVPictureInPictureController.isPictureInPictureSupported()
+    }
+    /// Le mini lecteur en miroir (caméra avant). Faux s'il n'est pas encore prêt
+    AsyncFunction("mirrorFloat") { (on: Bool) -> Bool in
+      return ZemboFloat.mirror(on)
     }.runOnQueue(.main)
 
     Function("isReady") { () -> Bool in
@@ -137,6 +152,7 @@ struct ZemboLookOptions: Record {
   @Field var scale: Double = 1
   @Field var x: Double = 0.5
   @Field var openWhenEmpty: Bool = false
+  @Field var flip: Bool = false
 }
 
 final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
@@ -147,6 +163,18 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
   // la vidéo et la photo déjà ouvertes : changer de taille ou de beauté ne les recharge pas
   private var video: (String, ZemboVideoLoop)?
   private var photo: (String, CIImage)?
+  /** Zembo n'est plus à l'écran (la caméra continue dans le mini lecteur) */
+  private var away = false
+
+  override init() {
+    super.init()
+    for (name, gone) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+        guard let self else { return }
+        self.lock.withLock { self.away = gone }
+      }
+    }
+  }
 
   /** Faux si l'image demandée n'a pas pu être lue (le reste est appliqué) */
   func set(_ o: ZemboLookOptions) async -> Bool {
@@ -154,6 +182,7 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
     next.scale = max(0.25, min(1, o.scale))
     next.x = max(0, min(1, o.x))
     next.openWhenEmpty = o.openWhenEmpty
+    next.flip = o.flip
     var ok = true
     switch o.background {
     case "blur": next.background = .blur(max(0, min(1, o.blur)))
@@ -189,6 +218,7 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
   func capturer(_ capturer: LKRTCVideoCapturer, didCapture frame: LKRTCVideoFrame) -> LKRTCVideoFrame {
     lock.lock()
     let now = settings
+    let away = self.away
     lock.unlock()
     guard !now.isPlain, let buffer = frame.buffer as? LKRTCCVPixelBuffer, !buffer.requiresCropping() else { return frame }
     let orientation: CGImagePropertyOrientation
@@ -199,7 +229,7 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
     default: orientation = .up
     }
     return autoreleasepool {
-      guard let out = renderer.render(buffer.pixelBuffer, orientation: orientation, settings: now) else { return frame }
+      guard let out = renderer.render(buffer.pixelBuffer, orientation: orientation, settings: now, away: away) else { return frame }
       return LKRTCVideoFrame(buffer: LKRTCCVPixelBuffer(pixelBuffer: out), rotation: frame.rotation, timeStampNs: frame.timeStampNs)
     }
   }
@@ -245,5 +275,39 @@ enum ZemboScreenPicker {
     guard let button = picker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
     button.sendActions(for: .touchUpInside)
     return true
+  }
+}
+
+// ── Mini lecteur : pendant un partage d'écran, l'hôte sort de Zembo et garde sa caméra sous les yeux ──
+/** Prévient quand l'iPhone coupe la caméra (mini lecteur fermé, autre app qui la prend) et quand elle revient */
+final class ZemboCameraWatcher {
+  private var watched: [NSObjectProtocol] = []
+  init(tell: @escaping (Bool) -> Void) {
+    for (name, on) in [(AVCaptureSession.wasInterruptedNotification, false), (AVCaptureSession.interruptionEndedNotification, true)] {
+      watched.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in tell(on) })
+    }
+  }
+  deinit {
+    watched.forEach(NotificationCenter.default.removeObserver)
+  }
+}
+
+enum ZemboFloat {
+  /** LiveKit ne sait pas retourner l'image de son mini lecteur : on retourne la fenêtre qui la contient */
+  static func mirror(_ on: Bool) -> Bool {
+    var found = false
+    func look(_ view: UIView) {
+      if let window = child(child(view, "pipController"), "pipCallViewController") as? UIViewController {
+        window.view.layer.sublayerTransform = on ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+        found = true
+      }
+      view.subviews.forEach(look)
+    }
+    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).forEach(look)
+    return found
+  }
+  private static func child(_ object: NSObject?, _ name: String) -> NSObject? {
+    guard let object, object.responds(to: NSSelectorFromString(name)) else { return nil }
+    return object.value(forKey: name) as? NSObject
   }
 }

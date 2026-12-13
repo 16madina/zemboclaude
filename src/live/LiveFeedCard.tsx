@@ -51,9 +51,11 @@ export const LiveFeedCard = memo(function LiveFeedCard({
   const preview = !over && isActive && mediaAvailable && !!auth.currentUser && !live.demo;
   // une partie (Lettres d'Or, Mot d'Or) : on montre le jeu lui-même, pas seulement la caméra de l'hôte
   const game = live.format === 'lettres' || live.format === 'motdor' || live.format === 'champions';
-  const gamePreview = !over && isActive && !!auth.currentUser && !live.demo && game;
+  // (le Défi des Champions n'a pas d'aperçu du jeu : on montre la caméra de l'hôte)
+  const played = live.format === 'lettres' || live.format === 'motdor';
+  const gamePreview = !over && isActive && !!auth.currentUser && !live.demo && played;
   // le son du live aussi, comme sur TikTok
-  const media = useLiveMedia(preview && !game ? live.room : null, { publish: false, mic: false, audio: !muted });
+  const media = useLiveMedia(preview && !played ? live.room : null, { publish: false, mic: false, audio: !muted });
   const cams = media.cameras();
   const main = cams.find((c) => c.id === live.uid) ?? cams[0] ?? null;
 

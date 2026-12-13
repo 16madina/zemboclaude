@@ -2,6 +2,8 @@
 
 type Live = { format: string; category: string };
 const BY_FORMAT: Record<string, string> = { lettres: 'Jeux', motdor: 'Jeux', champions: 'Jeux', table: 'Tables', slam: 'Musique', openmic: 'Musique', karaoke: 'Musique' };
+/** Un live de jeu (Lettres d'Or, Mot d'Or, Défi des Champions) : ceux de l'onglet Zembo Game */
+export const isGame = (l: { format: string }) => BY_FORMAT[l.format] === 'Jeux';
 export const ALL = 'Tous';
 export const categoryOf = (l: Live) => BY_FORMAT[l.format] ?? (l.category || 'Discussion');
 

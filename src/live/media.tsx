@@ -397,10 +397,12 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
 }
 
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */
-export function CameraFeed({ trackRef, mirror, style, fit = 'cover' }: { trackRef: TrackRef | null; mirror?: boolean; style?: ViewStyle; /** contain : l'image entière (écran partagé) */ fit?: 'cover' | 'contain' }) {
+/** iPhone : quand on sort de l'app, cette image devient un mini lecteur, et revient à sa place au retour */
+const FLOAT = { enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 320 } };
+export function CameraFeed({ trackRef, mirror, style, fit = 'cover', float }: { trackRef: TrackRef | null; mirror?: boolean; style?: ViewStyle; /** contain : l'image entière (écran partagé) */ fit?: 'cover' | 'contain'; /** mini lecteur hors de l'app */ float?: boolean }) {
   if (!rn || !trackRef) return null;
   const Video = rn.VideoTrack;
-  return <Video trackRef={trackRef} style={style} objectFit={fit} mirror={mirror} />;
+  return <Video trackRef={trackRef} style={style} objectFit={fit} mirror={mirror} iosPIP={float ? FLOAT : undefined} />;
 }
 
 /** Aperçu de ta caméra avant de monter sur scène, sans la diffuser */

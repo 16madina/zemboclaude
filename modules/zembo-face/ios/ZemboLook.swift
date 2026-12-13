@@ -25,6 +25,8 @@ struct ZemboLookSettings {
   var x: Double = 0.5
   /** caméra arrière : s'il n'y a personne dans l'image, on montre ce qu'elle filme au lieu du décor seul */
   var openWhenEmpty = false
+  /** caméra avant devant un décor : la personne se voit comme dans un miroir, et son décor reste à l'endroit */
+  var flip = false
   var isPlain: Bool {
     if case .none = background { return beauty <= 0.01 }
     return false
@@ -46,6 +48,11 @@ final class ZemboLookRenderer {
   private var slow = false
   private var cost = 0.0
   private var frame = 0
+  // hors de Zembo (mini lecteur), l'iPhone interdit la puce graphique : petite image, calculée par le processeur
+  private lazy var quiet = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
+  private var away = false
+  private var made: (CVPixelBuffer, CFTimeInterval)?
+  private var canvas: CIContext { away ? quiet : context }
   private var pool: CVPixelBufferPool?
   private var poolSize = (0, 0)
 
@@ -69,8 +76,41 @@ final class ZemboLookRenderer {
   }
 
   /** `orientation` : comment remettre l'image droite. Rend une image de la même taille, dans le même sens que l'entrée */
-  func render(_ input: CVPixelBuffer, orientation: CGImagePropertyOrientation, settings: ZemboLookSettings) -> CVPixelBuffer? {
-    let source = CIImage(cvPixelBuffer: input)
+  /** (hors de Zembo, `away` : une image plus petite, dix fois par seconde au plus) */
+  func render(_ input: CVPixelBuffer, orientation: CGImagePropertyOrientation, settings: ZemboLookSettings, away: Bool = false) -> CVPixelBuffer? {
+    if away != self.away {
+      self.away = away
+      made = nil
+      known = false
+      slow = false
+      cost = 0
+      useGraphics(!away)
+    }
+    guard away else { return draw(input, orientation, settings) }
+    let now = CACurrentMediaTime()
+    if let made, now - made.1 < 0.095 { return made.0 }
+    guard let next = draw(input, orientation, settings) else { return made?.0 }
+    made = (next, now)
+    return next
+  }
+
+  /** La silhouette : choisie par l'iPhone, ou sans la puce graphique quand elle est interdite */
+  private func useGraphics(_ yes: Bool) {
+    sequence = VNSequenceRequestHandler()
+    guard #available(iOS 17.0, macOS 14.0, *) else { return person.usesCPUOnly = !yes }
+    for (stage, devices) in (try? person.supportedComputeStageDevices) ?? [:] {
+      if yes { person.setComputeDevice(nil, for: stage); continue }
+      let calm = devices.first { if case .neuralEngine = $0 { return true } else { return false } } ?? devices.first { if case .cpu = $0 { return true } else { return false } }
+      person.setComputeDevice(calm, for: stage)
+    }
+  }
+
+  private func draw(_ input: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, _ settings: ZemboLookSettings) -> CVPixelBuffer? {
+    var source = CIImage(cvPixelBuffer: input)
+    if away {
+      let (w, h) = outSize(input)
+      source = source.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / source.extent.width, y: CGFloat(h) / source.extent.height)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+    }
     var image = source.oriented(orientation)
     image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
     let size = image.extent
@@ -86,12 +126,17 @@ final class ZemboLookRenderer {
     case .none: break
     case .blur(let force): behind = image.clampedToExtent().applyingGaussianBlur(sigma: short * (0.012 + 0.035 * force)).cropped(to: size)
     case .image(let picture): behind = Self.fill(picture, size)
-    case .video(let loop): behind = loop.image().map { Self.fill($0, size) } ?? CIImage(color: .black).cropped(to: size)
+    case .video(let loop): behind = loop.image(still: away).map { Self.fill($0, size) } ?? CIImage(color: .black).cropped(to: size)
     }
     if let behind {
       // pas encore de silhouette : le décor seul, jamais la pièce derrière la personne
       guard var mask = mask(input, orientation, size) else { return finish(behind, orientation, input) }
       if settings.openWhenEmpty, empty > 8 { return finish(image, orientation, input) }
+      if settings.flip {
+        let turn = CGAffineTransform(scaleX: -1, y: 1).concatenating(CGAffineTransform(translationX: size.width, y: 0))
+        image = image.transformed(by: turn)
+        mask = mask.transformed(by: turn)
+      }
       if settings.scale < 0.99 {
         let k = CGFloat(settings.scale)
         let move = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: size.width * (1 - k) * CGFloat(settings.x), y: 0))
@@ -112,9 +157,18 @@ final class ZemboLookRenderer {
   private func finish(_ image: CIImage, _ orientation: CGImagePropertyOrientation, _ input: CVPixelBuffer) -> CVPixelBuffer? {
     var out = image.oriented(Self.inverse(orientation))
     out = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
-    guard let buffer = newBuffer(CVPixelBufferGetWidth(input), CVPixelBufferGetHeight(input)) else { return nil }
-    context.render(out, to: buffer, bounds: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(input), height: CVPixelBufferGetHeight(input)), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    let (w, h) = outSize(input)
+    guard let buffer = newBuffer(w, h) else { return nil }
+    canvas.render(out, to: buffer, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
     return buffer
+  }
+
+  /** La taille de l'image rendue : celle de la caméra, ou environ 360 de large hors de Zembo */
+  private func outSize(_ input: CVPixelBuffer) -> (Int, Int) {
+    let w = CVPixelBufferGetWidth(input), h = CVPixelBufferGetHeight(input)
+    guard away else { return (w, h) }
+    let k = min(1, 360 / Double(min(w, h)))
+    return (Int(Double(w) * k) / 2 * 2, Int(Double(h) * k) / 2 * 2)
   }
 
   // mélange avec l'image d'avant : un trou d'une seule image (un flash) ne se voit plus
@@ -198,7 +252,7 @@ final class ZemboLookRenderer {
     var next = fresh
     if known, let mixed = Self.steady?.apply(extent: fresh.extent, arguments: [fresh, CIImage(cvPixelBuffer: memory[turn], options: [.colorSpace: NSNull()]), Float(0.4)]) { next = mixed }
     let to = 1 - turn
-    context.render(next, to: memory[to], bounds: fresh.extent, colorSpace: nil)
+    canvas.render(next, to: memory[to], bounds: fresh.extent, colorSpace: nil)
     turn = to
     known = true
   }
@@ -273,7 +327,10 @@ final class ZemboVideoLoop {
   }
 
   /** L'image de la vidéo en ce moment, remise droite */
-  func image() -> CIImage? {
+  func image(still: Bool = false) -> CIImage? {
+    // hors de Zembo, l'iPhone arrête la vidéo : on garde sa dernière image, et elle repart au retour
+    if still { return last }
+    if player.rate == 0 { player.play() }
     // la boucle passe d'un exemplaire de la vidéo à l'autre : la sortie suit celui qui joue
     if let item = player.currentItem, item !== current {
       current?.remove(output)

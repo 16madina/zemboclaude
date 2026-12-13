@@ -3,7 +3,7 @@ import { Alert, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView,
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { addScreenListener, lookAvailable, screenShareAvailable, showScreenPicker } from '../../modules/zembo-face';
+import { addCameraListener, addScreenListener, floatAvailable, lookAvailable, screenShareAvailable, showScreenPicker } from '../../modules/zembo-face';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
@@ -26,6 +26,7 @@ import { duoAct, duoError, useDuoAsks, useDuoRepair } from './duo';
 import { DuoAskSheet, DuoInviteSheet } from './DuoSheets';
 import { DuoStage, type DuoSide } from './DuoStage';
 import { GiftDrawer } from './GiftDrawer';
+import { LiveCountdown } from './LiveCountdown';
 import { GuestHead, type LivePerson } from './GuestCard';
 import { GuestPrepare } from './GuestPrepare';
 import {
@@ -49,7 +50,7 @@ import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
 import { MY_LOOK, seenAsPublic, useMyLook, type MyLook } from './nativeLook';
-import { MyScreen, ScreenStage } from './ScreenStage';
+import { FloatCam, MyScreen, ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
 import { useStage } from './stage';
@@ -86,13 +87,14 @@ export function SimpleLive({ open, onClose, onGame }: { open: boolean; onClose: 
 
 function HostFlow({ onClose, onGame }: { onClose: () => void; onGame: (g: GameId) => void }) {
   const [config, setConfig] = useState<LiveConfig | null>(null);
-  return config ? <SimpleLiveRoom config={config} onClose={onClose} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
+  return config ? <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
 }
 
 // ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
 
 /** `hostRoom` : j'entre dans le live de quelqu'un ; sans lui, c'est mon live (réglé par `config`) */
-export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
+/** `onCancel` : l'hôte annule pendant le décompte et revient à sa préparation */
+export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: { onClose: () => void; onCancel?: () => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const T = insets.top;
@@ -109,8 +111,10 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // ── à l'antenne, et la scène partagée ──
   // répétition : la vidéo marche, mais rien n'est écrit dans les lives en cours (aucune notification, personne ne le voit)
   const rehearsal = !!config?.rehearsal;
+  // l'hôte passe à l'antenne à la fin du décompte (3, 2, 1) : avant, personne n'est prévenu et le live n'apparaît nulle part
+  const [live, setLive] = useState(!isHost);
   const hostAir = useHostOnAir('live', {
-    active: isHost && !rehearsal,
+    active: isHost && !rehearsal && live,
     title: config?.title ?? '',
     pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
@@ -148,9 +152,27 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
 
   const [sharing, setSharing] = useState(false);
   const [away, setAway] = useState(false);
+  // l'iPhone a coupé ma caméra pendant que je suis hors de Zembo (mini lecteur fermé, autre app qui la prend)
+  const [cut, setCut] = useState(false);
   useEffect(() => {
-    const app = AppState.addEventListener('change', (st) => setAway(st === 'background'));
-    return () => app.remove();
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const app = AppState.addEventListener('change', (st) => {
+      setAway(st === 'background');
+      if (st !== 'active') return;
+      clearTimeout(t);
+      setCut(false);
+    });
+    const cam = addCameraListener((on) => {
+      clearTimeout(t);
+      // elle peut être coupée un court instant, le temps que le mini lecteur s'ouvre
+      if (on) setCut(false);
+      else t = setTimeout(() => setCut(true), 1500);
+    });
+    return () => {
+      clearTimeout(t);
+      app.remove();
+      cam?.remove();
+    };
   }, []);
   useEffect(() => {
     if (sharing) toast.show('Ton écran est en direct : tes messages se voient aussi');
@@ -177,8 +199,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   useWatching(isHost || ended || !allowed ? null : room);
   const media = useLiveMedia(ended || !allowed ? null : room, {
     publish: onAir,
-    // pendant un partage d'écran, l'iPhone bloque la caméra hors de Zembo : ma photo plutôt qu'une image figée
-    camera: !audio && camOn && !camBlocked && !(sharing && away),
+    // pendant un partage d'écran, ma caméra continue hors de Zembo dans le mini lecteur ; si l'iPhone la coupe,
+    // ma photo plutôt qu'une image figée
+    camera: !audio && camOn && !camBlocked && !(sharing && away && (cut || !floatAvailable)),
     mic: micOn && !mutedByHost,
     name: pseudo,
     hush: duo?.hush ? duo.uid : null,
@@ -205,17 +228,17 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // « Écran » choisi avant le live : la fenêtre s'ouvre dès que le live est prêt
   const screenAsked = useRef(config?.mode !== 'screen');
   useEffect(() => {
-    if (screenAsked.current || media.status !== 'on') return;
+    if (screenAsked.current || !live || media.status !== 'on') return;
     screenAsked.current = true;
     const t = setTimeout(shareScreen, 900);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [media.status]);
+  }, [media.status, live]);
 
   // ── ma beauté et mon arrière-plan : retouchés dans mon téléphone, avant l'envoi ──
   const [myLook, setMyLook] = useState<MyLook>(MY_LOOK);
   useMyLook(media, myLook, () => toast.show('Cette image n’a pas pu être utilisée'));
-  // caméra avant : je me vois comme dans un miroir, sauf devant un décor à moi (texte à l'endroit, bon côté)
+  // caméra avant : je me vois comme dans un miroir ; devant un décor à moi, c'est la retouche qui me retourne (décor à l'endroit)
   const selfMirror = media.facing === 'user' && !(lookAvailable && seenAsPublic(myLook));
   /** écran vert : ma photo ou ma vidéo derrière moi */
   const pickGreen = async (kind: 'image' | 'video') => {
@@ -366,7 +389,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageKey]);
 
-  const [sheet, setSheet] = useState<'guests' | 'guest' | 'invite' | 'more' | 'gifts' | 'duo' | null>(config?.mode === 'multi' && !config.rehearsal ? 'guests' : null);
+  const [sheet, setSheet] = useState<'guests' | 'guest' | 'invite' | 'more' | 'gifts' | 'duo' | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const close = () => setSheet(null);
   // en répétition, personne ne peut entrer : ni invitation, ni partage
@@ -803,6 +826,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         </Pressable>
       </View>
 
+      {/* je sors de Zembo pendant le partage : ma caméra me suit dans un mini lecteur */}
+      {isHost && sharing && !!hostCam && floatAvailable && <FloatCam track={hostCam} top={T + 62} mirror={selfMirror} />}
       {isHost && !!screenTrack && <MyScreen track={screenTrack} top={T + 62} onStop={() => setSharing(false)} />}
       {!!shownScreen && (
         <ScreenStage
@@ -1269,6 +1294,17 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         </View>
       )}
       {ended && <LiveEndedScreen host={hostName} onClose={onClose} />}
+      {isHost && (
+        <LiveCountdown
+          rehearsal={rehearsal}
+          onCancel={onCancel ?? onClose}
+          onLive={() => {
+            setLive(true);
+            // « Multi-invités » : le panneau des invités s'ouvre une fois en direct
+            if (config?.mode === 'multi' && !rehearsal) setTimeout(() => setSheet('guests'), 1500);
+          }}
+        />
+      )}
     </View>
   );
 }

@@ -22,7 +22,7 @@ export const PLACES: { id: PlaceId; name: string; scale: number; x: number }[] =
   { id: 'droite', name: 'À droite', scale: 0.5, x: 1 },
 ];
 export const MY_LOOK: MyLook = { beauty: 0, background: 'none', place: 'plein' };
-/** Un décor à moi peut contenir du texte : je me vois alors comme le public me voit, pas en miroir */
+/** Un décor à moi peut contenir du texte : il reste à l'endroit, et c'est moi seule qui suis en miroir (dans l'image envoyée) */
 export const seenAsPublic = (l: MyLook) => l.background === 'vert' || l.background === 'photo';
 export const BEAUTY: { value: number; name: string; emoji: string }[] = [
   { value: 0, name: 'Sans', emoji: '🚫' },
@@ -63,6 +63,7 @@ export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
         scale: place.scale,
         x: place.x,
         openWhenEmpty: media.facing === 'environment',
+        flip: media.facing === 'user' && seenAsPublic(look),
       });
       if (off) return;
       setReady(true);

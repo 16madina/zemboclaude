@@ -13,6 +13,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import { PostActionsHost } from '../post/PostActionsHost';
 import { useOnAirLives, type OnAirLive } from '../live/onair';
+import { isGame } from '../live/categories';
 import { LiveFeedCard } from '../live/LiveFeedCard';
 import { LiveSwiper } from '../live/LiveSwiper';
 
@@ -97,17 +98,23 @@ export function HomeScreen({
   // l'univers des lives : on entre dans un live, puis on glisse vers le haut pour passer au suivant
   const swipeList = useMemo(() => lives.map((p) => p.onAir!).filter(Boolean), [lives]);
   const [swipeAt, setSwipeAt] = useState<number | null>(null);
+  // ouvert depuis Zembo Game : en glissant, on reste dans les jeux
+  const gameList = useMemo(() => swipeList.filter(isGame), [swipeList]);
+  const [onlyGames, setOnlyGames] = useState(false);
   // en sortant d'un live, sa carte dans le fil ne reprend pas le son (jusqu'au prochain glissement)
   const [hushed, setHushed] = useState(false);
   const openRealLive = useCallback(
-    (l: OnAirLive) => {
+    (l: OnAirLive, games = false) => {
       const i = Math.max(
         0,
-        swipeList.findIndex((x) => x.room === l.room),
+        (games ? gameList : swipeList).findIndex((x) => x.room === l.room),
       );
-      requireAuth('Connecte-toi pour regarder le live.', () => setSwipeAt(i));
+      requireAuth('Connecte-toi pour regarder le live.', () => {
+        setOnlyGames(games);
+        setSwipeAt(i);
+      });
     },
-    [requireAuth, swipeList],
+    [requireAuth, swipeList, gameList],
   );
   // alerte « en live » touchée : on ouvre ce live dès qu'il apparaît dans le fil
   const opened = useRef(0);
@@ -123,7 +130,7 @@ export function HomeScreen({
   const [tagOf, setTagOf] = useState(false);
   const openProfile = useCallback((p: Post) => p.uid && setProfileOf({ uid: p.uid, pseudo: p.user.handle, name: p.user.name }), []);
   const listRef = useRef<FlatList<Post>>(null);
-  // Pour toi : les plus récentes ; Explorer : les plus aimées ; Abonnements : les membres que je suis
+  // Pour toi : les plus récentes ; Zembo Game : seulement les parties en direct ; Explorer : les plus aimées ; Suivis : les membres que je suis
   const data = useMemo(
     () =>
       tab === 'foryou'
@@ -133,7 +140,9 @@ export function HomeScreen({
               [...real].sort((a, b) => b.likes - a.likes),
               lives,
             )
-          : followed,
+          : tab === 'games'
+            ? lives.filter((p) => p.onAir && isGame(p.onAir))
+            : followed,
     [tab, real, followed, lives],
   );
 
@@ -161,6 +170,7 @@ export function HomeScreen({
 
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
   const openShare = useCallback((p: Post) => setShareFor(p), []);
+  const openCard = useCallback((l: OnAirLive) => openRealLive(l, tab === 'games'), [openRealLive, tab]);
   const openLive = useCallback((p: Post) => p.onAir && openRealLive(p.onAir), [openRealLive]);
   // bouton LIVE en haut : le premier live en cours, sinon un petit message
   const goLive = () => {
@@ -186,7 +196,7 @@ export function HomeScreen({
                   isActive={playing && index === active}
                   near={playing && Math.abs(index - active) === 1}
                   muted={hushed}
-                  onOpen={openRealLive}
+                  onOpen={openCard}
                 />
               ) : (
                 <VideoPost
@@ -211,12 +221,14 @@ export function HomeScreen({
             removeClippedSubviews
             ListEmptyComponent={
               <View style={[styles.empty, { height }]}>
-                <Ionicons name={tab === 'following' ? 'people-outline' : 'videocam-outline'} size={44} color={colors.gold} />
-                <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : 'Pas encore de vidéos'}</Text>
+                <Ionicons name={tab === 'following' ? 'people-outline' : tab === 'games' ? 'game-controller-outline' : 'videocam-outline'} size={44} color={colors.gold} />
+                <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : tab === 'games' ? 'Aucun jeu en direct' : 'Pas encore de vidéos'}</Text>
                 <Text style={styles.emptyText}>
                   {tab === 'following'
                     ? 'Abonne-toi à des membres pour voir leurs vidéos ici.'
-                    : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
+                    : tab === 'games'
+                      ? 'Lettres d’Or, Mot d’Or, Défi des Champions : les parties en direct s’affichent ici. Lance la tienne avec le bouton + !'
+                      : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
                 </Text>
               </View>
             }
@@ -233,7 +245,7 @@ export function HomeScreen({
         <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
         <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
         <LiveSwiper
-          lives={swipeList}
+          lives={onlyGames ? gameList : swipeList}
           start={swipeAt}
           onClose={() => {
             setHushed(true);

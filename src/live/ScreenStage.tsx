@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { mirrorFloat } from '../../modules/zembo-face';
 import { Avatar } from '../lib/profiles';
 import { tap } from '../talk/LiveKit';
 import { colors } from '../theme';
@@ -48,6 +50,24 @@ export function ScreenStage({
           </Pressable>
         ))}
       </ScrollView>
+    </View>
+  );
+}
+
+/**
+ * Ma caméra, cachée sous le petit carré : quand je sors de Zembo, l'iPhone l'agrandit en mini lecteur posé sur les autres
+ * apps, et le public continue de me voir. Elle revient à sa place quand je rouvre Zembo.
+ */
+export function FloatCam({ track, top, mirror }: { track: TrackRef; top: number; mirror: boolean }) {
+  const sid = track.publication.trackSid;
+  useEffect(() => {
+    // le mini lecteur est prêt un court instant après son affichage
+    const timers = [150, 600, 1500].map((t) => setTimeout(() => void mirrorFloat(mirror).catch(() => {}), t));
+    return () => timers.forEach(clearTimeout);
+  }, [mirror, sid]);
+  return (
+    <View style={[styles.my, { top, borderWidth: 0 }]} pointerEvents="none">
+      <CameraFeed trackRef={track} mirror={mirror} float style={{ flex: 1 }} />
     </View>
   );
 }
