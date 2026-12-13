@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import CoreVideo
@@ -6,17 +7,22 @@ import Vision
 // Beauté et arrière-plan du live : l'image de la caméra est retouchée sur l'iPhone, avant d'être envoyée.
 // - Beauté : adoucit le grain de la peau (toutes les carnations), garde les yeux, les cheveux et les contours nets,
 //   et ne change pas la couleur de la peau ;
-// - Arrière-plan : la personne est détourée (Vision), le décor derrière elle est flouté ou remplacé.
+// - Arrière-plan : la personne est détourée (Vision), le décor derrière elle est flouté ou remplacé ;
+// - Écran vert : derrière elle, une photo ou une vidéo de sa galerie, et elle choisit sa taille et sa place.
 
 struct ZemboLookSettings {
   enum Background {
     case none
     case blur(Double)
     case image(CIImage)
+    case video(ZemboVideoLoop)
   }
   /** 0 (rien) à 1 */
   var beauty: Double = 0
   var background: Background = .none
+  /** taille de la personne (1 : plein cadre) et place de gauche (0) à droite (1), posée en bas de l'image */
+  var scale: Double = 1
+  var x: Double = 0.5
   var isPlain: Bool {
     if case .none = background { return beauty <= 0.01 }
     return false
@@ -66,8 +72,15 @@ final class ZemboLookRenderer {
     case .none: break
     case .blur(let force): behind = image.clampedToExtent().applyingGaussianBlur(sigma: short * (0.012 + 0.035 * force)).cropped(to: size)
     case .image(let picture): behind = Self.fill(picture, size)
+    case .video(let loop): behind = loop.image().map { Self.fill($0, size) } ?? CIImage(color: .black).cropped(to: size)
     }
-    if let behind, let mask = mask(input, orientation, size) {
+    if let behind, var mask = mask(input, orientation, size) {
+      if settings.scale < 0.99 {
+        let k = CGFloat(settings.scale)
+        let move = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: size.width * (1 - k) * CGFloat(settings.x), y: 0))
+        image = image.transformed(by: move).composited(over: CIImage(color: .clear).cropped(to: size))
+        mask = mask.transformed(by: move).composited(over: CIImage(color: .black).cropped(to: size))
+      }
       let blend = CIFilter.blendWithMask()
       blend.inputImage = image
       blend.backgroundImage = behind
@@ -132,5 +145,61 @@ final class ZemboLookRenderer {
     var buffer: CVPixelBuffer?
     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
     return buffer
+  }
+}
+
+/// Une vidéo de la galerie qui tourne en boucle derrière la personne, sans son
+final class ZemboVideoLoop {
+  private let player = AVQueuePlayer()
+  private var looper: AVPlayerLooper?
+  private let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange])
+  private var current: AVPlayerItem?
+  private var upright: CGAffineTransform = .identity
+  private var last: CIImage?
+
+  /** Nul si le fichier n'est pas une vidéo lisible. Seule l'image est gardée : le micro du live n'est pas dérangé */
+  init?(url: URL) async {
+    let asset = AVURLAsset(url: url)
+    guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+          let range = try? await track.load(.timeRange),
+          let turn = try? await track.load(.preferredTransform),
+          range.duration.seconds > 0.1
+    else { return nil }
+    let silent = AVMutableComposition()
+    guard let picture = silent.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+          (try? picture.insertTimeRange(range, of: track, at: .zero)) != nil
+    else { return nil }
+    upright = turn
+    player.isMuted = true
+    player.preventsDisplaySleepDuringVideoPlayback = false
+    let item = await MainActor.run { AVPlayerItem(asset: silent) }
+    looper = AVPlayerLooper(player: player, templateItem: item)
+    player.play()
+  }
+  deinit {
+    looper?.disableLooping()
+    player.pause()
+  }
+
+  /** L'image de la vidéo en ce moment, remise droite */
+  func image() -> CIImage? {
+    // la boucle passe d'un exemplaire de la vidéo à l'autre : la sortie suit celui qui joue
+    if let item = player.currentItem, item !== current {
+      current?.remove(output)
+      item.add(output)
+      current = item
+    }
+    let time = output.itemTime(forHostTime: CACurrentMediaTime())
+    if output.hasNewPixelBuffer(forItemTime: time), let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+      var picture = CIImage(cvPixelBuffer: buffer)
+      if !upright.isIdentity {
+        // AVFoundation compte l'axe vertical vers le bas, Core Image vers le haut
+        let flip = CGAffineTransform(scaleX: 1, y: -1)
+        picture = picture.transformed(by: flip.concatenating(upright).concatenating(flip))
+        picture = picture.transformed(by: CGAffineTransform(translationX: -picture.extent.minX, y: -picture.extent.minY))
+      }
+      last = picture
+    }
+    return last
   }
 }

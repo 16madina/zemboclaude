@@ -10,10 +10,23 @@ import { colors, goldGradient } from '../theme';
 import { formatCount } from '../utils/format';
 import { duoAct, duoError } from './duo';
 import { duoCreators, type DuoAsk } from './duoRules';
+import { findPerson } from '../games/botFaces';
+import { LivePhoto } from './LivePhoto';
 import { labelOf, useOnAirLives } from './onair';
 import { SideDrawer } from './SideDrawer';
 
 // Live à deux : la liste des créateurs en direct à inviter, et l'invitation reçue.
+
+// Exemples (demande de Madina, décembre 2026) : des personnes et des photos fictives, pour voir le tiroir tant que Zembo
+// a peu de lives. Toujours signalées « Exemple », jamais invitées pour de vrai. À passer à `false` avant l'ouverture au public.
+const SHOW_EXAMPLES = true;
+const EXAMPLES = [
+  { id: 'awa', viewers: 1240 },
+  { id: 'moussa', viewers: 862 },
+  { id: 'elena', viewers: 415 },
+  { id: 'kenji', viewers: 238 },
+  { id: 'chloe', viewers: 96 },
+] as const;
 
 const down = (n: number) => (n > 1 ? `Tes ${n} invités vont redescendre` : 'Ton invité va redescendre');
 
@@ -61,12 +74,17 @@ function Creators({ onClose, guests, waiting, refused, say }: InviteProps) {
         style={{ flex: 1 }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={<Text style={styles.empty}>{q.trim() ? 'Personne en live à ce nom.' : 'Personne d’autre n’est en live pour le moment.'}</Text>}
+        ListEmptyComponent={
+          <Text style={[styles.empty, !q.trim() && SHOW_EXAMPLES && { marginVertical: 14 }]}>
+            {q.trim() ? 'Personne en live à ce nom.' : 'Personne d’autre n’est en live pour le moment.'}
+          </Text>
+        }
+        ListFooterComponent={SHOW_EXAMPLES && !q.trim() && list.length < 5 ? <Examples say={say} /> : undefined}
         renderItem={({ item: l }) => {
           const name = l.name || l.pseudo;
           return (
             <View style={styles.row}>
-              <Avatar uid={l.uid} name={name} size={42} />
+              <LivePhoto uid={l.uid} name={name} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>
                   {name}
@@ -97,6 +115,33 @@ function Creators({ onClose, guests, waiting, refused, say }: InviteProps) {
         }}
       />
     </>
+  );
+}
+
+function Examples({ say }: { say: (t: string) => void }) {
+  return (
+    <View>
+      <Text style={styles.section}>Exemples</Text>
+      {EXAMPLES.map((e) => {
+        const { name, photo } = findPerson(e.id);
+        return (
+          <View key={e.id} style={styles.row}>
+            <LivePhoto uid="" name={name} photo={photo} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.name} numberOfLines={1}>
+                {name}
+              </Text>
+              <Text style={L.sub} numberOfLines={1}>{`${formatCount(e.viewers)} spectateurs`}</Text>
+            </View>
+            <Pressable onPress={() => (tap(), say(`${name} est un exemple : personne n’est invité`))} accessibilityLabel={`Inviter ${name} (exemple)`}>
+              <LinearGradient colors={goldGradient} style={L.smallBtn}>
+                <Text style={L.smallGoldText}>Inviter</Text>
+              </LinearGradient>
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -145,8 +190,9 @@ const styles = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', marginBottom: 8 },
   input: { flex: 1, color: colors.text, fontSize: 14.5 },
   empty: { color: colors.textDim, fontSize: 13.5, textAlign: 'center', marginVertical: 26, lineHeight: 19 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 9 },
-  name: { color: colors.text, fontSize: 14.5, fontWeight: '800' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 9 },
+  name: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  section: { color: colors.goldLight, fontSize: 12.5, fontWeight: '900', marginTop: 8, marginBottom: 2 },
   off: { color: colors.textDim, fontSize: 12.5, fontWeight: '700' },
   sent: { backgroundColor: 'rgba(212,175,55,0.14)' },
   ring: { borderRadius: 44, borderWidth: 2, borderColor: colors.gold, padding: 3, marginTop: 6 },

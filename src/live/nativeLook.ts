@@ -5,9 +5,25 @@ import { LOOK_EFFECT, lookAvailable, setNativeLook } from '../../modules/zembo-f
 // Beauté et arrière-plan : la retouche se fait dans le téléphone de la personne filmée, avant l'envoi (module natif
 // ZemboLook). Tout le monde la voit, sans rien installer. Seulement dans les versions de l'app qui la contiennent.
 
-export type BackgroundId = 'none' | 'flou' | 'flou-fort' | 'plateau' | 'monde' | 'photo';
-export type MyLook = { beauty: number; background: BackgroundId; /** ma photo (arrière-plan « photo ») */ photo?: string };
-export const MY_LOOK: MyLook = { beauty: 0, background: 'none' };
+export type BackgroundId = 'none' | 'flou' | 'flou-fort' | 'plateau' | 'monde' | 'photo' | 'vert';
+export type MyLook = {
+  beauty: number;
+  background: BackgroundId;
+  /** ma photo (arrière-plan « photo ») */ photo?: string;
+  /** écran vert : ce qui passe derrière moi, et ma place devant */ green?: { kind: 'image' | 'video'; uri: string };
+  place: PlaceId;
+};
+export type PlaceId = 'plein' | 'gauche' | 'centre' | 'droite';
+/** Écran vert : taille et place de la personne, telles que le public les voit */
+export const PLACES: { id: PlaceId; name: string; scale: number; x: number }[] = [
+  { id: 'plein', name: 'En grand', scale: 1, x: 0.5 },
+  { id: 'gauche', name: 'À gauche', scale: 0.5, x: 0 },
+  { id: 'centre', name: 'Au centre', scale: 0.6, x: 0.5 },
+  { id: 'droite', name: 'À droite', scale: 0.5, x: 1 },
+];
+export const MY_LOOK: MyLook = { beauty: 0, background: 'none', place: 'plein' };
+/** Un décor à moi peut contenir du texte : je me vois alors comme le public me voit, pas en miroir */
+export const seenAsPublic = (l: MyLook) => l.background === 'vert' || l.background === 'photo';
 export const BEAUTY: { value: number; name: string; emoji: string }[] = [
   { value: 0, name: 'Sans', emoji: '🚫' },
   { value: 0.4, name: 'Légère', emoji: '🌿' },
@@ -34,10 +50,19 @@ export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
     let off = false;
     void (async () => {
       const image = BACKGROUNDS.find((b) => b.id === look.background)?.image;
-      const uri = look.background === 'photo' ? look.photo : image ? (await Asset.fromModule(image).downloadAsync()).localUri : null;
+      const green = look.background === 'vert' ? look.green : undefined;
+      const uri = green ? green.uri : look.background === 'photo' ? look.photo : image ? (await Asset.fromModule(image).downloadAsync()).localUri : null;
       if (off) return;
+      const place = PLACES.find((p) => p.id === (green ? look.place : 'plein')) ?? PLACES[0];
       const blur = look.background === 'flou' ? 0.15 : look.background === 'flou-fort' ? 1 : null;
-      const ok = await setNativeLook({ beauty: look.beauty, background: blur !== null ? 'blur' : uri ? 'image' : 'none', blur: blur ?? 0, uri: uri ?? '' });
+      const ok = await setNativeLook({
+        beauty: look.beauty,
+        background: blur !== null ? 'blur' : green ? green.kind : uri ? 'image' : 'none',
+        blur: blur ?? 0,
+        uri: uri ?? '',
+        scale: place.scale,
+        x: place.x,
+      });
       if (off) return;
       setReady(true);
       if (!ok) onFail();
@@ -46,7 +71,7 @@ export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
       off = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look.beauty, look.background, look.photo]);
+  }, [look.beauty, look.background, look.photo, look.green, look.place]);
   // le live fini, la prochaine caméra repart sans retouche
   useEffect(() => () => void setNativeLook({ beauty: 0, background: 'none' }), []);
   const { setCameraEffect } = media;

@@ -48,7 +48,7 @@ import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fi
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
-import { MY_LOOK, useMyLook, type MyLook } from './nativeLook';
+import { MY_LOOK, seenAsPublic, useMyLook, type MyLook } from './nativeLook';
 import { ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
@@ -205,6 +205,14 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // ── ma beauté et mon arrière-plan : retouchés dans mon téléphone, avant l'envoi ──
   const [myLook, setMyLook] = useState<MyLook>(MY_LOOK);
   useMyLook(media, myLook, () => toast.show('Cette image n’a pas pu être utilisée'));
+  // caméra avant : je me vois comme dans un miroir, sauf devant un décor à moi (texte à l'endroit, bon côté)
+  const selfMirror = media.facing === 'user' && !(lookAvailable && seenAsPublic(myLook));
+  /** écran vert : ma photo ou ma vidéo derrière moi */
+  const pickGreen = async (kind: 'image' | 'video') => {
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: [kind === 'video' ? 'videos' : 'images'], quality: 0.8 }).catch(() => null);
+    const uri = res && !res.canceled ? res.assets[0]?.uri : undefined;
+    if (uri) setMyLook((l) => ({ ...l, background: 'vert', green: { kind, uri } }));
+  };
   const pickLook = async (next: MyLook) => {
     // « Ma photo » : on la choisit la première fois, ou en touchant de nouveau le même choix pour la changer
     if (next.background !== 'photo' || next.beauty !== myLook.beauty || (myLook.background !== 'photo' && myLook.photo)) return setMyLook(next);
@@ -628,7 +636,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     name: p.name,
     me: p.me,
     cam,
-    mirror: p.me && media.facing === 'user',
+    mirror: p.me && selfMirror,
     mic: p.me ? micOn : media.status !== 'on' || media.micOn(p.uid),
     speaking: p.speaking,
     note: note ?? undefined,
@@ -706,7 +714,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       {/* en grand : l'hôte, ou l'invité agrandi ; en grille, chacun a sa case */}
       <LinearGradient colors={['#3A2B10', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
       {grid || own ? null : mainCam ? (
-        <CameraFeed trackRef={mainCam} mirror={main.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
+        <CameraFeed trackRef={mainCam} mirror={main.me && selfMirror} style={StyleSheet.absoluteFill} />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.center, { gap: 12, paddingBottom: 120, paddingRight: rest.length + empty ? 90 : 0 }]}>
           <Avatar uid={main.uid} name={main.name} size={110} />
@@ -797,7 +805,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             me: p.me,
             mic: p.mic,
             cam: media.cameraOf(p.me ? 'me' : p.uid),
-            mirror: p.me && media.facing === 'user',
+            mirror: p.me && selfMirror,
           }))}
         />
       )}
@@ -851,7 +859,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
                 accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
               >
                 {cam ? (
-                  <CameraFeed trackRef={cam} mirror={p.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
+                  <CameraFeed trackRef={cam} mirror={p.me && selfMirror} style={StyleSheet.absoluteFill} />
                 ) : (
                   <View style={[StyleSheet.absoluteFill, styles.center]}>
                     <Avatar uid={p.uid} name={p.name} size={cells ? Math.min(64, cells[i].height * 0.45) : Math.min(46, tileH * 0.5)} />
@@ -897,7 +905,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
           {!kbOpen && !!tool && (
             <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-              <LookPanel look={look} mine={myLook} tool={tool} onLook={setLook} onMine={(l) => void pickLook(l)} onClose={() => setTool(null)} />
+              <LookPanel look={look} mine={myLook} tool={tool} onLook={setLook} onMine={(l) => void pickLook(l)} onGreen={(k) => void pickGreen(k)} onClose={() => setTool(null)} />
             </View>
           )}
           {!kbOpen && !!raised.length && (
@@ -1178,7 +1186,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             onMic={toggleMic}
             onCam={() => (camBlocked ? fromMore(() => toast.show('L’hôte a coupé ta caméra')) : setCamOn((v) => !v))}
             onTool={(t) =>
-              (t === 'beauty' || t === 'background') && !lookAvailable
+              (t === 'beauty' || t === 'background' || t === 'green') && !lookAvailable
                 ? fromMore(() => toast.show(Platform.OS === 'ios' ? 'Cette retouche demande la nouvelle version de l’app' : 'Cette retouche arrive bientôt sur Android'))
                 : fromMore(() => setTool(t), true)
             }

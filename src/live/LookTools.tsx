@@ -5,13 +5,13 @@ import { colors } from '../theme';
 import { FILTERS } from '../post/edit';
 import { tap } from '../talk/LiveKit';
 import { EFFECTS, LIGHTS, type Look } from './LiveLook';
-import { BACKGROUNDS, BEAUTY, type BackgroundId, type MyLook } from './nativeLook';
+import { BACKGROUNDS, BEAUTY, PLACES, type BackgroundId, type MyLook } from './nativeLook';
 
 // La caméra et l'apparence pendant le live (Basculer, Beauté, Filtres, Effets, Arrière-plan, Éclairage) :
 // les boutons, rangés derrière les trois points « … », et le panneau de choix.
 
 const GOLD = colors.goldLight;
-export type LookTool = keyof Look | 'beauty' | 'background';
+export type LookTool = keyof Look | 'beauty' | 'background' | 'green';
 type MciName = keyof typeof MaterialCommunityIcons.glyphMap;
 
 /** En haut des trois points « … » : micro et caméra pour toute personne à l'écran ; l'apparence, seulement pour l'hôte */
@@ -53,6 +53,7 @@ export function LookTools({
           <Tool icon="vector-circle-variant" circles label="Filtres" on={look.filter !== 'none'} onPress={() => onTool('filter')} />
           <Tool icon="auto-fix" label="Effets" on={look.effect !== 'none'} onPress={() => onTool('effect')} />
           <Tool icon="image-outline" label="Arrière-plan" on={mine.background !== 'none'} onPress={() => onTool('background')} />
+          <Tool icon="account-box-outline" label="Écran vert" on={mine.background === 'vert'} onPress={() => onTool('green')} />
           <Tool icon="lightbulb-on-outline" label="Éclairage" on={look.light !== 'none'} onPress={() => onTool('light')} />
           <Tool icon="monitor-share" label={sharing ? 'Arrêter l’écran' : 'Mon écran'} on={sharing} onPress={onScreen} />
         </>
@@ -62,7 +63,12 @@ export function LookTools({
 }
 
 const PLAIN = 'rgba(255,255,255,0.15)';
-const TITLES: Record<LookTool, string> = { filter: 'Filtres', light: 'Éclairage', effect: 'Effets', beauty: 'Beauté', background: 'Arrière-plan' };
+const GREEN = [
+  { id: 'none', name: 'Sans', emoji: '🚫' },
+  { id: 'image', name: 'Photo', emoji: '🖼️' },
+  { id: 'video', name: 'Vidéo', emoji: '🎬' },
+];
+const TITLES: Record<LookTool, string> = { filter: 'Filtres', light: 'Éclairage', effect: 'Effets', beauty: 'Beauté', background: 'Arrière-plan', green: 'Écran vert' };
 
 /** Les choix du bouton touché : filtres, éclairages ou effets */
 export function LookPanel({
@@ -71,8 +77,11 @@ export function LookPanel({
   tool,
   onLook,
   onMine,
+  onGreen,
   onClose,
 }: {
+  /** écran vert : choisir une photo ou une vidéo dans la galerie */
+  onGreen: (kind: 'image' | 'video') => void;
   look: Look;
   mine: MyLook;
   tool: LookTool;
@@ -80,20 +89,34 @@ export function LookPanel({
   /** `photo` : il faut d'abord la choisir */ onMine: (l: MyLook) => void;
   onClose: () => void;
 }) {
-  const selected = tool === 'beauty' ? String(mine.beauty) : tool === 'background' ? mine.background : look[tool];
+  const selected =
+    tool === 'beauty'
+      ? String(mine.beauty)
+      : tool === 'background'
+        ? mine.background
+        : tool === 'green'
+          ? mine.background === 'vert'
+            ? (mine.green?.kind ?? 'none')
+            : 'none'
+          : look[tool];
   const pick = (id: string) => {
     if (tool === 'beauty') onMine({ ...mine, beauty: Number(id) });
     else if (tool === 'background') onMine({ ...mine, background: id as BackgroundId });
-    else onLook({ ...look, [tool]: id } as Look);
+    else if (tool === 'green') {
+      if (id === 'image' || id === 'video') onGreen(id);
+      else if (mine.background === 'vert') onMine({ ...mine, background: 'none' });
+    } else onLook({ ...look, [tool]: id } as Look);
   };
   const choices: { id: string; name: string; color: string; emoji?: string; image?: number }[] =
     tool === 'beauty'
       ? BEAUTY.map((b) => ({ id: String(b.value), name: b.name, color: PLAIN, emoji: b.emoji }))
       : tool === 'background'
         ? BACKGROUNDS.map((b) => ({ ...b, color: PLAIN }))
-        : tool === 'effect'
-          ? EFFECTS.map((e) => ({ id: e.id, name: e.name, color: PLAIN, emoji: e.pieces[0] }))
-          : (tool === 'filter' ? FILTERS : LIGHTS).map((c) => ({ id: c.id, name: c.name, color: c.id === 'none' ? PLAIN : c.color }));
+        : tool === 'green'
+          ? GREEN.map((g) => ({ ...g, color: PLAIN }))
+          : tool === 'effect'
+            ? EFFECTS.map((e) => ({ id: e.id, name: e.name, color: PLAIN, emoji: e.pieces[0] }))
+            : (tool === 'filter' ? FILTERS : LIGHTS).map((c) => ({ id: c.id, name: c.name, color: c.id === 'none' ? PLAIN : c.color }));
   return (
     <View style={styles.card}>
       <View style={styles.head}>
@@ -118,6 +141,27 @@ export function LookPanel({
           );
         })}
       </ScrollView>
+      {/* écran vert : ma taille et ma place devant le décor */}
+      {tool === 'green' && mine.background === 'vert' && (
+        <View style={styles.places}>
+          {PLACES.map((p) => {
+            const on = p.id === mine.place;
+            return (
+              <Pressable
+                key={p.id}
+                onPress={() => (tap(), onMine({ ...mine, place: p.id }))}
+                style={[styles.place, on && styles.placeOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+              >
+                <Text style={[styles.placeText, on && { color: '#1D1405' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {p.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 }
@@ -172,6 +216,10 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, paddingBottom: 10 },
   title: { color: '#fff', fontSize: 15, fontWeight: '900' },
   done: { color: GOLD, fontSize: 15, fontWeight: '900' },
+  places: { flexDirection: 'row', gap: 7, paddingHorizontal: 14, paddingBottom: 14 },
+  place: { flex: 1, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderColor: 'rgba(243,210,122,0.4)' },
+  placeOn: { backgroundColor: GOLD, borderColor: GOLD },
+  placeText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   swatch: { width: 58, height: 58, borderRadius: 16, borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
   swatchOn: { borderColor: GOLD, borderWidth: 3 },
   swatchText: { color: 'rgba(255,255,255,0.85)', fontSize: 11.5, fontWeight: '700', marginTop: 5 },

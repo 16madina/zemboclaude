@@ -7,8 +7,11 @@ import type { EventSubscription } from 'expo-modules-core';
 export type FaceInfo =
   { face: false } | { face: true; mouthX: number; mouthY: number; noseY: number; chinY: number; faceW: number; faceH: number; aspect: number; roll: number };
 
-/** beauté de 0 à 1 ; arrière-plan : rien, flou (0 à 1), ou une image du téléphone (file://…) */
-export type NativeLook = { beauty: number; background: 'none' | 'blur' | 'image'; blur?: number; uri?: string };
+/**
+ * beauté de 0 à 1 ; arrière-plan : rien, flou (0 à 1), une image ou une vidéo du téléphone (file://…) ;
+ * `scale` et `x` : taille de la personne devant son décor (1 : plein cadre) et place, de gauche (0) à droite (1)
+ */
+export type NativeLook = { beauty: number; background: 'none' | 'blur' | 'image' | 'video'; blur?: number; uri?: string; scale?: number; x?: number };
 
 type ZemboFaceNative = {
   isReady(): boolean;

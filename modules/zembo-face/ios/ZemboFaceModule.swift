@@ -31,8 +31,8 @@ public class ZemboFaceModule: Module {
     }
 
     // beauté (0 à 1) et arrière-plan (rien, flou, ou une image du téléphone)
-    AsyncFunction("setLook") { (look: ZemboLookOptions) -> Bool in
-      return ZemboLookProcessor.shared.set(look)
+    AsyncFunction("setLook") { (look: ZemboLookOptions) async -> Bool in
+      return await ZemboLookProcessor.shared.set(look)
     }
 
     /// Le partage d'écran est installé dans cette version de l'app
@@ -134,6 +134,8 @@ struct ZemboLookOptions: Record {
   @Field var background: String = "none"
   @Field var blur: Double = 0
   @Field var uri: String = ""
+  @Field var scale: Double = 1
+  @Field var x: Double = 0.5
 }
 
 final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
@@ -141,24 +143,36 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
   private let renderer = ZemboLookRenderer()
   private let lock = NSLock()
   private var settings = ZemboLookSettings()
+  // la vidéo et la photo déjà ouvertes : changer de taille ou de beauté ne les recharge pas
+  private var video: (String, ZemboVideoLoop)?
+  private var photo: (String, CIImage)?
 
   /** Faux si l'image demandée n'a pas pu être lue (le reste est appliqué) */
-  func set(_ o: ZemboLookOptions) -> Bool {
+  func set(_ o: ZemboLookOptions) async -> Bool {
     var next = ZemboLookSettings(beauty: max(0, min(1, o.beauty)))
+    next.scale = max(0.25, min(1, o.scale))
+    next.x = max(0, min(1, o.x))
     var ok = true
     switch o.background {
     case "blur": next.background = .blur(max(0, min(1, o.blur)))
     case "image":
-      if let url = URL(string: o.uri), url.isFileURL, let picture = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]), picture.extent.width > 0 {
-        next.background = .image(Self.small(picture))
-      } else {
-        ok = false
+      if photo?.0 != o.uri {
+        photo = nil
+        if let url = URL(string: o.uri), url.isFileURL, let picture = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]), picture.extent.width > 0 {
+          photo = (o.uri, Self.small(picture))
+        }
       }
+      if let photo { next.background = .image(photo.1) } else { ok = false }
+    case "video":
+      if video?.0 != o.uri {
+        video = nil
+        if let url = URL(string: o.uri), url.isFileURL, let loop = await ZemboVideoLoop(url: url) { video = (o.uri, loop) }
+      }
+      if let video { next.background = .video(video.1) } else { ok = false }
     default: break
     }
-    lock.lock()
-    settings = next
-    lock.unlock()
+    if o.background != "video" { video = nil }
+    lock.withLock { settings = next }
     return ok
   }
 
