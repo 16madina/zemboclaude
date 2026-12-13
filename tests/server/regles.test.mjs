@@ -147,3 +147,17 @@ test('salon audio : le type est « video » ou « audio », avec 8 places', asyn
   const at = doc(phone(HOST), 'lives', ROOM);
   assert.equal(await code(setDoc(at, { host: HOST, stage: Array(8).fill(''), names: {}, muted: [], capacity: 9 })), 'ok');
 });
+
+test('live à deux : seul le serveur écrit l’autre créateur et les invitations', async () => {
+  const at = doc(phone(HOST), 'onAir', ROOM);
+  const duo = { uid: VIEW, pseudo: 'v', since: 1, hush: false };
+  assert.equal(await code(go(HOST, { duo })), NO);
+  assert.equal(await code(go(HOST)), 'ok');
+  assert.equal(await code(updateDoc(at, { duo })), NO);
+  await db.doc(`onAir/${ROOM}`).update({ duo });
+  assert.equal(await code(updateDoc(at, { aliveAt: serverTimestamp() })), 'ok'); // le signe de vie passe toujours
+  assert.equal(await code(updateDoc(at, { 'duo.uid': 'autre' })), NO);
+  await db.doc('duoAsks/a').set({ from: HOST, to: VIEW, state: 'wait' });
+  for (const [uid, res] of [[HOST, 'ok'], [VIEW, 'ok'], ['autreDDDD4444', NO]]) assert.equal(await code(getDoc(doc(phone(uid), 'duoAsks', 'a'))), res, uid);
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'duoAsks', 'b'), { from: HOST, to: VIEW, state: 'wait' })), NO);
+});

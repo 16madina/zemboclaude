@@ -106,7 +106,7 @@ const failed = (what: string) => (e: unknown) => {
   if (/permission|notallowed|denied|not allowed/i.test(msg)) warnBlocked(what);
 };
 
-export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; }) {
+export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; /** cette personne est muette chez moi (live à deux) */ hush?: string | null }) {
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -130,6 +130,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     const events = [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
+      RoomEvent.TrackPublished,
       RoomEvent.TrackSubscribed,
       RoomEvent.TrackUnsubscribed,
       RoomEvent.TrackMuted,
@@ -226,6 +227,21 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
       off = true;
     };
   }, [status, canPublish, canCam, canMic, opts.publish, opts.mic, opts.camera]);
+
+  // le son de `hush` n'est plus reçu ; à chaque changement dans la salle, on vérifie (il peut couper et rouvrir son micro)
+  const hushed = useRef<string | null>(null);
+  const hush = opts.hush ?? null;
+  useEffect(() => {
+    const r = roomRef.current;
+    if (!lk || !r || status !== 'on' || (!hush && !hushed.current)) return;
+    const sound = (id: string, on: boolean) =>
+      r.remoteParticipants.get(id)?.trackPublications.forEach((pub) => {
+        if (pub.kind === lk!.Track.Kind.Audio && pub.isDesired !== on) pub.setSubscribed(on);
+      });
+    if (hushed.current && hushed.current !== hush) sound(hushed.current, true);
+    if (hush) sound(hush, false);
+    hushed.current = hush;
+  });
 
   /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */
   const micOn = (id: string): boolean => {

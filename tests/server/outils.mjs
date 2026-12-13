@@ -17,8 +17,11 @@ const require = createRequire(new URL('../../functions/index.js', import.meta.ur
 export const calls = [];
 export const livekit = { participants: {}, down: false };
 const { RoomServiceClient } = require('livekit-server-sdk');
-for (const name of ['deleteRoom', 'removeParticipant', 'updateParticipant', 'mutePublishedTrack']) {
-  RoomServiceClient.prototype[name] = async (...a) => void calls.push([name, ...a]);
+for (const name of ['deleteRoom', 'removeParticipant', 'updateParticipant', 'mutePublishedTrack', 'forwardParticipant']) {
+  RoomServiceClient.prototype[name] = async (...a) => {
+    calls.push([name, ...a]);
+    if (livekit.refuse === name) throw new Error('LiveKit refuse');
+  };
 }
 RoomServiceClient.prototype.listParticipants = async (room) => {
   if (livekit.down) throw new Error('LiveKit injoignable');
@@ -57,6 +60,7 @@ export async function wipe() {
   pushes.length = 0;
   livekit.participants = {};
   livekit.down = false;
+  livekit.refuse = null;
   await realFetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
 }
 /** Un membre adulte, avec sa fiche et son pseudo */

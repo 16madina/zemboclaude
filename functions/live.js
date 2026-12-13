@@ -33,6 +33,8 @@ function liveCard(room, d) {
     name: String(d.name || ''),
     category: String(d.category || ''),
     mode: d.mode === 'audio' ? 'audio' : 'video',
+    // déjà en live à deux : on ne peut pas l'inviter
+    busy: !!d.duo,
     audience: d.audience === 'followers' ? 'followers' : 'all',
     comments: ['followers', 'none'].includes(d.comments) ? d.comments : 'all',
     viewers: Math.max(0, Number(d.viewers) || 0),

@@ -499,7 +499,7 @@ service cloud.firestore {
         || (mode == 'followers' && exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
     }
     function liveFields() {
-      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category', 'mode'])
+      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category', 'mode', 'duo'])
         && request.resource.data.get('mode', 'video') in ['video', 'audio']
         && request.resource.data.get('audience', 'all') in ['all', 'followers']
         && request.resource.data.get('category', '') is string && request.resource.data.get('category', '').size() <= 40
@@ -519,13 +519,15 @@ service cloud.firestore {
         && room == request.resource.data.format + '-' + request.auth.uid
         && (request.resource.data.pseudo == '' || pseudoIsMine())
         && liveFields()
-        && !('viewers' in request.resource.data);
+        && !('viewers' in request.resource.data) && !('duo' in request.resource.data);
       allow update: if isMe(resource.data.uid) && mayGoLive()
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.format == resource.data.format
         && (request.resource.data.pseudo == resource.data.pseudo || pseudoIsMine())
         && liveFields()
-        && (!('viewers' in request.resource.data) || request.resource.data.viewers == resource.data.get('viewers', 0));
+        && (!('viewers' in request.resource.data) || request.resource.data.viewers == resource.data.get('viewers', 0))
+        // live à deux : l'autre créateur est écrit par le serveur
+        && (!('duo' in request.resource.data) || request.resource.data.duo == resource.data.get('duo', null));
       allow delete: if isMe(resource.data.uid);
 
       // chat du live : chacun écrit les siens ; l'auteur ou l'hôte peut supprimer un message
@@ -568,6 +570,11 @@ service cloud.firestore {
     // Liste des lives de l'accueil, en un seul document tenu par le serveur (mêmes informations que onAir)
     match /feeds/lives {
       allow read: if true;
+      allow write: if false;
+    }
+    // Live à deux : les invitations entre créateurs, vues par les deux personnes, écrites par le serveur (liveDuo)
+    match /duoAsks/{id} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
       allow write: if false;
     }
     // Historique des lives : chacun voit les siens ; les messages gardés (30 jours) sont lus par la modération seulement.

@@ -337,3 +337,111 @@ test('erreurs : regroupées, nettoyées, limitées', async () => {
   for (let i = 0; i < 17; i++) await call('clientError', VIEW, { message: 'x' });
   assert.deepEqual(await call('clientError', VIEW, { message: 'trop' }), { ok: false });
 });
+
+// ── live à deux ──
+const YVES = 'yvesFFFF6666';
+const YROOM = `live-${YVES}`;
+const duoOf = async (room) => (await db.doc(`onAir/${room}`).get()).data()?.duo;
+const duo = (uid, action, more = {}) => call('liveDuo', uid, { action, ...more });
+const both = async (a = {}, b = {}) => {
+  await member(YVES);
+  await onAir(ROOM, a);
+  await onAir(YROOM, { uid: YVES, pseudo: 'yves', ...b });
+  livekit.participants = { [ROOM]: [HOST, VIEW], [YROOM]: [YVES] };
+};
+const together = async () => {
+  await both();
+  await duo(HOST, 'invite', { to: YVES });
+  await duo(YVES, 'accept', { to: HOST });
+};
+
+test('live à deux : invitation, accord, chacun est envoyé dans le live de l’autre', async () => {
+  await both();
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: [GUEST, ''] });
+  assert.equal(await code(duo(YVES, 'accept', { to: HOST })), 'failed-precondition'); // sans invitation : rien
+  assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'ok');
+  assert.equal(await duoOf(ROOM), undefined); // rien ne s'ouvre sans son accord
+  calls.length = 0;
+  assert.equal((await duo(YVES, 'accept', { to: HOST })).joined, true);
+  const [a, b] = [await duoOf(ROOM), await duoOf(YROOM)];
+  assert.deepEqual([a.uid, a.pseudo, b.uid, b.pseudo, a.since === b.since], [YVES, 'yves', HOST, 'hote', true]);
+  assert.deepEqual(calls.filter((c) => c[0] === 'forwardParticipant').map((c) => c.slice(1)).sort(), [[ROOM, HOST, YROOM], [YROOM, YVES, ROOM]].sort());
+  assert.deepEqual((await db.doc(`lives/${ROOM}`).get()).data().stage, ['', '']); // les invités sont redescendus
+  assert.equal((await db.collection('duoAsks').get()).size, 0);
+  assert.deepEqual((await db.doc('feeds/lives').get()).data().lives.map((l) => l.busy), [true, true]);
+});
+
+test('live à deux : refusé sans compte, hors direct, à soi-même, audio, abonnés, bloqué, exclu, occupé', async () => {
+  assert.equal(await code(duo(null, 'invite', { to: YVES })), 'unauthenticated');
+  assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'failed-precondition');
+  await both();
+  for (const to of [HOST, '', 'a/b/c/dddd']) assert.equal(await code(duo(HOST, 'invite', { to })), 'invalid-argument');
+  for (const action of ['autre', 'constructor', '']) assert.equal(await code(duo(HOST, action, { to: YVES })), 'invalid-argument');
+  assert.equal(await code(duo(VIEW, 'invite', { to: YVES })), 'failed-precondition');
+  for (const more of [{ mode: 'audio' }, { audience: 'followers' }, { duo: { uid: 'x' } }]) {
+    await both({}, more);
+    assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'failed-precondition');
+    await both(more);
+    assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'failed-precondition');
+  }
+  await both();
+  for (const path of [`users/${YVES}/blocked/${HOST}`, `users/${HOST}/blocked/${YVES}`, `lives/${YROOM}/bans/${HOST}`]) {
+    await db.doc(path).set({});
+    assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'permission-denied', path);
+    await db.doc(path).delete();
+  }
+  assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'ok');
+});
+
+test('live à deux : refuser, laisser passer la minute, s’inviter en même temps', async () => {
+  await both();
+  await duo(HOST, 'invite', { to: YVES });
+  await duo(YVES, 'decline', { to: HOST });
+  assert.equal(await code(duo(YVES, 'accept', { to: HOST })), 'failed-precondition');
+  assert.equal(await code(duo(HOST, 'invite', { to: YVES })), 'failed-precondition'); // pas de harcèlement après un refus
+  await db.doc(`duoAsks/${HOST}_${YVES}`).set({ from: HOST, to: YVES, state: 'wait', expireAt: new Date(Date.now() - 1000) });
+  assert.equal(await code(duo(YVES, 'accept', { to: HOST })), 'failed-precondition');
+  await duo(HOST, 'invite', { to: YVES });
+  assert.equal((await duo(YVES, 'invite', { to: HOST })).joined, true);
+});
+
+test('live à deux : arrêter, couper le son chez soi, fin d’un des deux lives', async () => {
+  await together();
+  await duo(HOST, 'hush', { on: true });
+  assert.deepEqual([(await duoOf(ROOM)).hush, (await duoOf(YROOM)).hush], [true, false]);
+  calls.length = 0;
+  await duo(YVES, 'stop');
+  assert.deepEqual([await duoOf(ROOM), await duoOf(YROOM)], [undefined, undefined]);
+  assert.deepEqual(calls.map((c) => c.join(' ')).sort(), [`removeParticipant ${ROOM} ${YVES}`, `removeParticipant ${YROOM} ${HOST}`].sort());
+  assert.ok((await db.doc(`onAir/${ROOM}`).get()).exists && (await db.doc(`onAir/${YROOM}`).get()).exists);
+  await together();
+  await end(null, YROOM);
+  assert.equal(await duoOf(ROOM), undefined);
+  assert.ok((await db.doc(`onAir/${ROOM}`).get()).exists);
+});
+
+test('live à deux : liaison refaite après une coupure ; ratée au départ, tout est annulé', async () => {
+  await together();
+  calls.length = 0;
+  livekit.participants = { [ROOM]: [HOST], [YROOM]: [YVES, HOST] };
+  assert.equal((await duo(HOST, 'sync')).ok, true);
+  assert.deepEqual(calls, [['forwardParticipant', YROOM, YVES, ROOM]]);
+  await wipe();
+  await member(HOST);
+  await both();
+  livekit.refuse = 'forwardParticipant';
+  await duo(HOST, 'invite', { to: YVES });
+  assert.equal(await code(duo(YVES, 'accept', { to: HOST })), 'unavailable');
+  assert.deepEqual([await duoOf(ROOM), await duoOf(YROOM)], [undefined, undefined]);
+});
+
+test('live à deux : bloquer ou exclure l’autre créateur l’arrête tout de suite', async () => {
+  await together();
+  await fire('blockAdded', { uid: YVES, bid: HOST });
+  assert.deepEqual([await duoOf(ROOM), await duoOf(YROOM)], [undefined, undefined]);
+  await together();
+  await fire('liveBanned', { room: ROOM, uid: VIEW });
+  assert.ok(await duoOf(ROOM));
+  await fire('liveBanned', { room: ROOM, uid: YVES });
+  assert.deepEqual([await duoOf(ROOM), await duoOf(YROOM)], [undefined, undefined]);
+});

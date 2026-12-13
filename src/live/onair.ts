@@ -63,6 +63,10 @@ export type OnAirLive = {
   category: string;
   /** salon audio : pas de caméra (live normal) */
   mode: 'video' | 'audio';
+  /** live à deux : l'autre créateur (écrit par le serveur) ; `hush` : son coupé dans ce live */
+  duo?: { uid: string; pseudo: string; since: number; hush: boolean } | null;
+  /** déjà en live à deux */
+  busy?: boolean;
   /** live d'exemple (fictif) : montre à quoi ressemblera l'accueil, ouvre la démonstration */
   demo?: boolean;
   /** image de fond de la carte (exemples) */
@@ -110,6 +114,7 @@ export const roomOf = (format: LiveFormat, uid: string) => `${format}-${uid}`;
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : 0);
 
 function toLive(room: string, d: Record<string, unknown>): OnAirLive {
+  const duo = d.duo as { uid?: unknown; pseudo?: unknown; since?: unknown; hush?: unknown } | undefined;
   return {
     room,
     uid: String(d.uid ?? ''),
@@ -124,6 +129,8 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     audience: d.audience === 'followers' ? 'followers' : 'all',
     category: String(d.category ?? ''),
     mode: d.mode === 'audio' ? 'audio' : 'video',
+    duo: duo?.uid ? { uid: String(duo.uid), pseudo: String(duo.pseudo || 'Créateur'), since: Number(duo.since) || 0, hush: duo.hush === true } : null,
+    busy: d.busy === true || !!duo?.uid,
     startedAt: ms(d.startedAt),
     // date du serveur pas encore arrivée : c'est tout frais ; liste du serveur (pas de date) : 0, il fait lui-même le tri
     aliveAt: 'aliveAt' in d ? ms(d.aliveAt) || Date.now() : 0,

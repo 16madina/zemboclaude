@@ -793,6 +793,8 @@ exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 3
   // l'hôte a déjà relancé un live : sa salle vidéo, ses nouveaux messages et ses spectateurs restent en place
   const again = (await db.doc(`onAir/${room}`).get()).exists;
   if (!again) await roomService().deleteRoom(room).catch(() => {}); // salle déjà vide ou fermée
+  // live à deux : l'autre créateur continue seul
+  if (room.startsWith('live-')) await duo.liveOver(room.slice(5), e.data?.data() || {}).catch((err) => console.error('live à deux', room, err));
   await closeSession(room, e.data?.data() || {}, e.data?.createTime?.toMillis() || endedMs, endedMs).catch((err) => console.error('séance', room, err));
   await publishLives();
   for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `lives/${room}/bans`]) {
@@ -919,12 +921,22 @@ async function kickFromLives(owner, who) {
   await Promise.all(LIVE_FORMATS.map((f) => kickFromRoom(`${f}-${owner}`, who, svc)));
 }
 
+// ── Live à deux (voir duo.js) ──
+const duo = require('./duo').makeDuo({ svc: () => roomService(), withinRate, changed: () => publishLives() });
+exports.liveDuo = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
+  if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Connecte-toi.');
+  return duo.run(req.auth.uid, req.data);
+});
+
 // ── Modération des lives ──
 
 /** L'hôte exclut quelqu'un de son live (lives/{salle}/bans/{uid}) : sortie immédiate, retour impossible jusqu'à la fin du live */
-exports.liveBanned = onDocumentCreated({ ...on('lives/{room}/bans/{uid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, (e) =>
-  kickFromRoom(e.params.room, e.params.uid, roomService()),
-);
+exports.liveBanned = onDocumentCreated({ ...on('lives/{room}/bans/{uid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
+  const at = parseRoom(e.params.room);
+  // l'autre créateur d'un live à deux : le live à deux s'arrête aussi
+  if (at?.format === 'live') await duo.end(at.owner, e.params.uid);
+  await kickFromRoom(e.params.room, e.params.uid, roomService());
+});
 
 // ── Administration Zembo ──
 // L'administrateur est reconnu à son adresse email (vérifiée : connexion Google ou email confirmé).
@@ -1151,6 +1163,7 @@ exports.blockAdded = onDocumentCreated({ ...on('users/{uid}/blocked/{bid}'), sec
   const { uid, bid } = e.params;
   const db = getFirestore();
   // chacun sort tout de suite du live de l'autre
+  await duo.end(uid, bid);
   await Promise.all([kickFromLives(uid, bid), kickFromLives(bid, uid)]);
   await Promise.all([
     db.doc(`users/${bid}/blockedBy/${uid}`).set({ createdAt: FieldValue.serverTimestamp() }),
