@@ -15,10 +15,12 @@ test('live à deux : une invitation abîmée est ignorée', () => {
   for (const bad of [{}, { from: 'a', to: 'b', state: 'oui', expireAt: 5 }, { from: 'a', to: 'b', state: 'wait' }]) assert.equal(readDuoAsk(bad, ms), null);
 });
 
-test('live à deux : seulement les lives vidéo ouverts à tous, les occupés en dernier', () => {
+test('live à deux : on voit tout le monde en live, ceux qu’on peut inviter d’abord', () => {
   const l = (uid: string, more = {}) => ({ uid, format: 'live', mode: 'video', audience: 'all', pseudo: uid, name: '', viewers: 1, busy: false, ...more });
-  const all = [l('moi'), l('occupe', { busy: true, viewers: 99 }), l('audio', { mode: 'audio' }), l('table', { format: 'table' }), l('abo', { audience: 'followers' }), l('nora'), l('yves', { viewers: 8 })];
+  const all = [l('moi'), l('table', { format: 'table', viewers: 50 }), l('occupe', { busy: true, viewers: 99 }), l('audio', { mode: 'audio' }), l('nora'), l('yves', { viewers: 8 }), l('abo', { audience: 'followers', viewers: 0 })];
   const norm = (t: string) => t.toLowerCase();
-  assert.deepEqual(duoCreators(all, 'moi', '', norm).map((x) => x.uid), ['yves', 'nora', 'occupe']);
+  const list = duoCreators(all, 'moi', '', norm);
+  assert.deepEqual(list.map((x) => x.uid), ['yves', 'nora', 'occupe', 'audio', 'abo', 'table']);
+  assert.deepEqual(list.filter((x) => x.can).map((x) => x.uid), ['yves', 'nora']);
   assert.deepEqual(duoCreators(all, 'moi', ' YV ', norm).map((x) => x.uid), ['yves']);
 });

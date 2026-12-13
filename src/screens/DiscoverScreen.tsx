@@ -13,7 +13,8 @@ import { useOpenHashtag, type TagCount } from '../post/hashtags';
 import { useDiscoverPosts, useMemberByPseudo, useMemberSearch, useTagSearch, useTrendingTags, type FoundMember } from '../post/discover';
 import { Avatar } from '../lib/profiles';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
-import { useOnAirLives, type OnAirLive } from '../live/onair';
+import { labelOf, useOnAirLives, type OnAirLive } from '../live/onair';
+import { ALL, inCategory, liveCategories } from '../live/categories';
 import { LiveSwiper } from '../live/LiveSwiper';
 import { Initial } from '../live/LiveViewer';
 import { normalizePseudo, useSession } from '../lib/session';
@@ -51,7 +52,12 @@ function Discover({ focusSearch }: { focusSearch: number }) {
   const trending = useTrendingTags(10);
   // les lives des autres membres (le mien s'ouvre depuis mon propre écran)
   const onAir = useOnAirLives();
-  const lives = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
+  const others = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
+  // catégorie choisie ; si elle n'a plus aucun live, on revient à « Tous »
+  const [category, setCategory] = useState(ALL);
+  const categories = useMemo(() => liveCategories(others), [others]);
+  const picked = categories.includes(category) ? category : ALL;
+  const lives = useMemo(() => inCategory(others, picked), [others, picked]);
 
   // recherche : « #mot » → hashtags ; « @pseudo » ou « pseudo » → membre au pseudo exact + hashtags
   const raw = query.trim();
@@ -84,7 +90,7 @@ function Discover({ focusSearch }: { focusSearch: number }) {
     requireAuth('Connecte-toi pour regarder le live.', () => setSwipeAt(i));
   };
   const searching = focused || !!q;
-  const nothing = ready && !q && !recent.length && !lives.length && !trending.length;
+  const nothing = ready && !q && !recent.length && !others.length && !trending.length;
   const noResult = !!q && !members.length && !search.loading && !tagHits.length && !found.length;
 
   return (
@@ -137,24 +143,18 @@ function Discover({ focusSearch }: { focusSearch: number }) {
             {lives.length > 0 && (
               <>
                 <SectionTitle title="En direct" icon="radio" />
+                {categories.length > 2 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats}>
+                    {categories.map((c) => (
+                      <Pressable key={c} onPress={() => setCategory(c)} style={[styles.cat, c === picked && styles.catOn]} accessibilityRole="radio" accessibilityState={{ selected: c === picked }}>
+                        <Text style={[styles.catText, c === picked && { color: colors.bg }]}>{c}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.liveRow}>
                   {lives.map((l) => (
-                    <Pressable key={l.room} onPress={() => openLive(l)} style={styles.liveItem}>
-                      <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.liveRing}>
-                        <View style={styles.liveInner}>
-                          <Avatar uid={l.uid} name={l.name || l.pseudo} size={57} />
-                        </View>
-                      </LinearGradient>
-                      <LinearGradient colors={goldGradient} style={styles.liveTag}>
-                        <Text style={styles.liveTagText}>{l.format === 'table' ? 'TABLE' : 'LIVE'}</Text>
-                      </LinearGradient>
-                      <Text style={styles.liveName} numberOfLines={1}>
-                        {l.pseudo || l.name}
-                      </Text>
-                      <Text style={styles.liveViewers} numberOfLines={1}>
-                        {formatCount(l.viewers)} 👁
-                      </Text>
-                    </Pressable>
+                    <LiveTile key={l.room} live={l} onPress={() => openLive(l)} />
                   ))}
                 </ScrollView>
               </>
@@ -256,6 +256,40 @@ function Discover({ focusSearch }: { focusSearch: number }) {
   );
 }
 
+/** Un live en cours : sa photo de couverture, sinon la photo de l'hôte */
+function LiveTile({ live: l, onPress }: { live: OnAirLive; onPress: () => void }) {
+  const name = l.pseudo || l.name;
+  return (
+    <Pressable onPress={onPress} style={styles.liveItem} accessibilityRole="button" accessibilityLabel={`Live de ${name}`}>
+      {l.cover ? (
+        <Image source={l.cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+      ) : (
+        <View style={[StyleSheet.absoluteFill, styles.livePlain]}>
+          <Avatar uid={l.uid} name={name} size={66} />
+        </View>
+      )}
+      <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']} locations={[0.45, 1]} style={StyleSheet.absoluteFill} />
+      <View style={styles.liveTop}>
+        <LinearGradient colors={goldGradient} style={styles.liveTag}>
+          <Text style={styles.liveTagText}>LIVE</Text>
+        </LinearGradient>
+        <View style={styles.liveEye}>
+          <Ionicons name="eye" size={10} color={colors.text} />
+          <Text style={styles.liveViewers}>{formatCount(l.viewers)}</Text>
+        </View>
+      </View>
+      <View style={styles.liveFoot}>
+        <Text style={styles.liveTitle} numberOfLines={2}>
+          {l.title && l.title !== 'Live' ? l.title : labelOf(l)}
+        </Text>
+        <Text style={styles.liveName} numberOfLines={1}>
+          @{name}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 function SectionTitle({ title, icon }: { title: string; icon: keyof typeof Ionicons.glyphMap }) {
   return (
     <View style={styles.section}>
@@ -328,14 +362,21 @@ const styles = StyleSheet.create({
   cancel: { color: colors.gold, fontSize: 15, fontWeight: '700' },
   section: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, marginTop: 16, marginBottom: 10 },
   sectionText: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  liveRow: { paddingHorizontal: 12, gap: 14 },
-  liveItem: { width: 72, alignItems: 'center' },
-  liveRing: { width: 68, height: 68, borderRadius: 34, padding: 2.5 },
-  liveInner: { flex: 1, borderRadius: 32, padding: 2, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
-  liveTag: { marginTop: -9, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 4, borderWidth: 1.5, borderColor: colors.bg },
-  liveTagText: { color: colors.bg, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5 },
-  liveName: { color: colors.text, fontSize: 12, fontWeight: '700', marginTop: 4 },
-  liveViewers: { color: colors.textDim, fontSize: 10.5, marginTop: 1 },
+  cats: { paddingHorizontal: 12, gap: 8, paddingBottom: 10 },
+  cat: { height: 32, borderRadius: 16, paddingHorizontal: 13, justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(243,210,122,0.4)' },
+  catOn: { backgroundColor: colors.gold, borderColor: colors.gold },
+  catText: { color: colors.text, fontSize: 12.5, fontWeight: '800' },
+  liveRow: { paddingHorizontal: 12, gap: 10 },
+  liveItem: { width: 124, height: 168, borderRadius: 16, overflow: 'hidden', backgroundColor: '#1A1410', borderWidth: 1, borderColor: 'rgba(212,175,55,0.45)' },
+  livePlain: { alignItems: 'center', paddingTop: 36, backgroundColor: '#2A1F0C' },
+  liveTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 7 },
+  liveTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 },
+  liveTagText: { color: colors.bg, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
+  liveEye: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: 'rgba(0,0,0,0.55)' },
+  liveViewers: { color: colors.text, fontSize: 10.5, fontWeight: '800' },
+  liveFoot: { position: 'absolute', left: 8, right: 8, bottom: 8 },
+  liveTitle: { color: '#fff', fontSize: 12.5, fontWeight: '800', lineHeight: 16 },
+  liveName: { color: colors.goldLight, fontSize: 11.5, fontWeight: '700', marginTop: 2 },
   tags: { paddingHorizontal: 12, gap: 8 },
   tag: {
     flexDirection: 'row',

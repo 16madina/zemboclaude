@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -641,7 +641,7 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
               </Pressable>
               <TextInput ref={input} value={draft} onChangeText={setDraft} placeholder="Écris un message…" placeholderTextColor="rgba(255,255,255,0.55)" style={styles.inputText} onSubmitEditing={send} returnKeyType="send" selectionColor={colors.gold} maxLength={200} />
               {!!draft.trim() && (
-                <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
                   <LinearGradient colors={goldGradient} style={styles.sendIn}>
                     <Ionicons name="send" size={14} color="#1D1405" />
                   </LinearGradient>

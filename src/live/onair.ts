@@ -69,8 +69,8 @@ export type OnAirLive = {
   busy?: boolean;
   /** live d'exemple (fictif) : montre à quoi ressemblera l'accueil, ouvre la démonstration */
   demo?: boolean;
-  /** image de fond de la carte (exemples) */
-  cover?: number;
+  /** photo de couverture choisie par l'hôte (lien), ou illustration d'un live d'exemple */
+  cover?: string | number;
   /** photo de l'hôte (exemples) */
   face?: number | string;
 };
@@ -115,6 +115,7 @@ export const roomOf = (format: LiveFormat, uid: string) => `${format}-${uid}`;
 
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : 0);
 
+const COVER_HOST = 'https://firebasestorage.googleapis.com/v0/b/zembo-claude.firebasestorage.app/o/avatars%2F';
 function toLive(room: string, d: Record<string, unknown>): OnAirLive {
   const duo = d.duo as { uid?: unknown; pseudo?: unknown; since?: unknown; hush?: unknown } | undefined;
   return {
@@ -133,6 +134,8 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     mode: d.mode === 'audio' ? 'audio' : 'video',
     duo: duo?.uid ? { uid: String(duo.uid), pseudo: String(duo.pseudo || 'Créateur'), since: Number(duo.since) || 0, hush: duo.hush === true } : null,
     busy: d.busy === true || !!duo?.uid,
+    // seulement une image envoyée dans Zembo
+    cover: typeof d.cover === 'string' && d.cover.startsWith(COVER_HOST) ? d.cover : undefined,
     startedAt: ms(d.startedAt),
     // date du serveur pas encore arrivée : c'est tout frais ; liste du serveur (pas de date) : 0, il fait lui-même le tri
     aliveAt: 'aliveAt' in d ? ms(d.aliveAt) || Date.now() : 0,
@@ -281,7 +284,7 @@ export function useHostOnAir(
     name?: string;
     onMessage?: (m: LiveChatMsg) => void;
     /** Talk Show : ce que l'hôte a rempli avant de lancer */
-    config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string; mode?: 'video' | 'audio' };
+    config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string; mode?: 'video' | 'audio'; cover?: string };
   },
 ) {
   const uid = auth.currentUser?.uid ?? null;
@@ -308,6 +311,7 @@ export function useHostOnAir(
             comments: c.comments,
             ...(c.audience ? { audience: c.audience } : {}),
             ...(c.category ? { category: c.category.slice(0, 40) } : {}),
+            ...(c.cover ? { cover: c.cover } : {}),
             ...(c.mode === 'audio' ? { mode: 'audio' } : {}),
           }
         : {}),

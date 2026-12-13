@@ -70,17 +70,19 @@ const GUEST_ROWS: Record<GuestAction, { emoji: string; title: string; sub: strin
 };
 
 /** Côté hôte : la préparation, puis le live */
-export function SimpleLive({ open, onClose }: { open: boolean; onClose: () => void }) {
+export type GameId = 'game' | 'motdor' | 'champions';
+/** `onGame` : l'hôte a choisi « Gaming » et un jeu, l'app l'ouvre à la place du live */
+export function SimpleLive({ open, onClose, onGame }: { open: boolean; onClose: () => void; onGame: (g: GameId) => void }) {
   return (
     <LiveSlide open={open}>
-      <HostFlow onClose={onClose} />
+      <HostFlow onClose={onClose} onGame={onGame} />
     </LiveSlide>
   );
 }
 
-function HostFlow({ onClose }: { onClose: () => void }) {
+function HostFlow({ onClose, onGame }: { onClose: () => void; onGame: (g: GameId) => void }) {
   const [config, setConfig] = useState<LiveConfig | null>(null);
-  return config ? <SimpleLiveRoom config={config} onClose={onClose} /> : <LivePrepare onClose={onClose} onStart={setConfig} />;
+  return config ? <SimpleLiveRoom config={config} onClose={onClose} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
 }
 
 // ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
@@ -114,6 +116,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       rules: '',
       audience: config?.audience,
       category: config?.category,
+      cover: config?.cover,
       mode: config?.mode === 'audio' ? 'audio' : 'video',
     },
   });

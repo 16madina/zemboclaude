@@ -11,7 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View,
+  View, Keyboard
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -233,7 +233,7 @@ export function Viewer({ start, onClose }: { start: OnAirLive; onClose: () => vo
               maxLength={200}
             />
             {!!text.trim() && (
-              <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+              <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
                 <LinearGradient colors={goldGradient} style={styles.sendBtn}>
                   <Ionicons name="send" size={14} color={colors.bg} />
                 </LinearGradient>

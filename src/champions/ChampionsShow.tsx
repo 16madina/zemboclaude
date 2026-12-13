@@ -1102,7 +1102,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
             returnKeyType="send"
           />
           {draft.trim() ? (
-            <Pressable onPress={sendChat} hitSlop={6}>
+            <Pressable onPress={() => (Keyboard.dismiss(), sendChat())} hitSlop={6}>
               <LinearGradient colors={goldGradient} style={styles.send}>
                 <Ionicons name="send" size={14} color="#1D1405" />
               </LinearGradient>

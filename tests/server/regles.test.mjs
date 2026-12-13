@@ -189,3 +189,11 @@ test('inviter à monter : seulement l’hôte, vu et effacé par la personne inv
   await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
   assert.equal(await code(call(HOST)), NO);
 });
+
+test('photo de couverture : seulement un fichier à moi dans Zembo', async () => {
+  const at = (uid) => `https://firebasestorage.googleapis.com/v0/b/zembo-claude.firebasestorage.app/o/avatars%2F${uid}%2Flive-1.jpg?alt=media&token=x`;
+  assert.equal(await code(go(HOST, { cover: at(VIEW) })), NO);
+  assert.equal(await code(go(HOST, { cover: 'https://ailleurs.com/a.jpg' })), NO);
+  assert.equal(await code(go(HOST, { cover: 3 })), NO);
+  assert.equal(await code(go(HOST, { cover: at(HOST) })), 'ok');
+});

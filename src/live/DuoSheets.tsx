@@ -10,7 +10,8 @@ import { colors, goldGradient } from '../theme';
 import { formatCount } from '../utils/format';
 import { duoAct, duoError } from './duo';
 import { duoCreators, type DuoAsk } from './duoRules';
-import { useOnAirLives } from './onair';
+import { labelOf, useOnAirLives } from './onair';
+import { SideDrawer } from './SideDrawer';
 
 // Live à deux : la liste des créateurs en direct à inviter, et l'invitation reçue.
 
@@ -19,9 +20,9 @@ const down = (n: number) => (n > 1 ? `Tes ${n} invités vont redescendre` : 'Ton
 type InviteProps = { open: boolean; onClose: () => void; guests: number; waiting: string[]; refused: string[]; say: (t: string) => void };
 export function DuoInviteSheet(p: InviteProps) {
   return (
-    <Sheet open={p.open} onClose={p.onClose} title="Live à deux" subtitle="Invite un créateur en direct">
+    <SideDrawer open={p.open} onClose={p.onClose} title="Live à deux" subtitle="Les personnes en live maintenant">
       <Creators {...p} />
-    </Sheet>
+    </SideDrawer>
   );
 }
 
@@ -57,9 +58,10 @@ function Creators({ onClose, guests, waiting, refused, say }: InviteProps) {
       <FlatList
         data={list}
         keyExtractor={(l) => l.room}
-        style={{ maxHeight: 320 }}
+        style={{ flex: 1 }}
+        keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={<Text style={styles.empty}>{q.trim() ? 'Aucun créateur en direct à ce nom.' : 'Aucun autre créateur n’est en live vidéo pour le moment.'}</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>{q.trim() ? 'Personne en live à ce nom.' : 'Personne d’autre n’est en live pour le moment.'}</Text>}
         renderItem={({ item: l }) => {
           const name = l.name || l.pseudo;
           return (
@@ -70,12 +72,14 @@ function Creators({ onClose, guests, waiting, refused, say }: InviteProps) {
                   {name}
                 </Text>
                 <Text style={L.sub} numberOfLines={1}>
-                  {l.busy ? 'Déjà en live à deux' : `En direct · ${formatCount(l.viewers)} spectateur${l.viewers > 1 ? 's' : ''}`}
+                  {l.busy
+                    ? 'Déjà en live à deux'
+                    : `${l.can ? 'En direct' : l.audience === 'followers' ? 'Réservé aux abonnés' : labelOf(l)} · ${formatCount(l.viewers)} spectateur${l.viewers > 1 ? 's' : ''}`}
                 </Text>
               </View>
               {l.busy ? (
                 <Text style={styles.off}>Occupé</Text>
-              ) : refused.includes(l.uid) ? (
+              ) : !l.can ? null : refused.includes(l.uid) ? (
                 <Text style={styles.off}>Pas disponible</Text>
               ) : waiting.includes(l.uid) ? (
                 <Pressable onPress={() => (tap(), act(l.uid, 'cancel'))} style={[L.smallBtn, styles.sent]} accessibilityLabel={`Annuler l’invitation de ${name}`}>

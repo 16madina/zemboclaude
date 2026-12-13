@@ -11,7 +11,7 @@ import {
   Text,
   TextInput,
   View,
-  type GestureResponderEvent,
+  type GestureResponderEvent, Keyboard
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -719,7 +719,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
               />
               {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
               {!!draft.trim() && (
-                <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+                <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
                   <LinearGradient colors={goldGradient} style={styles.sendIn}>
                     <Ionicons name="send" size={14} color="#1D1405" />
                   </LinearGradient>

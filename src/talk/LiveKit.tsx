@@ -11,7 +11,7 @@ import {
   View,
   useWindowDimensions,
   type StyleProp,
-  type ViewStyle,
+  type ViewStyle, Keyboard
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -174,7 +174,7 @@ export const ChatInput = forwardRef<React.ComponentRef<typeof TextInput>, { onSe
             {smileyEnd && !draft.trim() && <View style={{ marginRight: 7 }}>{smiley}</View>}
             {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
             {!!draft.trim() && (
-              <Pressable onPress={send} hitSlop={6} accessibilityLabel="Envoyer">
+              <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
                 <LinearGradient colors={goldGradient} style={styles.sendIn}>
                   <Ionicons name="send" size={14} color="#1D1405" />
                 </LinearGradient>

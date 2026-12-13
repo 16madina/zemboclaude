@@ -14,10 +14,12 @@ export function readDuoAsk(d: Record<string, unknown>, toMs: (t: unknown) => num
 export const currentAsk = (asks: DuoAsk[], now: number) => asks.filter((a) => a.state === 'wait' && a.expireAt > now).sort((a, b) => a.expireAt - b.expireAt)[0] ?? null;
 
 type Live = { uid: string; format: string; mode: string; audience: string; pseudo: string; name: string; viewers: number; busy?: boolean };
-/** Les créateurs qu'on peut inviter : en live vidéo ouvert à tous ; ceux déjà à deux sont montrés en dernier */
-export function duoCreators<T extends Live>(lives: T[], me: string, search: string, norm: (t: string) => string): T[] {
+/** Toutes les personnes en live : d'abord celles qu'on peut inviter, puis celles déjà à deux, puis les autres formats */
+export function duoCreators<T extends Live>(lives: T[], me: string, search: string, norm: (t: string) => string): (T & { can: boolean })[] {
   const f = norm(search.trim());
+  const rank = (l: T & { can: boolean }) => (l.can ? 0 : l.format === 'live' ? 1 : 2);
   return lives
-    .filter((l) => l.format === 'live' && l.mode === 'video' && l.audience === 'all' && l.uid !== me && (!f || norm(`${l.pseudo} ${l.name}`).includes(f)))
-    .sort((a, b) => Number(!!a.busy) - Number(!!b.busy) || b.viewers - a.viewers);
+    .filter((l) => l.uid !== me && (!f || norm(`${l.pseudo} ${l.name}`).includes(f)))
+    .map((l) => ({ ...l, can: l.format === 'live' && l.mode === 'video' && l.audience === 'all' && !l.busy }))
+    .sort((a, b) => rank(a) - rank(b) || b.viewers - a.viewers);
 }

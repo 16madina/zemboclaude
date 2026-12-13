@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, Keyboard } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -2424,7 +2424,7 @@ function Game({
                 selectionColor={GOLD}
               />
               {!!draft.trim() && (
-                <Pressable onPress={sendComment} hitSlop={6} style={styles.sendBtn}>
+                <Pressable onPress={() => (Keyboard.dismiss(), sendComment())} hitSlop={6} style={styles.sendBtn}>
                   <Ionicons name="send" size={15} color={INK} />
                 </Pressable>
               )}

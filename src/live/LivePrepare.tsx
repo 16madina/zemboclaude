@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
+import { deleteObject, getStorage, ref } from 'firebase/storage';
+import { Card, GAMES } from '../components/CreateSheet';
+import { upload } from '../post/posts';
 import { colors, goldGradient } from '../theme';
-import { auth } from '../lib/firebase';
+import { app, auth } from '../lib/firebase';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
@@ -29,12 +33,14 @@ export type LiveConfig = {
   mode: 'video' | 'audio' | 'multi';
   /** répétition : la vidéo marche, mais le live n'est annoncé à personne */
   rehearsal: boolean;
+  /** lien de la photo de couverture */
+  cover?: string;
 };
 
 const GOLD = colors.goldLight;
 const INK = '#1D1405';
 
-const CATEGORIES = ['Discussion', 'Mindset & Motivation', 'Amour & Relations', 'Business', 'Musique', 'Beauté & Mode', 'Cuisine', 'Foi & Spiritualité', 'Humour', 'Éducation', 'Sport', 'Voyage'];
+export const CATEGORIES = ['Discussion', 'Mindset & Motivation', 'Amour & Relations', 'Business', 'Musique', 'Beauté & Mode', 'Cuisine', 'Foi & Spiritualité', 'Humour', 'Éducation', 'Sport', 'Voyage'];
 const AUDIENCES: { id: AudienceMode; label: string; sub: string }[] = [
   { id: 'all', label: 'Tout le monde', sub: 'Ton live est ouvert à tous' },
   { id: 'followers', label: 'Mes abonnés', sub: 'Il faut s’abonner à toi pour entrer' },
@@ -55,9 +61,9 @@ const MODES: { id: LiveConfig['mode'] | 'screen' | 'gaming'; label: string; icon
   { id: 'gaming', label: 'Gaming', icon: 'gamepad-variant-outline' },
 ];
 
-export function LivePrepare({ onClose, onStart }: { onClose: () => void; onStart: (c: LiveConfig) => void }) {
+export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void; onStart: (c: LiveConfig) => void; onGame: (g: 'game' | 'motdor' | 'champions') => void }) {
   const insets = useSafeAreaInsets();
-  const { height: H } = useWindowDimensions();
+  const { height: H, width: W } = useWindowDimensions();
   const { profile } = useSession();
   const safety = useSafety();
   const toast = useToast();
@@ -85,18 +91,58 @@ export function LivePrepare({ onClose, onStart }: { onClose: () => void; onStart
   const [audience, setAudience] = useState<AudienceMode>('all');
   const [comments, setComments] = useState<CommentsMode>('all');
   const [mode, setMode] = useState<LiveConfig['mode']>('video');
-  const [sheet, setSheet] = useState<'category' | 'audience' | 'center' | null>(null);
+  const [sheet, setSheet] = useState<'category' | 'audience' | 'center' | 'cover' | 'gaming' | null>(null);
+
+  // photo de couverture : envoyée dès qu'elle est choisie, gardée pour les prochains lives
+  const coverKey = uid ? `zembo.live.cover.${uid}` : null;
+  const [cover, setCover] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    if (!coverKey) return;
+    AsyncStorage.getItem(coverKey)
+      .then((c) => c && setCover((now) => now ?? c))
+      .catch(() => {});
+  }, [coverKey]);
+  const keepCover = (url: string | null) => {
+    const old = cover;
+    setCover(url);
+    if (coverKey) (url ? AsyncStorage.setItem(coverKey, url) : AsyncStorage.removeItem(coverKey)).catch(() => {});
+    // l'ancienne photo ne sert plus à rien : on l'efface du stockage
+    if (old) deleteObject(ref(getStorage(app), old)).catch(() => {});
+  };
+  const pickCover = async () => {
+    if (!uid || sending) return;
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [3, 4], quality: 0.6 });
+      const photo = res.canceled ? null : res.assets[0]?.uri;
+      if (!photo) return;
+      setSending(true);
+      keepCover(await upload(`avatars/${uid}/live-${Date.now()}.jpg`, photo, 'image/jpeg'));
+    } catch {
+      toast.show('La photo n’a pas pu être envoyée. Réessaie.');
+    } finally {
+      setSending(false);
+    }
+  };
+  const touchCover = () => {
+    tap();
+    if (sending) return;
+    if (cover) return setSheet('cover');
+    void pickCover();
+  };
 
   const go = (rehearsal: boolean) => {
+    if (sending) return toast.show('Ta photo de couverture s’envoie, encore un instant');
     const t = filterText(title.current.trim()).slice(0, 80);
     // gardé sur ce téléphone pour le prochain live (titre effacé : on l'oublie aussi)
     if (titleKey) (t ? AsyncStorage.setItem(titleKey, t) : AsyncStorage.removeItem(titleKey)).catch(() => {});
-    onStart({ title: t || (rehearsal ? 'Répétition' : ''), category, audience, comments, mode, rehearsal });
+    onStart({ title: t || (rehearsal ? 'Répétition' : ''), category, audience, comments, mode, rehearsal, ...(cover ? { cover } : {}) });
   };
   const giftsSoon = () => toast.show('Les cadeaux et les Zems ne sont pas encore ouverts');
   const pickMode = (m: (typeof MODES)[number]['id']) => {
     tap();
-    if (m === 'screen' || m === 'gaming') return toast.show('Le partage d’écran arrive avec une prochaine version de l’app');
+    if (m === 'gaming') return setSheet('gaming');
+    if (m === 'screen') return toast.show('Le partage d’écran arrive avec une prochaine version de l’app');
     setMode(m);
   };
 
@@ -151,7 +197,13 @@ export function LivePrepare({ onClose, onStart }: { onClose: () => void; onStart
         <View style={{ paddingHorizontal: 14, paddingBottom: kbOpen ? 10 : insets.bottom + 4, gap: 11 }}>
           <View style={styles.card}>
             <View style={styles.titleRow}>
-              <Image source={require('../../assets/brand/zembo-icon-original.png')} style={styles.cover} contentFit="cover" />
+              <Pressable onPress={touchCover} accessibilityRole="button" accessibilityLabel={cover ? 'Changer la photo de couverture' : 'Ajouter une photo de couverture'}>
+                <Image source={cover ?? require('../../assets/brand/zembo-icon-original.png')} style={styles.cover} contentFit="cover" transition={150} />
+                <View style={styles.coverEdit}>
+                  {sending ? <ActivityIndicator size="small" color={GOLD} /> : <MaterialCommunityIcons name="camera-plus-outline" size={13} color={GOLD} />}
+                  <Text style={styles.coverText}>{sending ? 'Envoi…' : 'Photo'}</Text>
+                </View>
+              </Pressable>
               <View style={{ flex: 1, gap: 6 }}>
                 <Text style={styles.titleLabel}>
                   Titre de ton LIVE <Text style={styles.optional}>(facultatif)</Text>
@@ -219,6 +271,45 @@ export function LivePrepare({ onClose, onStart }: { onClose: () => void; onStart
 
       <Toast text={toast.text} top={insets.top + 100} />
 
+      <Sheet open={sheet === 'gaming'} onClose={() => setSheet(null)} title="Gaming" subtitle="Choisis ton jeu : il s’ouvre avec ses propres réglages">
+        <View style={styles.games}>
+          {GAMES.map((g) => (
+            <Card
+              key={g.id}
+              o={g}
+              w={(Math.min(W, 520) - 56) / 3}
+              imageH={((Math.min(W, 520) - 56) / 3) * 0.95}
+              small
+              onPress={() => {
+                tap();
+                setSheet(null);
+                onGame(g.id as 'game' | 'motdor' | 'champions');
+              }}
+            />
+          ))}
+        </View>
+      </Sheet>
+      <Sheet open={sheet === 'cover'} onClose={() => setSheet(null)} title="Photo de couverture" subtitle="On la voit dans Découvrir et sur l’accueil avant d’entrer dans ton live">
+        <OptionRow
+          emoji="🖼️"
+          title="Choisir une autre photo"
+          sub="Depuis ta galerie"
+          onPress={() => {
+            setSheet(null);
+            setTimeout(() => void pickCover(), 350);
+          }}
+        />
+        <OptionRow
+          emoji="🗑️"
+          title="Retirer la photo"
+          sub="Ta photo de profil la remplace"
+          danger
+          onPress={() => {
+            setSheet(null);
+            keepCover(null);
+          }}
+        />
+      </Sheet>
       <Sheet open={sheet === 'category'} onClose={() => setSheet(null)} title="Catégorie" subtitle="De quoi vas-tu parler ?">
         <View style={styles.wrap}>
           {CATEGORIES.map((c) => (
@@ -319,6 +410,9 @@ const styles = StyleSheet.create({
   card: { borderRadius: 20, backgroundColor: 'rgba(28,22,13,0.82)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.28)', overflow: 'hidden' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 11 },
   cover: { width: 66, height: 66, borderRadius: 13 },
+  coverEdit: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.68)', borderBottomLeftRadius: 13, borderBottomRightRadius: 13 },
+  coverText: { color: GOLD, fontSize: 11, fontWeight: '800' },
+  games: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
   optional: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '600' },
   titleLabel: { color: '#fff', fontSize: 14.5, fontWeight: '800' },
   titleBox: { flexDirection: 'row', alignItems: 'center', height: 38, borderRadius: 19, paddingHorizontal: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', backgroundColor: 'rgba(0,0,0,0.25)' },

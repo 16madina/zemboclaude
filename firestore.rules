@@ -506,7 +506,9 @@ service cloud.firestore {
         || (mode == 'followers' && exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
     }
     function liveFields() {
-      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category', 'mode', 'duo'])
+      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category', 'mode', 'duo', 'cover'])
+        // photo de couverture : mon propre fichier dans le stockage de Zembo
+        && (!('cover' in request.resource.data) || (myAvatar(request.resource.data.cover) && request.resource.data.cover.size() <= 500))
         && request.resource.data.get('mode', 'video') in ['video', 'audio']
         && request.resource.data.get('audience', 'all') in ['all', 'followers']
         && request.resource.data.get('category', '') is string && request.resource.data.get('category', '').size() <= 40

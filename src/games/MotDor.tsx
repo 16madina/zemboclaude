@@ -12,7 +12,7 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
+  useWindowDimensions, Keyboard
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -1728,7 +1728,7 @@ function Game({
                 selectionColor={GOLD}
               />
               {!!draft.trim() && (
-                <Pressable onPress={sendComment} hitSlop={6} style={styles.sendBtn}>
+                <Pressable onPress={() => (Keyboard.dismiss(), sendComment())} hitSlop={6} style={styles.sendBtn}>
                   <Ionicons name="send" size={15} color={INK} />
                 </Pressable>
               )}

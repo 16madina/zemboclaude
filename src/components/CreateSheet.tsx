@@ -14,7 +14,7 @@ const LIVES: Option[] = [
   { id: 'live', title: 'Lancer un live', desc: 'Passe en direct et fais monter du monde avec toi.' },
   { id: 'table', title: 'Zembo Table', desc: 'Un live autour d’une table de 2 à 8 personnes.', image: require('../../assets/create/table.jpg') },
 ];
-const GAMES: Option[] = [
+export const GAMES: Option[] = [
   { id: 'game', title: 'Lettres d’Or', desc: 'Le jeu des lettres et des chiffres, 4 joueurs sur scène.', image: require('../../assets/create/lettres.jpg') },
   { id: 'motdor', title: 'Mot d’Or', desc: 'Trouve le mot caché en 6 essais, de 4 à 9 lettres.', image: require('../../assets/create/motdor.jpg') },
   { id: 'champions', title: 'Défi des Champions', desc: 'Quiz télé : 4 candidats, un buzzer.', image: require('../../assets/create/champions.jpg'), duo: ['18%', '84%'] },
@@ -105,7 +105,7 @@ function LiveArt() {
   );
 }
 
-function Card({ o, w, imageH, small, onPress }: { o: Option; w: number; imageH: number; small?: boolean; onPress: () => void }) {
+export function Card({ o, w, imageH, small, onPress }: { o: Option; w: number; imageH: number; small?: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.card, { width: w }, pressed && { transform: [{ scale: 0.97 }], opacity: 0.9 }]}>
       <View style={{ height: imageH }}>

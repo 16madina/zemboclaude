@@ -10,7 +10,7 @@ import {
   Text,
   TextInput,
   useWindowDimensions,
-  View,
+  View, Keyboard
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -344,7 +344,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
             returnKeyType="send"
           />
           {draft.trim() ? (
-            <Pressable onPress={send}>
+            <Pressable onPress={() => (Keyboard.dismiss(), send())}>
               <LinearGradient colors={goldGradient} style={styles.sendBtn}>
                 <Ionicons name="send" size={14} color={colors.bg} />
               </LinearGradient>

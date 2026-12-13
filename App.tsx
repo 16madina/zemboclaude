@@ -326,7 +326,15 @@ function Main() {
       />
       <ChampionsSetup open={champSetup} onClose={() => setChampSetup(false)} />
       <ChampionsShow start={champ} onClose={() => setChamp(null)} />
-      <SimpleLive open={liveOpen} onClose={() => setLiveOpen(false)} />
+      <SimpleLive
+        open={liveOpen}
+        onClose={() => setLiveOpen(false)}
+        onGame={(g) => {
+          // la préparation se ferme (et rend la caméra), puis le jeu s'ouvre
+          setLiveOpen(false);
+          setTimeout(() => (g === 'game' ? setGameOpen(true) : g === 'motdor' ? setMotOpen(true) : setChampSetup(true)), 450);
+        }}
+      />
       <MillionSetup open={millionOpen} onClose={() => setMillionOpen(false)} />
       <MotDor
         open={motOpen}
