@@ -39,7 +39,7 @@ export const BACKGROUNDS: { id: BackgroundId; name: string; emoji?: string; imag
   { id: 'photo', name: 'Ma photo', emoji: '🖼️' },
 ];
 
-type Media = { status: string; setCameraEffect: (name: string | null) => boolean; myCameraId: string | null };
+type Media = { status: string; facing: 'user' | 'environment'; setCameraEffect: (name: string | null) => boolean; myCameraId: string | null };
 
 /** Applique ma retouche à ma caméra, et la remet quand la caméra redémarre ; `onFail` : l'image n'a pas pu être lue */
 export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
@@ -62,6 +62,7 @@ export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
         uri: uri ?? '',
         scale: place.scale,
         x: place.x,
+        openWhenEmpty: media.facing === 'environment',
       });
       if (off) return;
       setReady(true);
@@ -71,7 +72,7 @@ export function useMyLook(media: Media, look: MyLook, onFail: () => void) {
       off = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look.beauty, look.background, look.photo, look.green, look.place]);
+  }, [look.beauty, look.background, look.photo, look.green, look.place, media.facing]);
   // le live fini, la prochaine caméra repart sans retouche
   useEffect(() => () => void setNativeLook({ beauty: 0, background: 'none' }), []);
   const { setCameraEffect } = media;

@@ -11,7 +11,7 @@ export type FaceInfo =
  * beauté de 0 à 1 ; arrière-plan : rien, flou (0 à 1), une image ou une vidéo du téléphone (file://…) ;
  * `scale` et `x` : taille de la personne devant son décor (1 : plein cadre) et place, de gauche (0) à droite (1)
  */
-export type NativeLook = { beauty: number; background: 'none' | 'blur' | 'image' | 'video'; blur?: number; uri?: string; scale?: number; x?: number };
+export type NativeLook = { beauty: number; background: 'none' | 'blur' | 'image' | 'video'; blur?: number; uri?: string; scale?: number; x?: number; /** caméra arrière : sans personne dans l'image, montrer ce qu'elle filme */ openWhenEmpty?: boolean };
 
 type ZemboFaceNative = {
   isReady(): boolean;

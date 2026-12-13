@@ -23,6 +23,8 @@ struct ZemboLookSettings {
   /** taille de la personne (1 : plein cadre) et place de gauche (0) à droite (1), posée en bas de l'image */
   var scale: Double = 1
   var x: Double = 0.5
+  /** caméra arrière : s'il n'y a personne dans l'image, on montre ce qu'elle filme au lieu du décor seul */
+  var openWhenEmpty = false
   var isPlain: Bool {
     if case .none = background { return beauty <= 0.01 }
     return false
@@ -32,6 +34,18 @@ struct ZemboLookSettings {
 final class ZemboLookRenderer {
   private let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
   private let person = VNGeneratePersonSegmentationRequest()
+  // la même suite d'images pour Vision : il suit la personne au lieu de la redécouvrir à chaque image
+  private var sequence = VNSequenceRequestHandler()
+  // le détourage de l'image d'avant (deux tampons à tour de rôle)
+  private var memory: [CVPixelBuffer] = []
+  private var turn = 0
+  private var known = false
+  private var lastSeen: CFTimeInterval = 0
+  // images de suite sans personne ; et détourage une image sur deux si le téléphone ne suit pas
+  private var empty = 0
+  private var slow = false
+  private var cost = 0.0
+  private var frame = 0
   private var pool: CVPixelBufferPool?
   private var poolSize = (0, 0)
 
@@ -74,7 +88,10 @@ final class ZemboLookRenderer {
     case .image(let picture): behind = Self.fill(picture, size)
     case .video(let loop): behind = loop.image().map { Self.fill($0, size) } ?? CIImage(color: .black).cropped(to: size)
     }
-    if let behind, var mask = mask(input, orientation, size) {
+    if let behind {
+      // pas encore de silhouette : le décor seul, jamais la pièce derrière la personne
+      guard var mask = mask(input, orientation, size) else { return finish(behind, orientation, input) }
+      if settings.openWhenEmpty, empty > 8 { return finish(image, orientation, input) }
       if settings.scale < 0.99 {
         let k = CGFloat(settings.scale)
         let move = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: size.width * (1 - k) * CGFloat(settings.x), y: 0))
@@ -88,7 +105,11 @@ final class ZemboLookRenderer {
       image = blend.outputImage?.cropped(to: size) ?? image
     }
 
-    // remise dans le sens d'origine : le live garde ses réglages de taille et de rotation
+    return finish(image, orientation, input)
+  }
+
+  /** Remise dans le sens d'origine : le live garde ses réglages de taille et de rotation */
+  private func finish(_ image: CIImage, _ orientation: CGImagePropertyOrientation, _ input: CVPixelBuffer) -> CVPixelBuffer? {
     var out = image.oriented(Self.inverse(orientation))
     out = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
     guard let buffer = newBuffer(CVPixelBufferGetWidth(input), CVPixelBufferGetHeight(input)) else { return nil }
@@ -96,20 +117,90 @@ final class ZemboLookRenderer {
     return buffer
   }
 
+  // mélange avec l'image d'avant : un trou d'une seule image (un flash) ne se voit plus
+  private static let steady = CIColorKernel(source: """
+  kernel vec4 zemboSteady(__sample now, __sample before, float keep) {
+    float m = mix(now.r, before.r, keep);
+    return vec4(m, m, m, 1.0);
+  }
+  """)
+  // oui ou non : la personne est pleine, le décor est vide ; seul le bord reste doux. Sans ça, les endroits où Vision
+  // hésite (habits sombres, ombres) laissent voir le décor à travers la personne : un voile
+  private static let firm = CIColorKernel(source: """
+  kernel vec4 zemboFirm(__sample m) {
+    float v = smoothstep(0.36, 0.66, m.r);
+    return vec4(v, v, v, 1.0);
+  }
+  """)
+
   private func mask(_ input: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, _ size: CGRect) -> CIImage? {
-    let handler = VNImageRequestHandler(cvPixelBuffer: input, orientation: orientation, options: [:])
-    guard (try? handler.perform([person])) != nil, let result = person.results?.first else { return nil }
-    let mask = CIImage(cvPixelBuffer: result.pixelBuffer)
-    let scaled = mask.transformed(by: CGAffineTransform(scaleX: size.width / mask.extent.width, y: size.height / mask.extent.height))
-    // bord un peu adouci, pour ne pas voir la découpe
-    let soft = scaled.clampedToExtent().applyingGaussianBlur(sigma: min(size.width, size.height) * 0.0025).cropped(to: size)
-    // et resserré d'un cheveu : sinon un liseré de l'ancien décor reste autour de la personne
-    return soft.applyingFilter("CIColorMatrix", parameters: [
-      "inputRVector": CIVector(x: 1.5, y: 0, z: 0, w: 0),
-      "inputGVector": CIVector(x: 1.5, y: 0, z: 0, w: 0),
-      "inputBVector": CIVector(x: 1.5, y: 0, z: 0, w: 0),
-      "inputBiasVector": CIVector(x: -0.5, y: -0.5, z: -0.5, w: 0),
-    ]).applyingFilter("CIColorClamp")
+    let now = CACurrentMediaTime()
+    // reprise après une pause (caméra coupée, retournée) : on oublie l'ancienne silhouette
+    if now - lastSeen > 0.5 {
+      known = false
+      sequence = VNSequenceRequestHandler()
+    }
+    lastSeen = now
+    frame += 1
+    if slow, known, frame % 2 == 0 { return shape(size) }
+    defer {
+      cost = cost * 0.9 + (CACurrentMediaTime() - now) * 0.1
+      slow = cost > (slow ? 0.018 : 0.028)
+    }
+    if (try? sequence.perform([person], on: input, orientation: orientation)) != nil, let found = person.results?.first?.pixelBuffer {
+      remember(found)
+    }
+    return shape(size)
+  }
+
+  private func shape(_ size: CGRect) -> CIImage? {
+    guard known, memory.count == 2 else { return nil }
+    let raw = CIImage(cvPixelBuffer: memory[turn], options: [.colorSpace: NSNull()])
+    // petits trous dans le corps rebouchés
+    let closed = raw.clampedToExtent()
+      .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 3])
+      .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 3])
+      .cropped(to: raw.extent)
+    let firm = Self.firm?.apply(extent: raw.extent, arguments: [closed]) ?? closed
+    let scaled = firm.transformed(by: CGAffineTransform(scaleX: size.width / raw.extent.width, y: size.height / raw.extent.height))
+    return scaled.clampedToExtent().applyingGaussianBlur(sigma: min(size.width, size.height) * 0.0022).cropped(to: size)
+  }
+
+  /** Part de l'image occupée par une personne (quelques points suffisent) */
+  private static func covers(_ mask: CVPixelBuffer) -> Double {
+    CVPixelBufferLockBaseAddress(mask, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(mask)?.assumingMemoryBound(to: UInt8.self) else { return 1 }
+    let w = CVPixelBufferGetWidth(mask), h = CVPixelBufferGetHeight(mask), row = CVPixelBufferGetBytesPerRow(mask)
+    var on = 0, all = 0
+    for y in stride(from: 0, to: h, by: 8) {
+      for x in stride(from: 0, to: w, by: 8) {
+        all += 1
+        if base[y * row + x] > 128 { on += 1 }
+      }
+    }
+    return Double(on) / Double(max(1, all))
+  }
+
+  private func remember(_ found: CVPixelBuffer) {
+    let w = CVPixelBufferGetWidth(found), h = CVPixelBufferGetHeight(found)
+    if memory.count != 2 || CVPixelBufferGetWidth(memory[0]) != w || CVPixelBufferGetHeight(memory[0]) != h {
+      memory = (0..<2).compactMap { _ in
+        var b: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_OneComponent8, [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]] as CFDictionary, &b)
+        return b
+      }
+      known = false
+    }
+    guard memory.count == 2 else { return }
+    empty = Self.covers(found) < 0.012 ? empty + 1 : 0
+    let fresh = CIImage(cvPixelBuffer: found, options: [.colorSpace: NSNull()])
+    var next = fresh
+    if known, let mixed = Self.steady?.apply(extent: fresh.extent, arguments: [fresh, CIImage(cvPixelBuffer: memory[turn], options: [.colorSpace: NSNull()]), Float(0.4)]) { next = mixed }
+    let to = 1 - turn
+    context.render(next, to: memory[to], bounds: fresh.extent, colorSpace: nil)
+    turn = to
+    known = true
   }
 
   /** L'image remplit tout le cadre, centrée, sans être déformée */

@@ -1,50 +1,33 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '../lib/profiles';
 import { tap } from '../talk/LiveKit';
-import { colors, goldGradient } from '../theme';
+import { colors } from '../theme';
 import { CameraFeed, type TrackRef } from './media';
 
-// L'hôte partage l'écran de son téléphone : l'écran en grand, les personnes du live en petites cases dessous.
+// L'hôte partage l'écran de son téléphone. Le public voit l'écran en grand, et les personnes du live dessous ;
+// l'hôte garde son live entier, avec son écran dans un petit carré (MyScreen).
 
 export type ScreenPerson = { uid: string; name: string; me: boolean; cam: TrackRef | null; mirror: boolean; mic: boolean };
 const TILE = 84;
 
 export function ScreenStage({
   track,
-  mine,
   people,
   top,
   height,
   onPerson,
-  onStop,
 }: {
   track: TrackRef;
-  /** c'est mon écran : on ne l'affiche pas (il se verrait lui-même à l'infini) */ mine: boolean;
   people: ScreenPerson[];
   top: number;
   height: number;
   onPerson: (uid: string, name: string) => void;
-  onStop: () => void;
 }) {
   return (
     <View style={[styles.stage, { top, height }]} pointerEvents="box-none">
       <View style={styles.screen}>
-        {mine ? (
-          <View style={styles.mine}>
-            <MaterialCommunityIcons name="monitor-share" size={44} color={colors.goldLight} />
-            <Text style={styles.title}>Ton écran est en direct</Text>
-            <Text style={styles.text}>Ouvre l’app que tu veux montrer : tes spectateurs la voient et t’entendent. Cache tes messages et tes mots de passe.</Text>
-            <Pressable onPress={() => (tap(), onStop())} accessibilityRole="button">
-              <LinearGradient colors={goldGradient} style={styles.stop}>
-                <Text style={styles.stopText}>Arrêter le partage</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        ) : (
-          <CameraFeed trackRef={track} fit="contain" style={StyleSheet.absoluteFill} />
-        )}
+        <CameraFeed trackRef={track} fit="contain" style={StyleSheet.absoluteFill} />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 10 }}>
         {people.map((p) => (
@@ -69,14 +52,31 @@ export function ScreenStage({
   );
 }
 
+/** Côté hôte : un petit carré montre ce que le public voit de son écran */
+export function MyScreen({ track, top, onStop }: { track: TrackRef; top: number; onStop: () => void }) {
+  return (
+    <View style={[styles.my, { top }]}>
+      <View style={styles.myHead}>
+        <View style={styles.dot} />
+        <Text style={styles.myText}>Mon écran</Text>
+      </View>
+      <CameraFeed trackRef={track} fit="contain" style={{ flex: 1 }} />
+      <Pressable onPress={() => (tap(), onStop())} style={styles.myStop} accessibilityRole="button" accessibilityLabel="Arrêter le partage d’écran">
+        <Text style={styles.myStopText}>Arrêter</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  my: { position: 'absolute', left: 10, width: 112, height: 250, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000', borderWidth: 1.5, borderColor: colors.gold },
+  myHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, height: 22, backgroundColor: 'rgba(29,20,5,0.95)' },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#FF2D55' },
+  myText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  myStop: { height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FF2D55' },
+  myStopText: { color: '#fff', fontSize: 12.5, fontWeight: '900' },
   stage: { position: 'absolute', left: 0, right: 0, gap: 6 },
   screen: { flex: 1, backgroundColor: '#000', borderTopWidth: 1, borderBottomWidth: 1, borderColor: 'rgba(212,175,55,0.5)', overflow: 'hidden' },
-  mine: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 34 },
-  title: { color: '#fff', fontSize: 19, fontWeight: '900' },
-  text: { color: 'rgba(255,255,255,0.75)', fontSize: 13.5, lineHeight: 19, textAlign: 'center' },
-  stop: { height: 42, borderRadius: 21, paddingHorizontal: 22, justifyContent: 'center', marginTop: 8 },
-  stopText: { color: '#1D1405', fontSize: 14.5, fontWeight: '900' },
   center: { alignItems: 'center', justifyContent: 'center' },
   tile: { width: TILE - 14, height: TILE, borderRadius: 12, overflow: 'hidden', backgroundColor: '#1A1410', borderWidth: 1, borderColor: 'rgba(212,175,55,0.5)' },
   foot: {

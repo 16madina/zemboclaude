@@ -317,18 +317,37 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
     return out;
   };
 
-  /** Passe de la caméra avant à la caméra arrière (et inversement) */
-  const flipCamera = async () => {
+  /** Passe de la caméra avant à la caméra arrière (et inversement) ; faux si l'autre caméra n'a pas pu s'ouvrir */
+  const flipping = useRef(false);
+  const flipCamera = async (): Promise<boolean> => {
     const r = roomRef.current;
-    if (!lk || !r) return;
-    const track = r.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track as LocalVideoTrack | undefined;
-    if (!track) return;
-    const next = facing === 'user' ? 'environment' : 'user';
+    if (!lk || !r || flipping.current) return false;
+    const me = r.localParticipant;
+    const camera = () => me.getTrackPublication(lk!.Track.Source.Camera)?.track as LocalVideoTrack | undefined;
+    const track = camera();
+    if (!track) return false;
+    const next = facingRef.current === 'user' ? 'environment' : 'user';
+    const now = () => (camera()?.mediaStreamTrack?.getSettings?.() as { facingMode?: string } | undefined)?.facingMode;
+    flipping.current = true;
     try {
-      await track.restartTrack({ facingMode: next });
+      await track.restartTrack({ facingMode: next }).catch((e) => reportError('bascule de la caméra', e));
+      // l'ancienne caméra est restée : on la ferme, et on rouvre l'autre à neuf
+      if (now() !== next) {
+        const old = camera();
+        if (old) await me.unpublishTrack(old, true);
+        await me.setCameraEnabled(true, { facingMode: next });
+      }
+      facingRef.current = next;
       setFacing(next);
-    } catch {
-      // caméra indisponible : on garde la même
+      return true;
+    } catch (e) {
+      reportError('bascule de la caméra', e);
+      // on ne laisse pas la personne sans image
+      me.setCameraEnabled(true, { facingMode: facingRef.current }).catch(() => {});
+      return false;
+    } finally {
+      flipping.current = false;
+      refresh();
     }
   };
 

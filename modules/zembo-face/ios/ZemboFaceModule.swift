@@ -136,6 +136,7 @@ struct ZemboLookOptions: Record {
   @Field var uri: String = ""
   @Field var scale: Double = 1
   @Field var x: Double = 0.5
+  @Field var openWhenEmpty: Bool = false
 }
 
 final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
@@ -152,6 +153,7 @@ final class ZemboLookProcessor: NSObject, VideoFrameProcessorDelegate {
     var next = ZemboLookSettings(beauty: max(0, min(1, o.beauty)))
     next.scale = max(0.25, min(1, o.scale))
     next.x = max(0, min(1, o.x))
+    next.openWhenEmpty = o.openWhenEmpty
     var ok = true
     switch o.background {
     case "blur": next.background = .blur(max(0, min(1, o.blur)))
