@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useHidden } from '../lib/safety';
-import { addDoc, collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
-import { filterText, prepare } from '../lib/moderation';
+import { filterText, hasLink, prepare } from '../lib/moderation';
+import { silenceText } from './chatText';
+import { useGone } from './hostTools';
 import { watchLiveList } from './liveList';
 import { onMediaBack } from './reconnect';
 
@@ -242,8 +244,32 @@ export async function sendLiveMessage(room: string, pseudo: string, text: string
   // insultes masquées avant l'envoi
   const { text: t, filtered } = prepare(text.trim().slice(0, 200));
   if (!uid || !t) return;
-  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), ...(reply ? { reply } : {}), createdAt: serverTimestamp() });
+  const host = room.split('-')[1] === uid;
+  if (!host && hasLink(t)) return Alert.alert('Pas de lien ici', 'Les liens ne sont pas autorisés dans les commentaires d’un live, pour protéger tout le monde des arnaques.');
+  await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), ...(reply ? { reply } : {}), createdAt: serverTimestamp() }).catch(async (e: { code?: string }) => {
+    if (e.code !== 'permission-denied' || !(await explainRefusal(room, uid))) throw e;
+  });
 }
+/** Pourquoi mon message est refusé : sourdine ou commentaires fermés. Faux si la raison est ailleurs */
+async function explainRefusal(room: string, uid: string) {
+  const [quiet, air] = await Promise.all([getDoc(doc(db, 'lives', room, 'silenced', uid)), getDoc(doc(db, 'onAir', room))]).catch(() => [null, null]);
+  const until = ms(quiet?.data()?.until);
+  if (until > Date.now()) Alert.alert('Tu es en sourdine', `Tu peux regarder le live, mais pas écrire ${silenceText(until)}.`);
+  else if (air?.data()?.comments === 'none') Alert.alert('Commentaires fermés', 'L’hôte a fermé les commentaires de ce live.');
+  else if (air?.data()?.comments === 'followers') Alert.alert('Commentaires réservés', 'Seuls les abonnés de l’hôte peuvent commenter ce live.');
+  else return false;
+  return true;
+}
+
+/** Jusqu'à quand la modération m'interdit de lancer un live ; 0 si je peux */
+export async function liveBlockedUntil() {
+  const uid = auth.currentUser?.uid;
+  const s = uid ? await getDoc(doc(db, 'sanctions', uid)).catch(() => null) : null;
+  const until = ms(s?.data()?.liveBlockedUntil);
+  return until > Date.now() ? until : 0;
+}
+export const blockedText = (until: number) =>
+  `La modération Zembo a suspendu tes lives jusqu’au ${new Date(until).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}. Tu peux voir le motif et contester dans Paramètres → Statut de mon compte.`;
 
 /** L'hôte change, pendant le live, qui peut commenter (tout le monde, ses abonnés, personne) */
 export async function setLiveComments(room: string, comments: CommentsMode) {
@@ -283,6 +309,8 @@ export function useHostOnAir(
     pseudo?: string;
     name?: string;
     onMessage?: (m: LiveChatMsg) => void;
+    /** commentaires effacés (par l'hôte) : à retirer de la copie de l'écran */
+    onGone?: (ids: string[]) => void;
     /** Talk Show : ce que l'hôte a rempli avant de lancer */
     config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string; mode?: 'video' | 'audio'; cover?: string };
   },
@@ -295,6 +323,8 @@ export function useHostOnAir(
   const configRef = useRef(opts.config);
   configRef.current = opts.config;
 
+  // la modération Zembo a arrêté ce live, ou il n'a pas le droit de commencer : l'écran du live se ferme
+  const [stopped, setStopped] = useState(false);
   // mise à l'antenne, signe de vie toutes les 15 s, retrait à la fermeture
   useEffect(() => {
     if (!room || !uid) return;
@@ -319,7 +349,13 @@ export function useHostOnAir(
       name: (opts.name || opts.pseudo || '').slice(0, 40),
       startedAt: serverTimestamp(),
       aliveAt: serverTimestamp(),
-    }).catch(() => {});
+    }).catch(async (e: { code?: string }) => {
+      if (e.code !== 'permission-denied') return;
+      // la modération a suspendu mes lives, ou mon compte n'est pas en règle : on ne laisse pas croire qu'on est en direct
+      setStopped(true);
+      const until = await liveBlockedUntil();
+      Alert.alert('Live impossible', until ? blockedText(until) : 'Ton live n’a pas pu démarrer. Vérifie ton compte dans Paramètres → Statut de mon compte.');
+    });
     const t = setInterval(() => updateDoc(ref, { aliveAt: serverTimestamp() }).catch(() => {}), BEAT);
     return () => {
       clearInterval(t);
@@ -342,6 +378,7 @@ export function useHostOnAir(
     if (room) started.current = Date.now();
     seen.current = new Set();
   }, [room]);
+  useGone(msgs, (ids) => opts.onGone?.(ids));
   const onMessage = useRef(opts.onMessage);
   onMessage.current = opts.onMessage;
   useEffect(() => {
@@ -357,7 +394,6 @@ export function useHostOnAir(
   };
 
   // la modération Zembo a arrêté ce live : l'écran du live se ferme (voir `stopped`)
-  const [stopped, setStopped] = useState(false);
   useEffect(() => {
     if (!room) return;
     const since = Date.now() - 5000;

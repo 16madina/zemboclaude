@@ -19,7 +19,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
 import { ThrowFx, useThrowHaptics } from './ThrowFx';
-import { showMenu, useSafety } from '../lib/safety';
+import { useMessageMenu } from '../lib/safety';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
 import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
@@ -279,6 +279,8 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   const kbOpen = useKeyboardOpen();
   const [floats, setFloats] = useState<{ id: number; e: string; x: number }[]>([]);
   const recent = useMemo(() => [...live.chat].reverse().slice(0, 30), [live.chat]);
+  // appui long sur un message : l'hôte modère, tout le monde peut signaler ou bloquer
+  const menu = useMessageMenu(live.real ? live.room : null, live.role === 'host');
 
   const send = () => {
     const t = draft.trim();
@@ -299,7 +301,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
       <View style={styles.chatBox} pointerEvents="box-none">
         {/* les derniers messages, empilés vers le bas : le plus récent juste au-dessus du champ */}
         {[...recent.slice(0, 8)].reverse().map((m, i, arr) => (
-          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} room={live.room} host={live.role === 'host'} />
+          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} onLong={menu} />
         ))}
       </View>
 
@@ -378,18 +380,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   );
 }
 
-function ChatLine({ m, fade, room, host }: { m: ChatMsg; fade: number; room?: string; host?: boolean }) {
-  const safety = useSafety();
-  const { user } = useSession();
-  // appui long sur le message de quelqu'un d'autre : le signaler, ou bloquer son auteur
-  const onLong = () => {
-    if (m.system || m.name === 'Deena' || (m.uid && m.uid === user?.uid)) return;
-    showMenu(m.name, [
-      ...(host && room && m.uid ? [{ label: 'Exclure du live', destructive: true, onPress: () => safety.exclude(room, m.uid!, m.name) }] : []),
-      { label: 'Signaler ce message', onPress: () => safety.report({ type: 'message', ref: m.id, uid: m.uid, pseudo: m.name, text: m.text }) },
-      ...(m.uid ? [{ label: `Bloquer ${m.name}`, destructive: true, onPress: () => safety.block(m.uid!, m.name) }] : []),
-    ]);
-  };
+function ChatLine({ m, fade, onLong }: { m: ChatMsg; fade: number; onLong: ReturnType<typeof useMessageMenu> }) {
   if (m.system) {
     return (
       <View style={[styles.sysLine, { opacity: fade }]}>
@@ -401,7 +392,7 @@ function ChatLine({ m, fade, room, host }: { m: ChatMsg; fade: number; room?: st
     );
   }
   return (
-    <Pressable onLongPress={onLong} delayLongPress={350} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
+    <Pressable onLongPress={() => onLong({ id: m.id, uid: m.uid, user: m.name, text: m.text })} delayLongPress={350} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
       {m.real ? (
         <View style={styles.lineAvatar}>
           <Avatar uid={m.uid} name={m.name} size={22} />

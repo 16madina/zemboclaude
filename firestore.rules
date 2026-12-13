@@ -22,6 +22,11 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email == 'lazoneclient@gmail.com' && request.auth.token.email_verified == true;
     }
     function bannedFrom(room) { return exists(/databases/$(database)/documents/lives/$(room)/bans/$(request.auth.uid)); }
+    // mis(e) en sourdine dans ce live, en ce moment
+    function silencedIn(room) {
+      let s = get(/databases/$(database)/documents/lives/$(room)/silenced/$(request.auth.uid));
+      return s != null && s.data.until > request.time;
+    }
     // mon pseudo Zembo (personne ne peut écrire sous le pseudo de quelqu'un d'autre)
     function myPseudo() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseudo; }
     function pseudoIsMine() { return request.resource.data.pseudo == myPseudo(); }
@@ -423,6 +428,16 @@ service cloud.firestore {
         allow delete: if signedIn() && hostOf(room) == request.auth.uid;
         allow update: if false;
       }
+      // sourdine : la personne regarde le live, mais n'écrit plus jusqu'à `until` (posée par l'hôte, ou par le serveur contre le spam)
+      match /silenced/{uid} {
+        allow read: if isMe(uid) || (signedIn() && hostOf(room) == request.auth.uid);
+        allow create, update: if signedIn() && hostOf(room) == request.auth.uid && uid != request.auth.uid
+          && request.resource.data.keys().hasOnly(['pseudo', 'until', 'createdAt'])
+          && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
+          && request.resource.data.until is timestamp
+          && request.resource.data.createdAt == request.time;
+        allow delete: if signedIn() && hostOf(room) == request.auth.uid;
+      }
       // table ou partie « entre amis » : seuls les invités de l'hôte peuvent demander à monter
       function friendsOk(uid) {
         let seating = get(/databases/$(database)/documents/lives/$(room)).data.get('seating', null);
@@ -569,6 +584,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time
           && exists(/databases/$(database)/documents/onAir/$(room))
           && chatOpen(room)
+          && !silencedIn(room)
           && (!('reply' in request.resource.data) || replyOk());
         allow delete: if signedIn()
           && (resource.data.uid == request.auth.uid
@@ -623,6 +639,11 @@ service cloud.firestore {
     match /sanctions/{uid} {
       allow read: if isMe(uid) || isAdmin();
       allow write: if false;
+      // l'historique : chaque décision, son motif et sa contestation
+      match /history/{id} {
+        allow read: if isMe(uid) || isAdmin();
+        allow write: if false;
+      }
     }
     // Erreurs remontées par les téléphones (écrites par la fonction clientError)
     match /clientErrors/{id} {

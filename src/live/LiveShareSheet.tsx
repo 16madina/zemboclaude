@@ -9,6 +9,7 @@ import { useSafety } from '../lib/safety';
 import { useChatList } from '../chat/chat';
 import { useFriendList } from '../games/GameSetup';
 import { colors } from '../theme';
+import { openCommentsMenu } from './commentsMenu';
 
 // Le bouton « Partager » d'un live (flèche dans la barre du bas), comme sur TikTok :
 // 1. « Envoyer à » : la photo de mes amis, d'abord ceux à qui je parle d'habitude ; un toucher leur envoie le live (notification + bandeau dans l'app)
@@ -119,7 +120,30 @@ export function LiveShareSheet({
             <Option icon="chatbubble-ellipses" tint="#34C759" label="SMS" onPress={() => openApp(`sms:&body=${encodeURIComponent(message)}`)} />
           </ScrollView>
 
-          {/* 3. petits boutons : signaler, bloquer */}
+          {/* 3. petits boutons : l'hôte règle ses commentaires ; les autres signalent ou bloquent */}
+          {mine && !!room && (
+            <>
+              <View style={styles.sep} />
+              <View style={styles.smallRow}>
+                <Small
+                  icon="chatbubbles-outline"
+                  label="Commentaires"
+                  onPress={() => {
+                    onClose();
+                    setTimeout(() => void openCommentsMenu(room), 350);
+                  }}
+                />
+                <Small
+                  icon="ban-outline"
+                  label="Bloqués"
+                  onPress={() => {
+                    onClose();
+                    setTimeout(safety.openBlockedList, 350);
+                  }}
+                />
+              </View>
+            </>
+          )}
           {!mine && !!hostUid && (
             <>
               <View style={styles.sep} />
@@ -171,7 +195,7 @@ function Friend({ uid, sent, gold, onPress }: { uid: string; sent: boolean; gold
 
 function Small({ icon, label, onPress }: { icon: ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [{ width: 64, alignItems: 'center' }, pressed && { opacity: 0.6 }]}>
+    <Pressable onPress={onPress} style={({ pressed }) => [{ width: 84, alignItems: 'center' }, pressed && { opacity: 0.6 }]}>
       <View style={styles.smallIcon}>
         <Ionicons name={icon} size={20} color={colors.text} />
       </View>

@@ -340,6 +340,94 @@ test('live arrêté par l’administration : impossible de le relancer avant une
   assert.equal(await code(call('livekitToken', HOST, { room: ROOM })), 'ok');
 });
 
+// ── modération du chat ──
+const write = async (uid, text, room = ROOM) => {
+  const ref = await db.collection(`onAir/${room}/chat`).add({ uid, pseudo: 'x', text, createdAt: FieldValue.serverTimestamp() });
+  await fire('liveChatAdded', { room, cid: ref.id }, await ref.get());
+  return (await ref.get()).data()?.text;
+};
+test('chat : message répété effacé, puis sourdine de 5 minutes ; l’hôte reste libre', async () => {
+  await start();
+  assert.equal(await write(VIEW, 'Suivez mon compte'), 'Suivez mon compte');
+  await write(VIEW, 'suivez mon compte');
+  for (let i = 0; i < 3; i++) assert.equal(await write(VIEW, 'suivez mon compte !!'), undefined);
+  assert.equal((await db.doc(`lives/${ROOM}/silenced/${VIEW}`).get()).exists, false);
+  await write(VIEW, 'suivez mon compte');
+  const s = (await db.doc(`lives/${ROOM}/silenced/${VIEW}`).get()).data();
+  assert.ok(Math.abs(s.until.toMillis() - Date.now() - 300_000) < 10_000);
+  for (let i = 0; i < 5; i++) assert.ok(await write(HOST, 'Merci à tous'));
+});
+test('chat : lien retiré, insultes masquées, trois insultes = avertissement, sourdine et historique', async () => {
+  await start();
+  assert.equal(await write(VIEW, 'va sur gagne.com'), 'va sur [lien retiré]');
+  assert.equal(await write(HOST, 'mon site : deena.com'), 'mon site : deena.com');
+  for (const t of ['connard un', 'connard deux', 'connard trois']) assert.match(await write(VIEW, t), /•/);
+  assert.equal((await db.doc(`lives/${ROOM}/silenced/${VIEW}`).get()).data().auto, true);
+  const h = (await db.collection(`sanctions/${VIEW}/history`).get()).docs.map((d) => d.data());
+  assert.deepEqual(h.map((x) => [x.kind, x.auto]), [['warn', true]]);
+});
+
+// ── signalements ──
+const reportBy = async (uid, more = {}) => {
+  const r = await db.collection('reports').add({ by: uid, type: 'live', ref: ROOM, targetUid: HOST, text: '', reason: 'spam', details: '', status: 'open', createdAt: FieldValue.serverTimestamp(), ...more });
+  await fire('reportAdded', { rid: r.id }, await r.get());
+};
+test('signalement : l’administration est prévenue, sans répétition, sauf pour un mineur', async () => {
+  await start();
+  await member('chefFFFF6666', { email: 'lazoneclient@gmail.com', pushTokens: ['tel-chef'] });
+  pushes.length = 0;
+  await reportBy(VIEW);
+  await reportBy(GUEST);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].data.kind, 'report');
+  await reportBy(GUEST, { reason: 'minor' });
+  await reportBy(VIEW, { reason: 'minor' });
+  assert.equal(pushes.length, 3);
+  assert.match(pushes[2].title, /mineur/);
+  assert.match(pushes[2].body, /4 signalements/);
+});
+
+// ── sanctions et contestation ──
+const BOSS = 'chefFFFF6666';
+test('interdit de live : durée choisie, live arrêté, personne prévenue, historique, levée', async () => {
+  await member(BOSS, { email: 'lazoneclient@gmail.com' });
+  await start();
+  assert.equal(await code(call('adminAction', VIEW, { action: 'liveBlock', uid: HOST, hours: 24 })), 'permission-denied');
+  await call('adminAction', BOSS, { action: 'liveBlock', uid: HOST, hours: 168, text: 'Arnaque' }, ADMIN);
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).exists, false);
+  const until = (await db.doc(`sanctions/${HOST}`).get()).data().liveBlockedUntil.toMillis();
+  assert.ok(Math.abs(until - Date.now() - 168 * 3_600_000) < 10_000);
+  assert.equal(await code(call('livekitToken', HOST, { room: ROOM })), 'permission-denied');
+  assert.equal((await db.collection(`users/${HOST}/notices`).get()).size, 1);
+  await call('adminAction', BOSS, { action: 'liveUnblock', uid: HOST }, ADMIN);
+  assert.equal(await code(call('livekitToken', HOST, { room: ROOM })), 'ok');
+  const h = (await db.collection(`sanctions/${HOST}/history`).orderBy('at').get()).docs.map((d) => d.data().kind);
+  assert.deepEqual(h, ['live', 'lift']);
+});
+test('contestation : une seule par sanction, réponse de l’administration, sanction levée', async () => {
+  await member(BOSS, { email: 'lazoneclient@gmail.com' });
+  await call('adminAction', BOSS, { action: 'liveBlock', uid: HOST, hours: 24, text: 'Erreur' }, ADMIN);
+  const id = (await db.collection(`sanctions/${HOST}/history`).get()).docs[0].id;
+  assert.equal(await code(call('appealSanction', null, { id, text: 'Ce n’était pas moi' })), 'unauthenticated');
+  assert.equal(await code(call('appealSanction', VIEW, { id, text: 'Ce n’était pas moi' })), 'not-found');
+  assert.equal(await code(call('appealSanction', HOST, { id, text: 'non' })), 'invalid-argument');
+  assert.equal(await code(call('appealSanction', HOST, { id, text: 'Ce n’était pas moi' })), 'ok');
+  assert.equal(await code(call('appealSanction', HOST, { id, text: 'Ce n’était pas moi' })), 'already-exists');
+  const ask = (await db.collection('support').get()).docs.map((d) => d.data());
+  assert.deepEqual(ask.map((x) => [x.topic, x.sanctionId]), [['appeal', id]]);
+  await call('adminAction', BOSS, { action: 'appeal', uid: HOST, sanctionId: id, accept: true, text: 'Tu avais raison' }, ADMIN);
+  assert.equal((await db.doc(`sanctions/${HOST}`).get()).data().liveBlockedUntil, undefined);
+  assert.equal((await db.doc(`sanctions/${HOST}/history/${id}`).get()).data().appeal.status, 'accepted');
+  assert.equal(await code(call('adminAction', BOSS, { action: 'appeal', uid: HOST, sanctionId: id, accept: false }, ADMIN)), 'failed-precondition');
+});
+test('contenu retiré : la personne sait pourquoi', async () => {
+  await member(BOSS, { email: 'lazoneclient@gmail.com' });
+  await db.doc('posts/p1').set({ uid: VIEW });
+  await call('adminAction', BOSS, { action: 'deletePost', postId: 'p1', text: 'Nudité' }, ADMIN);
+  assert.equal((await db.doc('posts/p1').get()).exists, false);
+  assert.match((await db.collection(`sanctions/${VIEW}/history`).get()).docs[0].data().reason, /Nudité/);
+});
+
 // ── erreurs ──
 test('erreurs : regroupées, nettoyées, limitées', async () => {
   for (let i = 0; i < 3; i++) await call('clientError', VIEW, { where: 'vidéo', message: `Echec ${i} pour awa@test.fr`, stack: 'x', platform: 'ios', version: '2' });

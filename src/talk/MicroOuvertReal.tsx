@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
+import { openCommentsMenu } from '../live/commentsMenu';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -230,6 +231,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
       ? [
           { emoji: '🙋', title: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, action: () => setSheet('places') },
           { emoji: '✋', title: 'Demandes de montée', sub: 'Spectateurs qui veulent une place', badge: stage.requests.length, action: () => setSheet('rise') },
+          { emoji: '💬', title: 'Commentaires', sub: 'Choisir qui peut écrire pendant le live', action: () => room && void openCommentsMenu(room, toast.show) },
           { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList },
           { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
           { emoji: '⏹', title: 'Terminer le live', sub: 'Fermer le Micro Ouvert pour tout le monde', action: onClose, danger: true },

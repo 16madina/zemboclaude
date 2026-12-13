@@ -66,4 +66,27 @@ function cleanError(text, max) {
     .slice(0, max);
 }
 
-module.exports = { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError };
+/**
+ * Anti-spam du chat d'un live, en un seul passage. `d` : ce qu'on sait déjà de la personne ; `key` : son message simplifié
+ * (« ~ » devant : des émojis) ; `free` : l'hôte, libre de se répéter.
+ * - 12 messages en 20 secondes au plus ;
+ * - le même message : 2 fois par minute (6 pour des émojis ou un mot très court) ;
+ * - au 4e message refusé en 10 minutes : sourdine (`lock`).
+ */
+function chatGuard(d, key, now, free = false) {
+  const fresh = d.since && now - d.since < 20_000;
+  const n = (fresh ? d.n || 0 : 0) + 1;
+  const last = (Array.isArray(d.last) ? d.last : []).filter((x) => now - x.t < 60_000).slice(-11);
+  const same = last.filter((x) => x.k === key).length;
+  const ok = n <= 12 && (free || same < (key.length >= 4 && key[0] !== '~' ? 2 : 6));
+  const badFresh = d.badSince && now - d.badSince < 600_000;
+  const bad = (badFresh ? d.bad || 0 : 0) + (ok ? 0 : 1);
+  const lock = !ok && !free && bad >= 4;
+  return {
+    ok,
+    lock,
+    next: { n, since: fresh ? d.since : now, last: [...last, { k: key.slice(0, 80), t: now }], bad: lock ? 0 : bad, badSince: bad && !lock ? (badFresh ? d.badSince : now) : 0 },
+  };
+}
+
+module.exports = { chatGuard, LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError };

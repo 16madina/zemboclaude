@@ -8,6 +8,7 @@ import { auth } from '../lib/firebase';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
 import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
+import { openCommentsMenu } from '../live/commentsMenu';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { GIFTS } from '../lib/features';
 import { CameraFeed, useLiveMedia } from '../live/media';
@@ -309,7 +310,7 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           onPress={() =>
             showMenu('Karaoké Live', [
               { label: '↗️ Partager le live', onPress: () => setShareOpen(true) },
-              ...(isHost ? [] : [{ label: '🚩 Signaler le live', onPress: () => safety.report({ type: 'live', ref: room ?? 'karaoke', uid: hostUid, pseudo: hostName }) }]),
+              ...(isHost ? (room ? [{ label: '💬 Qui peut commenter', onPress: () => setTimeout(() => void openCommentsMenu(room), 350) }] : []) : [{ label: '🚩 Signaler le live', onPress: () => safety.report({ type: 'live', ref: room ?? 'karaoke', uid: hostUid, pseudo: hostName }) }]),
             ])
           }
           hitSlop={8}

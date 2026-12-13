@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
 import { useMessageMenu, useSafety } from '../lib/safety';
+import { useGone } from '../live/hostTools';
 import { useSfx } from './sfx';
 import { padBottom, useKeyboardOpen } from '../lib/keyboard';
 import { GIFTS as GIFTS_ON } from '../lib/features';
@@ -553,8 +554,9 @@ function Game({
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => {
       recap.current.messages += 1;
-      chat.push(m.pseudo, m.text, false, m.uid);
+      chat.push(m.pseudo, m.text, false, m.uid, m.id);
     },
+    onGone: (ids) => chat.drop(ids),
   });
   // le bilan du live (pour l'hôte, quand il le termine)
   const recap = useLiveRecap(!!liveRoom, onAir.viewers, stage);
@@ -1211,12 +1213,13 @@ function Game({
 
   // les vrais commentaires du live (chez un spectateur)
   const feed = useLiveChatFeed(follower ? follow!.room : null, 20);
+  useGone(feed, (ids) => chat.drop(ids));
   const seenMsgs = useRef(new Set<string>());
   useEffect(() => {
     for (const m of feed) {
       if (seenMsgs.current.has(m.id)) continue;
       seenMsgs.current.add(m.id);
-      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid);
+      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid, m.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feed]);

@@ -23,12 +23,13 @@ import { arrayRemove, arrayUnion, collection, doc, limit, onSnapshot, orderBy, q
 import { colors, goldGradient } from '../theme';
 import { db } from '../lib/firebase';
 import { scan } from '../lib/moderation';
+import { SANCTION, dateHour, useSanctions } from '../lib/sanctions';
 import { adminAction, getOverview, getUsers, sendPush, stopLive, type AdminActionInput, type AdminUser, type Overview } from '../lib/admin';
 
 // Administration Zembo : chiffres, signalements, comptes, messages à tout le monde.
 
-type Tab = 'home' | 'push' | 'reports' | 'support' | 'users' | 'messages' | 'filter' | 'errors';
-const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+export type AdminTab = 'home' | 'push' | 'reports' | 'support' | 'users' | 'messages' | 'filter' | 'errors';
+const TABS: { id: AdminTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Vue d’ensemble', icon: 'stats-chart' },
   { id: 'push', label: 'Notifications', icon: 'notifications' },
   { id: 'reports', label: 'Signalements', icon: 'flag' },
@@ -98,10 +99,18 @@ async function run(input: AdminActionInput, done: string) {
   }
 }
 
-export function AdminScreen({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Combien de temps l'hôte ne peut plus lancer de live */
+const DURATIONS: { hours: number; label: string }[] = [
+  { hours: 1, label: '1 heure' },
+  { hours: 24, label: '24 heures' },
+  { hours: 24 * 7, label: '7 jours' },
+  { hours: 24 * 30, label: '30 jours' },
+];
+
+export function AdminScreen({ open, start = 'home', onClose }: { open: boolean; start?: AdminTab; onClose: () => void }) {
   return (
     <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{open && <Body onClose={onClose} />}</SafeAreaProvider>
+      <SafeAreaProvider>{open && <Body start={start} onClose={onClose} />}</SafeAreaProvider>
     </Modal>
   );
 }
@@ -109,11 +118,12 @@ export function AdminScreen({ open, onClose }: { open: boolean; onClose: () => v
 type Sheet = { title: string; items: { label: string; danger?: boolean; onPress: () => void }[] } | null;
 type Compose = { title: string; sub?: string; withTitle?: boolean; placeholder: string; send: (title: string, text: string) => Promise<boolean> } | null;
 
-function Body({ onClose }: { onClose: () => void }) {
+function Body({ start, onClose }: { start: AdminTab; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<AdminTab>(start);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [compose, setCompose] = useState<Compose>(null);
+  const [historyOf, setHistoryOf] = useState<{ uid: string; who: string } | null>(null);
 
   // actions sur un compte (depuis les signalements ou la liste des utilisateurs)
   const userActions = useCallback((u: { uid: string; pseudo: string; disabled?: boolean }) => {
@@ -121,6 +131,7 @@ function Body({ onClose }: { onClose: () => void }) {
     setSheet({
       title: who,
       items: [
+        { label: '📋 Historique des sanctions', onPress: () => setHistoryOf({ uid: u.uid, who }) },
         {
           label: '⚠️ Envoyer un avertissement',
           onPress: () =>
@@ -151,6 +162,25 @@ function Body({ onClose }: { onClose: () => void }) {
               send: (title, text) => run({ action: 'push', uid: u.uid, title, text }, `Notification envoyée à ${who}.`),
             }),
         },
+        {
+          label: '🚫 Interdire de live…',
+          danger: true,
+          onPress: () =>
+            setSheet({
+              title: `Interdire ${who} de live pendant…`,
+              items: DURATIONS.map((d) => ({
+                label: d.label,
+                onPress: () =>
+                  setCompose({
+                    title: `${who} : pas de live pendant ${d.label}`,
+                    sub: 'Son live en cours s’arrête. La personne voit la durée et le motif, et peut contester.',
+                    placeholder: 'Motif, ex. : Arnaque pendant le live',
+                    send: (_t, text) => run({ action: 'liveBlock', uid: u.uid, hours: d.hours, text }, `${who} ne peut plus lancer de live pendant ${d.label}.`),
+                  }),
+              })),
+            }),
+        },
+        { label: '🟢 Autoriser de nouveau les lives', onPress: () => void run({ action: 'liveUnblock', uid: u.uid }, `${who} peut de nouveau lancer des lives.`) },
         u.disabled
           ? { label: '✅ Réactiver le compte', onPress: () => void run({ action: 'unban', uid: u.uid }, `${who} peut de nouveau se connecter.`) }
           : {
@@ -200,6 +230,7 @@ function Body({ onClose }: { onClose: () => void }) {
         {tab === 'errors' && <Errors />}
       </View>
 
+      <HistorySheet of={historyOf} onClose={() => setHistoryOf(null)} />
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
       <ComposeSheet compose={compose} onClose={() => setCompose(null)} />
     </View>
@@ -298,7 +329,8 @@ function Reports({ onUser, setSheet }: { onUser: (u: { uid: string; pseudo: stri
       .catch(() => {});
   }, [items, pseudos]);
 
-  const shown = (items ?? []).filter((r) => (showDone ? r.status !== 'open' : r.status === 'open'));
+  // « Mineur en danger » passe devant tout le reste
+  const shown = (items ?? []).filter((r) => (showDone ? r.status !== 'open' : r.status === 'open')).sort((a, b) => Number(b.reason === 'minor') - Number(a.reason === 'minor'));
   // nombre de signalements par compte : pour repérer les récidivistes
   const perTarget = useMemo(() => {
     const m: Record<string, number> = {};
@@ -308,21 +340,31 @@ function Reports({ onUser, setSheet }: { onUser: (u: { uid: string; pseudo: stri
 
   const act = (r: Report) => {
     const who = pseudos[r.targetUid] || '';
+    // le motif envoyé à la personne, sans l'émoji
+    const why = (REASON[r.reason] ?? '').replace(/^\S+\s/, '').replace(/ \(.*\)$/, '');
     const list: { label: string; danger?: boolean; onPress: () => void }[] = [];
     if (r.type === 'post' && r.ref && !r.ref.startsWith('demo'))
-      list.push({ label: '🗑 Supprimer la publication', danger: true, onPress: () => void run({ action: 'deletePost', postId: r.ref }, 'Publication supprimée.') });
+      list.push({ label: '🗑 Supprimer la publication', danger: true, onPress: () => void run({ action: 'deletePost', postId: r.ref, text: why }, 'Publication supprimée.') });
     if (r.type === 'comment' && r.ref.includes('/')) {
       const [postId, cid] = r.ref.split('/');
-      list.push({ label: '🗑 Supprimer le commentaire', danger: true, onPress: () => void run({ action: 'deleteComment', postId, cid }, 'Commentaire supprimé.') });
+      list.push({ label: '🗑 Supprimer le commentaire', danger: true, onPress: () => void run({ action: 'deleteComment', postId, cid, text: why }, 'Commentaire supprimé.') });
     }
     if (r.type === 'live' && r.ref && !r.ref.startsWith('demo'))
       list.push({
-        label: '⏹ Arrêter le live',
+        label: '⏹ Arrêter le live…',
         danger: true,
         onPress: () =>
-          stopLive(r.ref, 'Arrêté après un signalement')
-            .then(() => Alert.alert('Live arrêté', 'Le live a été arrêté pour tout le monde.'))
-            .catch(() => Alert.alert('Impossible', 'Le live est peut-être déjà terminé.')),
+          setSheet({
+            title: 'Arrêter ce live, et pas de nouveau live pendant…',
+            items: DURATIONS.map((d) => ({
+              label: d.label,
+              danger: true,
+              onPress: () =>
+                void stopLive(r.ref, why || 'Signalement', d.hours)
+                  .then(() => Alert.alert('Live arrêté', `Le live est arrêté pour tout le monde. L’hôte ne peut pas en relancer un pendant ${d.label}.`))
+                  .catch(() => Alert.alert('Impossible', 'Réessaie dans un instant.')),
+            })),
+          }),
       });
     if (r.targetUid) list.push({ label: `👤 Agir sur ${who ? `@${who}` : 'le compte'}…`, onPress: () => setTimeout(() => onUser({ uid: r.targetUid, pseudo: who }), 350) });
     if (r.status === 'open') list.push({ label: '✓ Classer (traité)', onPress: () => void run({ action: 'resolve', reportId: r.id }, 'Signalement classé.') });
@@ -345,7 +387,7 @@ function Reports({ onUser, setSheet }: { onUser: (u: { uid: string; pseudo: stri
       }
       ListEmptyComponent={<Text style={styles.empty}>{showDone ? 'Aucun signalement traité.' : 'Aucun signalement à traiter 🎉'}</Text>}
       renderItem={({ item: r }) => (
-        <Pressable onPress={() => act(r)} style={styles.report}>
+        <Pressable onPress={() => act(r)} style={[styles.report, r.reason === 'minor' && r.status === 'open' && styles.urgent]}>
           <View style={styles.rowBetween}>
             <Text style={styles.reportReason}>{REASON[r.reason] ?? r.reason}</Text>
             <Text style={styles.reportDate}>{date(r.createdAt)}</Text>
@@ -782,11 +824,12 @@ const TOPIC: Record<string, string> = {
   account: '👤 Compte',
   safety: '🛡 Sécurité',
   privacy: '🔒 Données personnelles',
+  appeal: '⚖️ Contestation',
   delete: '🗑 Suppression de compte',
   idea: '💡 Suggestion',
   other: '💬 Autre',
 };
-type SupportMsg = { id: string; uid: string; pseudo: string; email: string; topic: string; text: string; platform: string; source: string; status: string; createdAt: number };
+type SupportMsg = { id: string; uid: string; pseudo: string; email: string; topic: string; text: string; platform: string; source: string; status: string; createdAt: number; /** la décision contestée depuis l'app */ sanctionId: string; sanctionText: string };
 
 function Support({
   onUser,
@@ -818,6 +861,8 @@ function Support({
                 source: String(x.source ?? 'app'),
                 status: String(x.status ?? 'open'),
                 createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toMillis() : 0,
+                sanctionId: String(x.sanctionId ?? ''),
+                sanctionText: String(x.sanctionText ?? ''),
               };
             }),
           ),
@@ -845,6 +890,32 @@ function Support({
           },
         },
       ]);
+    if (m.sanctionId) {
+      const answer = (accept: boolean) => () =>
+        setCompose({
+          title: accept ? `Lever la sanction de ${who}` : `Maintenir la sanction de ${who}`,
+          sub: accept ? 'La sanction est retirée tout de suite. La personne reçoit ta réponse.' : 'La sanction reste. La personne reçoit ta réponse.',
+          placeholder: 'Ta réponse, ex. : Nous avons revu le live…',
+          send: async (_t, text) => {
+            const ok = await run({ action: 'appeal', uid: m.uid, sanctionId: m.sanctionId, accept, text }, accept ? 'La sanction est levée.' : 'La sanction est maintenue.');
+            if (ok) await mark(m, 'answered');
+            return ok;
+          },
+        });
+      setSheet({
+        title: `⚖️ Contestation · ${who}`,
+        items: [
+          ...(m.status === 'open'
+            ? [
+                { label: '✅ Accepter : lever la sanction', onPress: answer(true) },
+                { label: '✋ Maintenir la sanction', danger: true, onPress: answer(false) },
+              ]
+            : []),
+          { label: `👤 Agir sur ${who}…`, onPress: () => onUser({ uid: m.uid, pseudo: m.pseudo }) },
+        ],
+      });
+      return;
+    }
     if (web) {
       setSheet({
         title: `${TOPIC[m.topic] ?? m.topic} · ${m.email}`,
@@ -909,6 +980,7 @@ function Support({
             @{m.pseudo || '—'}
             {m.email ? ` · ${m.email}` : ''}
           </Text>
+          {!!m.sanctionText && <Text style={styles.details}>Décision contestée : {m.sanctionText}</Text>}
           <Text style={[styles.quote, { fontStyle: 'normal' }]}>{m.text}</Text>
           {m.source === 'web' && m.topic === 'delete' && !m.uid && <Text style={[styles.details, { color: '#F7A49B' }]}>Aucun compte avec ce pseudo.</Text>}
           <Text style={styles.details}>
@@ -1010,6 +1082,48 @@ function Filter() {
 }
 
 // ── petites fenêtres ──
+/** Toutes les décisions prises sur un compte, et ses contestations */
+function HistorySheet({ of, onClose }: { of: { uid: string; who: string } | null; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={!!of} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.fill} onPress={onClose} />
+      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12, maxHeight: '75%' }]}>
+        <View style={styles.grabber} />
+        <Text style={styles.sheetTitle}>Historique de {of?.who}</Text>
+        {!!of && <History key={of.uid} uid={of.uid} />}
+      </View>
+    </Modal>
+  );
+}
+function History({ uid }: { uid: string }) {
+  const list = useSanctions(uid);
+  if (!list) return <ActivityIndicator color={colors.gold} style={{ margin: 30 }} />;
+  if (!list.length) return <Text style={styles.empty}>Aucune sanction sur ce compte.</Text>;
+  return (
+    <ScrollView contentContainerStyle={{ gap: 10, paddingVertical: 10 }}>
+      {list.map((s) => (
+        <View key={s.id} style={styles.report}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.reportReason}>
+              {SANCTION[s.kind].emoji} {SANCTION[s.kind].label}
+            </Text>
+            <Text style={styles.reportDate}>{dateHour(s.at)}</Text>
+          </View>
+          {!!s.reason && <Text style={styles.details}>{s.reason}</Text>}
+          {!!s.until && <Text style={styles.details}>Jusqu’au {dateHour(s.until)}</Text>}
+          {s.auto && <Text style={styles.details}>Filtre automatique</Text>}
+          {!!s.appeal && (
+            <Text style={styles.quote}>
+              ⚖️ « {s.appeal.text} » · {s.appeal.status === 'open' ? 'à examiner' : s.appeal.status === 'accepted' ? 'acceptée' : 'maintenue'}
+            </Text>
+          )}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
 function ActionSheet({ sheet, onClose }: { sheet: Sheet; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   return (
@@ -1129,6 +1243,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(240,113,103,0.25)',
     marginBottom: 10,
   },
+  urgent: { borderColor: '#F07167', borderWidth: 2, backgroundColor: 'rgba(240,113,103,0.12)' },
   reportReason: { color: colors.text, fontSize: 14.5, fontWeight: '900' },
   reportDate: { color: colors.textFaint, fontSize: 12 },
   reportType: { color: colors.goldLight, fontSize: 12.5, fontWeight: '700', marginTop: 4 },

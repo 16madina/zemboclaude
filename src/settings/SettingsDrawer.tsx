@@ -32,6 +32,7 @@ export function SettingsDrawer({
   blockedCount,
   onEditProfile,
   onBlocked,
+  onStatus,
   onHelp,
   onAdmin,
   onSignOut,
@@ -43,6 +44,8 @@ export function SettingsDrawer({
   blockedCount: number;
   onEditProfile: () => void;
   onBlocked: () => void;
+  /** statut du compte : décisions de la modération, contestation */
+  onStatus: () => void;
   onHelp: () => void;
   onAdmin: () => void;
   onSignOut: () => void;
@@ -106,6 +109,7 @@ export function SettingsDrawer({
           <Section title="Compte">
             <Row icon="person-circle-outline" label="Modifier mon profil" onPress={go(onEditProfile)} />
             <Row icon="ban-outline" label={`Comptes bloqués${blockedCount ? ` (${blockedCount})` : ''}`} onPress={go(onBlocked)} />
+            <Row icon="shield-outline" label="Statut de mon compte" sub="Décisions de la modération et contestation" onPress={go(onStatus)} />
             {admin && <Row icon="shield-checkmark" label="Administration" gold onPress={go(onAdmin)} />}
           </Section>
 

@@ -8,11 +8,14 @@ type Shared = {
   scan: (text: string) => { text: string; hits: number };
   badName: (name: string) => boolean;
   setExtraWords: (words: string[]) => void;
+  dropLinks: (text: string) => { text: string; links: number };
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const shared = require('../../functions/moderation') as Shared;
 
 export const scan = shared.scan;
+/** Un commentaire de live contient-il un lien (hors site Zembo) ? */
+export const hasLink = (text: string) => shared.dropLinks(text).links > 0;
 /** Pseudo, prénom ou nom inapproprié ? */
 export const badName = shared.badName;
 

@@ -117,7 +117,7 @@ export function authError(e: unknown): string {
     case 'auth/user-not-found':
       return 'Email ou mot de passe incorrect.';
     case 'auth/user-disabled':
-      return 'Ce compte a été suspendu par la modération Zembo.';
+      return 'Ce compte a été suspendu par la modération Zembo. Tu peux contester sur zembo-claude.web.app/support.';
     case 'auth/too-many-requests':
       return 'Trop de tentatives. Réessaie dans quelques minutes.';
     case 'auth/network-request-failed':

@@ -13,9 +13,9 @@ export const isAdmin = () => {
 const functions = getFunctions(app, 'europe-west1');
 const call = <I, O>(name: string) => httpsCallable<I, O>(functions, name);
 
-/** Arrête un live pour tout le monde */
-export async function stopLive(room: string, reason: string) {
-  await call<{ room: string; reason: string }, { ok: boolean }>('adminStopLive')({ room, reason });
+/** Arrête un live pour tout le monde ; `hours` : l'hôte ne peut pas en relancer un pendant ce temps */
+export async function stopLive(room: string, reason: string, hours: number) {
+  await call<{ room: string; reason: string; hours: number }, { ok: boolean }>('adminStopLive')({ room, reason, hours });
 }
 
 export type Overview = {
@@ -58,8 +58,11 @@ export type AdminActionInput =
   | { action: 'ban'; uid: string; text?: string }
   | { action: 'unban'; uid: string }
   | { action: 'deleteAccount'; uid: string; email: string }
-  | { action: 'deletePost'; postId: string }
-  | { action: 'deleteComment'; postId: string; cid: string }
+  | { action: 'liveBlock'; uid: string; hours: number; text?: string }
+  | { action: 'liveUnblock'; uid: string; text?: string }
+  | { action: 'appeal'; uid: string; sanctionId: string; accept: boolean; text?: string }
+  | { action: 'deletePost'; postId: string; text?: string }
+  | { action: 'deleteComment'; postId: string; cid: string; text?: string }
   | { action: 'resolve'; reportId: string; decision?: string };
 
 /** Notification push : renvoie combien de personnes (et de téléphones) l'ont reçue */

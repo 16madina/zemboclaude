@@ -40,6 +40,8 @@ import { forgetSeat, lastSeat } from './src/games/presence';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
 import { usePush, type PushData } from './src/lib/push';
+import { isAdmin } from './src/lib/admin';
+import { AdminScreen, type AdminTab } from './src/admin/AdminScreen';
 import { InAppBanner } from './src/components/InAppBanner';
 import { useEnsurePublicIdentity } from './src/lib/profiles';
 import { UserProfile, type ProfileTarget } from './src/post/UserProfile';
@@ -163,6 +165,7 @@ function Main() {
   }, [user?.uid]);
   const [publish, setPublish] = useState<MediaKind | null>(null);
 
+  const [adminAt, setAdminAt] = useState<AdminTab | null>(null);
   // notifications push : on range l'adresse du téléphone, et une alerte touchée ouvre le bon onglet
   const openPush = useCallback((d: PushData) => {
     // nouvel ami : son profil (pour l'ajouter en retour)
@@ -184,6 +187,8 @@ function Main() {
       setTab('inbox');
       setChatToOpen({ uid: d.from, pseudo: d.pseudo, n: Date.now() });
     }
+    // l'administration : un signalement ou un message d'aide
+    else if ((d.kind === 'report' || d.kind === 'support') && isAdmin()) setAdminAt(d.kind === 'report' ? 'reports' : 'support');
     else if (d.kind === 'meet') {
       setWorldGoTo({ tab: d.tab === 'messages' ? 'messages' : 'hellos', n: Date.now() });
       setWorldOpen(true);
@@ -355,6 +360,7 @@ function Main() {
           setHomeTop((n) => n + 1);
         }}
       />
+      <AdminScreen open={!!adminAt} start={adminAt ?? 'home'} onClose={() => setAdminAt(null)} />
       {/* bandeau Zembo des notifications, quand l'app est ouverte */}
       {!splash && <InAppBanner onOpen={openPush} />}
       {splash && <SplashVideo onDone={endSplash} />}

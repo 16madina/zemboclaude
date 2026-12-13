@@ -44,16 +44,18 @@ export const faceOf = (name: string, size = 120): string | number => {
 };
 
 // ── Chat en direct ──
-export type LiveMsg = { id: number | string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string; /** le commentaire auquel la personne répond */ reply?: { user: string; text: string } };
+export type LiveMsg = { id: number | string; /** son identifiant dans la base (copie locale d'un jeu) */ did?: string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string; /** le commentaire auquel la personne répond */ reply?: { user: string; text: string } };
 
 export function useLiveChat(initial: [string, string][], auto: [string, string][], every = 3200) {
   const seq = useRef(100);
   const [msgs, setMsgs] = useState<LiveMsg[]>(() => initial.map(([user, text], i) => ({ id: i + 1, user, text, tint: TINTS[(i + 1) % TINTS.length] })));
-  const push = (user: string, text: string, me = false, uid?: string) => {
+  const push = (user: string, text: string, me = false, uid?: string, did?: string) => {
     seq.current += 1;
     const id = seq.current;
-    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me, uid }]);
+    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me, uid, did }]);
   };
+  /** commentaires effacés par l'hôte */
+  const drop = (ids: string[]) => setMsgs((m) => m.filter((x) => !x.did || !ids.includes(x.did)));
   useEffect(() => {
     if (!auto.length) return; // live réel : pas de commentaires simulés
     let last = -1;
@@ -66,7 +68,7 @@ export function useLiveChat(initial: [string, string][], auto: [string, string][
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { msgs, push };
+  return { msgs, push, drop };
 }
 
 export function LiveChat({

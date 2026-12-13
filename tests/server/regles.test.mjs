@@ -138,6 +138,42 @@ test('likes et partages : les miens seulement, ils ne font que monter, sans abus
   assert.equal(await code(getDocs(query(collection(phone(VIEW), 'liveSessions'), where('uid', '==', HOST), orderBy('startedAt', 'desc'), limit(1)))), NO);
 });
 
+test('hôte : supprimer un commentaire, mettre en sourdine, fermer les commentaires', async () => {
+  await go();
+  await member('autreEEE5555');
+  const msg = await chat(VIEW);
+  const at = (uid) => doc(phone(uid), 'onAir', ROOM, 'chat', msg.id);
+  assert.equal(await code(deleteDoc(at('autreEEE5555'))), NO);
+  assert.equal(await code(deleteDoc(at(HOST))), 'ok');
+  const quiet = (by, uid, mins, more = {}) => setDoc(doc(phone(by), 'lives', ROOM, 'silenced', uid), { pseudo: 'x', until: Timestamp.fromMillis(Date.now() + mins * 60_000).toDate(), createdAt: serverTimestamp(), ...more });
+  assert.equal(await code(quiet(VIEW, 'autreEEE5555', 5)), NO);
+  assert.equal(await code(quiet(HOST, HOST, 5)), NO);
+  assert.equal(await code(quiet(HOST, VIEW, 5)), 'ok');
+  assert.equal(await code(chat(VIEW)), NO);
+  assert.equal(await code(chat('autreEEE5555')), 'ok');
+  assert.equal(await code(deleteDoc(doc(phone(VIEW), 'lives', ROOM, 'silenced', VIEW))), NO);
+  assert.equal(await code(getDoc(doc(phone(VIEW), 'lives', ROOM, 'silenced', VIEW))), 'ok');
+  // la durée est passée, ou l'hôte lui rend la parole
+  await db.doc(`lives/${ROOM}/silenced/${VIEW}`).update({ until: Timestamp.fromMillis(Date.now() - 1000) });
+  assert.equal(await code(chat(VIEW)), 'ok');
+  assert.equal(await code(quiet(HOST, VIEW, 600)), 'ok');
+  assert.equal(await code(deleteDoc(doc(phone(HOST), 'lives', ROOM, 'silenced', VIEW))), 'ok');
+  assert.equal(await code(chat(VIEW)), 'ok');
+  // commentaires fermés pendant le live
+  assert.equal(await code(updateDoc(doc(phone(HOST), 'onAir', ROOM), { comments: 'none' })), 'ok');
+  assert.equal(await code(chat(VIEW)), NO);
+  assert.equal(await code(chat(HOST)), 'ok');
+});
+
+test('historique des sanctions : lu par la personne, écrit par le serveur seulement', async () => {
+  await db.doc(`sanctions/${VIEW}/history/a`).set({ kind: 'warn', reason: 'x' });
+  const at = (uid) => doc(phone(uid), 'sanctions', VIEW, 'history', 'a');
+  assert.equal(await code(getDoc(at(VIEW))), 'ok');
+  assert.equal(await code(getDoc(at(HOST))), NO);
+  assert.equal(await code(updateDoc(at(VIEW), { reason: '' })), NO);
+  assert.equal(await code(deleteDoc(at(VIEW))), NO);
+});
+
 test('données du serveur : aucun téléphone ne peut les écrire', async () => {
   const p = phone(HOST);
   for (const path of [`sanctions/${HOST}`, 'feeds/lives', `liveMeta/${ROOM}`, 'clientErrors/a', `rate/${HOST}_livekit`, 'liveSessions/faux']) {

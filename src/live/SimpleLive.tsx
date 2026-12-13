@@ -9,7 +9,7 @@ import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { Avatar } from '../lib/profiles';
-import { useMessageMenu, useSafety } from '../lib/safety';
+import { silenceRow, useMessageMenu, useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 import { AwayBadge } from '../games/presence';
 import { FILTERS } from '../post/edit';
@@ -46,6 +46,8 @@ import {
 } from './guestAsk';
 import { useHostCalls, useMyCall } from './calls';
 import { CallSheet } from './CallSheet';
+import { openCommentsMenu } from './commentsMenu';
+import { useSilenced } from './hostTools';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
 import { LivePrepare, type LiveConfig } from './LivePrepare';
@@ -335,6 +337,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   // ── commentaires ──
   const feed = useLiveChatFeed(room, 30);
   const msgMenu = useMessageMenu(room, isHost);
+  const silenced = useSilenced(room, isHost);
   const access = useChatAccess(air ?? start, isHost);
   const msgs: LiveMsg[] = useMemo(
     () =>
@@ -700,6 +703,18 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       : { emoji: '🔇', title: 'Couper son son', sub: `Seulement dans ton live : ${duoName} garde son micro dans le sien`, action: () => duoDo('hush', true), danger: false },
     { emoji: '⏹', title: 'Arrêter le live à deux', sub: 'Vos deux lives continuent séparément', action: stopDuo, danger: true },
   ];
+  /** l'hôte : les commentaires de la personne touchée */
+  const chatRows = (p: LivePerson) => {
+    const until = silenced.get(p.uid) ?? 0;
+    const said = p.said;
+    return [
+      ...(said && room ? [{ emoji: '🗑', title: 'Supprimer ce commentaire', sub: 'Il disparaît chez tout le monde', action: () => safety.eraseMessage(room, said.id) }] : []),
+      {
+        ...silenceRow(until),
+        action: () => room && safety.hush(room, p.uid, p.name, until),
+      },
+    ];
+  };
   /** l'hôte touche quelqu'un du public */
   const outsideRows = (p: LivePerson) => {
     const waits = stage.requests.some((r) => r.uid === p.uid);
@@ -1157,6 +1172,11 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
         )}
         {!!picked &&
           isHost &&
+          !!room &&
+          picked.uid !== duo?.uid &&
+          chatRows(picked).map((it) => <OptionRow key={it.title} emoji={it.emoji} title={it.title} sub={it.sub} onPress={() => (close(), setTimeout(it.action, 240))} />)}
+        {!!picked &&
+          isHost &&
           (!stage.stage.includes(picked.uid) && picked.uid !== duo?.uid
             ? outsideRows(picked)
             : duo
@@ -1251,6 +1271,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
         )}
         {(isHost
           ? [
+              { emoji: '💬', title: 'Commentaires', sub: 'Choisir qui peut écrire pendant le live', action: () => !alone() && room && void openCommentsMenu(room, toast.show), danger: false },
               { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList, danger: false },
               { emoji: '⏹', title: 'Terminer le live', sub: 'Il s’arrête pour tout le monde', action: askClose, danger: true },
             ]

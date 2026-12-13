@@ -144,4 +144,25 @@ function badName(name) {
   return forms(joined).some((f) => INSIDE_N.some((r) => f.includes(r)));
 }
 
-module.exports = { scan, badName, setExtraWords };
+// Liens dans les commentaires d'un live : la porte d'entrée des arnaques. Le site de Zembo reste permis.
+const LINK = /(?:https?:\/\/|www\.)\S+|\b(?:t|wa|fb)\.me\/\S+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|net|org|fr|xyz|shop|site|online|click|link|biz|ru|gg|ly)\b(?:\/\S*)?/gi;
+const OURS = /^(?:https?:\/\/)?(?:www\.)?zembo-claude\.web\.app(?:[/?#]|$)/i;
+/**
+ * Retire les liens d'un commentaire.
+ * @param {string} text
+ * @returns {{ text: string, links: number }}
+ */
+function dropLinks(text) {
+  let links = 0;
+  const out = String(text ?? '').replace(LINK, (l) => {
+    if (OURS.test(l)) return l;
+    links += 1;
+    return '[lien retiré]';
+  });
+  return { text: out, links };
+}
+
+/** Deux messages « pareils » : sans majuscules, accents, ponctuation ni lettres répétées ; « ~ » devant : seulement des émojis */
+const sameKey = (text) => squeeze1(norm(text).replace(/[^\p{L}\p{N}]+/gu, '')) || `~${String(text ?? '').trim()}`;
+
+module.exports = { scan, badName, setExtraWords, dropLinks, sameKey };

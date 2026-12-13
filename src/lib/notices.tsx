@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,6 +8,7 @@ import { colors, goldGradient } from '../theme';
 import { db } from './firebase';
 import { useSession } from './session';
 import { watchExtraWords } from './moderation';
+import { APPEAL_SITE } from './sanctions';
 
 // Ce que l'administration Zembo envoie aux membres :
 // - users/{moi}/notices : avertissements et messages personnels (affichés jusqu'à « J'ai compris ») ;
@@ -28,7 +29,10 @@ export function NoticeGate() {
   useEffect(() => {
     if (!banned) return;
     void signOut();
-    Alert.alert('Compte suspendu', 'Ton compte Zembo a été suspendu par la modération, car il ne respecte pas les règles de la communauté.');
+    Alert.alert('Compte suspendu', 'Ton compte Zembo a été suspendu par la modération, car il ne respecte pas les règles de la communauté. Si tu penses que c’est une erreur, tu peux contester.', [
+      { text: 'Fermer', style: 'cancel' },
+      { text: 'Contester', onPress: () => void Linking.openURL(APPEAL_SITE).catch(() => {}) },
+    ]);
   }, [banned, signOut]);
 
   // mots ajoutés au filtre d'insultes par l'administration

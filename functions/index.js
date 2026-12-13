@@ -11,7 +11,7 @@ const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { AccessToken, TrackSource } = require('livekit-server-sdk');
-const { LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError } = require('./live');
+const { chatGuard, LIVE_FORMATS, parseRoom, isAdult, sessionId, liveCard, stageRights, cleanError } = require('./live');
 
 initializeApp();
 
@@ -170,14 +170,14 @@ async function loadWords() {
   moderation.setExtraWords((d && d.exists && d.data().words) || []);
 }
 
-/** Repasse un texte au filtre (et le corrige dans Firestore si besoin) ; renvoie le texte propre */
-async function filterField(ref, field, data, where) {
+/** Repasse un texte au filtre (et le corrige dans Firestore si besoin) ; renvoie le texte propre. `onFull` : un avertissement vient de partir */
+async function filterField(ref, field, data, where, onFull) {
   await loadWords();
   const before = String(data[field] || '');
   const r = moderation.scan(before);
   const hits = r.hits + (Number(data.filtered) || 0);
   if (r.hits) await ref.update({ [field]: r.text, filtered: hits }).catch(() => {});
-  if (hits && data.uid) await strike(data.uid, r.text, where).catch((err) => console.warn('strike', err));
+  if (hits && data.uid) await strike(data.uid, r.text, where, onFull).catch((err) => console.warn('strike', err));
   return r.text;
 }
 
@@ -197,7 +197,7 @@ async function withinRate(key, max, secs) {
 }
 
 const STRIKES = 3;
-async function strike(uid, sample, where) {
+async function strike(uid, sample, where, onFull) {
   const db = getFirestore();
   const ref = db.doc(`modStrikes/${uid}`);
   const now = Date.now();
@@ -216,6 +216,8 @@ async function strike(uid, sample, where) {
     return { full, samples };
   });
   if (!res.full) return;
+  await onFull?.();
+  await sanction(uid, 'warn', 'Plusieurs messages contenant des insultes (filtre automatique)', { auto: true });
   await sendNotice(
     uid,
     'warning',
@@ -662,19 +664,51 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
   });
 });
 
-/** Message dans le chat d'un live : revérifié par le filtre d'insultes */
+/** Le message passe-t-il l'anti-spam ? (chatGuard, dans live.js ; un seul document par personne) */
+async function chatCheck(uid, key, host) {
+  const db = getFirestore();
+  const ref = db.doc(`rate/${uid}_chat`);
+  return db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const r = chatGuard((await tx.get(ref)).data() || {}, key, now, host);
+    tx.set(ref, { ...r.next, expireAt: new Date(now + 2 * 86_400_000) });
+    return r;
+  });
+}
+const SILENCE_MIN = 5;
+/** Sourdine automatique dans ce live : la personne regarde toujours, mais ne peut plus écrire pendant 5 minutes */
+async function autoSilence(room, uid, pseudo) {
+  const ref = getFirestore().doc(`lives/${room}/silenced/${uid}`);
+  const until = Date.now() + SILENCE_MIN * 60_000;
+  // l'hôte l'a déjà mise en sourdine plus longtemps : on n'y touche pas
+  if (((await ref.get()).data()?.until?.toMillis() || 0) >= until) return;
+  await ref.set({ pseudo: String(pseudo || '').slice(0, 40), until: Timestamp.fromMillis(until), auto: true, createdAt: FieldValue.serverTimestamp() });
+}
+
+/** Message dans le chat d'un live : anti-spam, liens, puis filtre d'insultes */
 exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (e) => {
   const m = e.data?.data() || {};
-  // anti-spam : 12 messages en 20 secondes au plus
-  if (m.uid && !(await withinRate(`${m.uid}_chat`, 12, 20))) {
+  const room = e.params.room;
+  if (!m.uid) return;
+  const host = parseRoom(room)?.owner === m.uid;
+  const guard = await chatCheck(m.uid, moderation.sameKey(m.text), host);
+  if (!guard.ok) {
     await e.data.ref.delete();
+    if (guard.lock) await autoSilence(room, m.uid, m.pseudo);
     return;
   }
-  await filterField(e.data.ref, 'text', m, 'Chat de live');
+  // les liens des spectateurs sont retirés (l'hôte peut partager les siens)
+  const link = host ? { links: 0 } : moderation.dropLinks(m.text);
+  if (link.links) {
+    m.text = link.text;
+    await e.data.ref.update({ text: link.text }).catch(() => {});
+  }
+  // trois insultes : avertissement, et quelques minutes sans écrire
+  await filterField(e.data.ref, 'text', m, 'Chat de live', () => (host ? null : autoSilence(room, m.uid, m.pseudo)));
   // le commentaire cité dans une réponse passe aussi au filtre
   if (m.reply?.text) {
-    const quoted = moderation.scan(String(m.reply.text));
-    if (quoted.hits) await e.data.ref.update({ 'reply.text': quoted.text }).catch(() => {});
+    const quoted = moderation.scan(moderation.dropLinks(m.reply.text).text);
+    if (quoted.text !== m.reply.text) await e.data.ref.update({ 'reply.text': quoted.text }).catch(() => {});
   }
 });
 
@@ -704,8 +738,26 @@ exports.reportAdded = onDocumentCreated(on('reports/{rid}'), async (e) => {
     await e.data.ref.update({ status: 'spam' });
     return;
   }
-  if (r.type === 'live' && parseRoom(r.ref)) await keepEvidence(e.data.ref, r.ref);
+  if (r.type === 'live' && parseRoom(r.ref)) await keepEvidence(e.data.ref, r.ref).catch((err) => console.error('preuves', err));
+  await tellAdmins(r, e.params.rid);
 });
+
+const REPORT_WHAT = { user: 'un compte', post: 'une publication', comment: 'un commentaire', message: 'un message de live', live: 'un live en cours' };
+const REPORT_WHY = { harassment: 'harcèlement', hate: 'propos haineux', nudity: 'nudité', violence: 'violence ou menaces', minor: 'mineur en danger', spam: 'spam ou arnaque', other: 'autre motif' };
+const adminIds = async () => (await getFirestore().collection('users').where('email', 'in', ADMIN_EMAILS).select().get()).docs.map((d) => d.id);
+
+/** L'administration est prévenue sur son téléphone. « Mineur en danger » : toujours ; sinon une alerte toutes les 10 minutes par compte signalé */
+async function tellAdmins(r, rid) {
+  const minor = r.reason === 'minor';
+  if (!minor && r.targetUid && !(await withinRate(`${r.targetUid}_reportpush`, 1, 600))) return;
+  const open = r.targetUid ? (await getFirestore().collection('reports').where('targetUid', '==', r.targetUid).where('status', '==', 'open').count().get()).data().count : 1;
+  const who = r.targetUid ? await pseudoOf(r.targetUid) : '';
+  await notify(await adminIds(), {
+    title: minor ? '🚨 Urgent : mineur en danger' : `🚩 Signalement : ${REPORT_WHY[r.reason] || 'autre motif'}`,
+    body: `${who ? `@${who} · ` : ''}${REPORT_WHAT[r.type] || 'un contenu'}${open > 1 ? ` · ${open} signalements en attente` : ''}`,
+    data: { kind: 'report', rid },
+  });
+}
 
 /** Message à l'équipe (Aide et contact) : 5 par heure au plus ; l'administration est prévenue sur son téléphone */
 exports.supportAdded = onDocumentCreated(on('support/{sid}'), async (e) => {
@@ -714,11 +766,12 @@ exports.supportAdded = onDocumentCreated(on('support/{sid}'), async (e) => {
     await e.data.ref.update({ status: 'spam' });
     return;
   }
-  const admins = await getFirestore().collection('users').where('email', 'in', ADMIN_EMAILS).select().get();
-  await notify(
-    admins.docs.map((d) => d.id),
-    { title: `Aide · @${m.pseudo || 'quelqu’un'}`, body: String(m.text || '').slice(0, 120), data: { kind: 'support' } },
-  );
+  // formulaire du site, ou contestation envoyée depuis l'app : même alerte
+  await notify(await adminIds(), {
+    title: m.topic === 'appeal' ? `⚖️ Contestation · @${m.pseudo || 'quelqu’un'}` : `Aide · @${m.pseudo || 'quelqu’un'}`,
+    body: String(m.text || '').slice(0, 120),
+    data: { kind: 'support' },
+  });
 });
 
 /** Formulaire du site (Aide et contact, Supprimer mon compte) : arrive dans Administration → Aide */
@@ -734,7 +787,7 @@ exports.contactForm = onRequest({ region: REGION, cors: false, maxInstances: 5 }
   const email = str(b.email, 120).toLowerCase();
   const pseudo = str(b.pseudo, 30).replace(/^@/, '').toLowerCase();
   const text = str(b.text, 1500);
-  const topic = kind === 'delete' ? 'delete' : ['bug', 'account', 'safety', 'privacy', 'idea', 'other'].includes(b.topic) ? b.topic : 'other';
+  const topic = kind === 'delete' ? 'delete' : ['bug', 'account', 'safety', 'privacy', 'appeal', 'idea', 'other'].includes(b.topic) ? b.topic : 'other';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return void res.status(400).json({ error: 'Adresse email invalide.' });
   if (kind === 'delete' && pseudo.length < 3) return void res.status(400).json({ error: 'Indique ton pseudo Zembo.' });
   if (kind === 'support' && text.length < 5) return void res.status(400).json({ error: 'Écris ton message.' });
@@ -813,8 +866,8 @@ exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 3
   if (room.startsWith('live-')) await duo.liveOver(room.slice(5), e.data?.data() || {}).catch((err) => console.error('live à deux', room, err));
   await closeSession(room, e.data?.data() || {}, e.data?.createTime?.toMillis() || endedMs, endedMs).catch((err) => console.error('séance', room, err));
   await publishLives();
-  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `onAir/${room}/reacts`, `lives/${room}/bans`]) {
-    // les exclusions ne valent que pour ce live
+  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `onAir/${room}/reacts`, `lives/${room}/bans`, `lives/${room}/silenced`]) {
+    // les exclusions et les sourdines ne valent que pour ce live
     if (!again) await db.recursiveDelete(db.collection(path));
     else await deleteBefore(db.collection(path), endedMs);
   }
@@ -885,7 +938,7 @@ async function wipeAccount(uid) {
     world.username ? del(db.doc(`worldUsernames/${world.username}`)) : null,
     del(db.doc(`worldProfiles/${uid}`)),
     del(db.doc(`modStrikes/${uid}`)),
-    del(db.doc(`sanctions/${uid}`)),
+    db.recursiveDelete(db.doc(`sanctions/${uid}`)).catch(() => {}),
   ]);
   // l'historique de ses lives, et ses messages gardés dans ceux des autres (sauf les lives signalés)
   const sessions = await db.collection('liveSessions').where('uid', '==', uid).get();
@@ -966,6 +1019,57 @@ function needAdmin(req) {
 const logAction = (by, action, extra) =>
   getFirestore().collection('modActions').add({ by, action, ...extra, createdAt: FieldValue.serverTimestamp() });
 
+const SUSPENSION_MAX = 24 * 30;
+const when = (ms) => new Date(ms).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
+
+/**
+ * Historique des sanctions d'un compte (sanctions/{uid}/history) : lu par la personne et par l'administration, écrit ici seulement.
+ * kind : warn (avertissement), live (interdit de live), ban (compte suspendu), content (contenu retiré), lift (sanction levée)
+ */
+async function sanction(uid, kind, reason, { until = 0, auto = false } = {}) {
+  const ref = await getFirestore()
+    .collection(`sanctions/${uid}/history`)
+    .add({ kind, reason: String(reason || '').slice(0, 300), until: until ? Timestamp.fromMillis(until) : null, auto, at: FieldValue.serverTimestamp() });
+  return ref.id;
+}
+
+/** Interdit de live pendant `hours` heures (0 : l'arrêt du live seulement), avec l'explication envoyée à la personne */
+async function blockLive(uid, hours, reason, by) {
+  const until = hours ? Date.now() + hours * 3_600_000 : 0;
+  if (until) await getFirestore().doc(`sanctions/${uid}`).set({ liveBlockedUntil: Timestamp.fromMillis(until), reason }, { merge: true });
+  await sanction(uid, 'live', reason, { until });
+  await sendNotice(
+    uid,
+    'warning',
+    until ? 'Tu ne peux plus lancer de live pour le moment' : 'Ton live a été arrêté',
+    `Motif : ${reason}.${until ? ` Tu pourras de nouveau lancer un live le ${when(until)} (heure de Paris).` : ''} Tu peux contester cette décision dans Paramètres → Statut de mon compte.`,
+    by,
+  );
+}
+
+/** Ferme un live pour tout le monde */
+async function endLive(room, by, reason) {
+  const db = getFirestore();
+  await willEnd(room, 'moderation');
+  await db.doc(`lives/${room}`).set({ stopped: FieldValue.serverTimestamp(), stopReason: reason, stoppedBy: by }, { merge: true });
+  await roomService().deleteRoom(room).catch(() => {});
+  await db.doc(`onAir/${room}`).delete().catch(() => {});
+}
+/** Tous les lives en cours d'une personne */
+async function endLivesOf(uid, by, reason) {
+  const rooms = LIVE_FORMATS.map((f) => `${f}-${uid}`);
+  const docs = await getFirestore().getAll(...rooms.map((r) => getFirestore().doc(`onAir/${r}`)));
+  await Promise.all(docs.filter((d) => d.exists).map((d) => endLive(d.id, by, reason)));
+}
+
+/** Le compte peut de nouveau se connecter et lancer des lives */
+async function liftAll(uid) {
+  const db = getFirestore();
+  await getAuth().updateUser(uid, { disabled: false });
+  await db.doc(`users/${uid}`).set({ banned: false }, { merge: true });
+  await db.doc(`sanctions/${uid}`).set({ banned: false, liveBlockedUntil: FieldValue.delete() }, { merge: true });
+}
+
 /** Zembo arrête un live : tout le monde est déconnecté, le live disparaît, l'hôte voit un message */
 exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
   const uid = needAdmin(req);
@@ -973,14 +1077,10 @@ exports.adminStopLive = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVE
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
   const reason = String(req.data?.reason ?? '').slice(0, 200);
   // l'hôte ne peut pas relancer un live tout de suite (1 heure, sauf si l'administration en décide autrement)
-  const hours = Math.min(24 * 30, Math.max(0, Number(req.data?.hours ?? 1) || 0));
-  const db = getFirestore();
+  const hours = Math.min(SUSPENSION_MAX, Math.max(0, Number(req.data?.hours ?? 1) || 0));
   const owner = parseRoom(room)?.owner;
-  if (owner && hours) await db.doc(`sanctions/${owner}`).set({ liveBlockedUntil: Timestamp.fromMillis(Date.now() + hours * 3_600_000), reason }, { merge: true });
-  await willEnd(room, 'moderation');
-  await db.doc(`lives/${room}`).set({ stopped: FieldValue.serverTimestamp(), stopReason: reason, stoppedBy: uid }, { merge: true });
-  await roomService().deleteRoom(room).catch(() => {});
-  await db.doc(`onAir/${room}`).delete().catch(() => {});
+  if (owner) await blockLive(owner, hours, reason || 'Live arrêté par la modération', uid);
+  await endLive(room, uid, reason);
   await logAction(uid, 'stop_live', { room, reason, hours });
   return { ok: true };
 });
@@ -1061,6 +1161,46 @@ async function sendNotice(uid, kind, title, text, by) {
   await notify([uid], { title, body: text.slice(0, 140), data: { kind: 'notice' } });
 }
 
+/** Un contenu retiré par la modération : la personne sait lequel et pourquoi */
+async function removed(uid, what, why, by) {
+  const reason = why || 'Contenu contraire aux règles de la communauté';
+  await sanction(uid, 'content', `Zembo a retiré ${what}. ${reason}`);
+  await sendNotice(uid, 'warning', 'Contenu retiré', `La modération Zembo a retiré ${what}. Motif : ${reason}. Tu peux contester dans Paramètres → Statut de mon compte.`, by);
+}
+
+/** Une personne conteste une de ses sanctions, une seule fois par sanction ; la demande arrive dans Administration → Aide */
+exports.appealSanction = onCall({ region: REGION }, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Connecte-toi d’abord.');
+  const id = String(req.data?.id ?? '');
+  const text = String(req.data?.text ?? '').trim().slice(0, 1000);
+  if (!/^[A-Za-z0-9]{6,40}$/.test(id)) throw new HttpsError('invalid-argument', 'Sanction inconnue.');
+  if (text.length < 10) throw new HttpsError('invalid-argument', 'Explique en quelques mots pourquoi tu contestes.');
+  const db = getFirestore();
+  const ref = db.doc(`sanctions/${uid}/history/${id}`);
+  const me = (await db.doc(`users/${uid}`).get()).data() || {};
+  await db.runTransaction(async (tx) => {
+    const s = (await tx.get(ref)).data();
+    if (!s || s.kind === 'lift') throw new HttpsError('not-found', 'Sanction introuvable.');
+    if (s.appeal) throw new HttpsError('already-exists', 'Tu as déjà contesté cette décision.');
+    tx.update(ref, { appeal: { text, status: 'open', at: FieldValue.serverTimestamp() } });
+    tx.set(db.collection('support').doc(), {
+      uid,
+      pseudo: me.pseudo || '',
+      email: me.email || '',
+      topic: 'appeal',
+      text,
+      sanctionId: id,
+      sanctionText: s.reason || '',
+      platform: 'app',
+      source: 'app',
+      status: 'open',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return { ok: true };
+});
+
 /** Actions de l'administration (avertir, suspendre, supprimer un contenu, annoncer…) */
 exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
   const by = needAdmin(req);
@@ -1078,6 +1218,45 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       needUid();
       await sendNotice(uid, 'warning', title || 'Avertissement de la modération', text || 'Ton comportement ne respecte pas les règles de la communauté Zembo.', by);
       await db.doc(`users/${uid}`).set({ warnings: FieldValue.increment(1) }, { merge: true });
+      await sanction(uid, 'warn', text || 'Comportement contraire aux règles de la communauté');
+      break;
+    }
+    case 'liveBlock': {
+      // interdit de live, avec ou sans live en cours : de 1 heure à 30 jours
+      needUid();
+      if (uid === by) throw new HttpsError('invalid-argument', 'Tu ne peux pas te suspendre toi-même.');
+      const hours = Math.min(SUSPENSION_MAX, Math.max(1, Number(a.hours) || 24));
+      const why = text || 'Live contraire aux règles de la communauté';
+      await blockLive(uid, hours, why, by);
+      await endLivesOf(uid, by, why);
+      break;
+    }
+    case 'liveUnblock': {
+      needUid();
+      await db.doc(`sanctions/${uid}`).set({ liveBlockedUntil: FieldValue.delete() }, { merge: true });
+      await sanction(uid, 'lift', text || 'Tu peux de nouveau lancer des lives');
+      await sendNotice(uid, 'message', 'Tu peux de nouveau lancer des lives', text || 'La modération Zembo a levé ta suspension.', by);
+      break;
+    }
+    case 'appeal': {
+      // réponse à une contestation : acceptée, la sanction est levée
+      needUid();
+      const ref = db.doc(`sanctions/${uid}/history/${str(a.sanctionId, 60) || '-'}`);
+      const s = (await ref.get()).data();
+      if (!s?.appeal) throw new HttpsError('not-found', 'Contestation introuvable.');
+      if (s.appeal.status !== 'open') throw new HttpsError('failed-precondition', 'Cette contestation a déjà reçu une réponse.');
+      const yes = a.accept === true;
+      if (yes && s.kind === 'ban') await liftAll(uid);
+      if (yes && s.kind === 'live') await db.doc(`sanctions/${uid}`).set({ liveBlockedUntil: FieldValue.delete() }, { merge: true });
+      if (yes && s.kind === 'warn') await db.doc(`users/${uid}`).set({ warnings: FieldValue.increment(-1) }, { merge: true });
+      await ref.update({ 'appeal.status': yes ? 'accepted' : 'refused', 'appeal.answer': text, 'appeal.answeredAt': FieldValue.serverTimestamp() });
+      await sendNotice(
+        uid,
+        'message',
+        yes ? 'Ta contestation est acceptée' : 'Ta contestation a été examinée',
+        text || (yes ? 'Après vérification, la sanction est retirée. Merci pour ta patience.' : 'Après vérification, la décision est maintenue.'),
+        by,
+      );
       break;
     }
     case 'deleteAccount': {
@@ -1130,36 +1309,31 @@ exports.adminAction = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKI
       // lu par les règles de la base : le compte ne peut plus rien écrire, même avec un accès encore valable
       await db.doc(`sanctions/${uid}`).set({ banned: true, reason: text }, { merge: true });
       await db.doc(`users/${uid}`).set({ banned: true, bannedAt: FieldValue.serverTimestamp(), banReason: text }, { merge: true });
-      const svc = roomService();
-      await Promise.all(
-        LIVE_FORMATS.map(async (f) => {
-          const room = `${f}-${uid}`;
-          if (!(await db.doc(`onAir/${room}`).get()).exists) return;
-          await willEnd(room, 'moderation');
-          await svc.deleteRoom(room).catch(() => {});
-          await db.doc(`onAir/${room}`).delete().catch(() => {});
-        }),
-      );
+      await sanction(uid, 'ban', text || 'Compte contraire aux règles de la communauté');
+      await endLivesOf(uid, by, text);
       break;
     }
     case 'unban': {
       needUid();
-      await getAuth().updateUser(uid, { disabled: false });
-      await db.doc(`users/${uid}`).set({ banned: false }, { merge: true });
-      await db.doc(`sanctions/${uid}`).set({ banned: false, liveBlockedUntil: FieldValue.delete() }, { merge: true });
+      await liftAll(uid);
+      await sanction(uid, 'lift', text || 'Ton compte est réactivé');
       break;
     }
     case 'deletePost': {
       const postId = str(a.postId, 200);
       if (!postId) throw new HttpsError('invalid-argument', 'Publication manquante.');
+      const owner = (await db.doc(`posts/${postId}`).get()).data()?.uid;
       await db.doc(`posts/${postId}`).delete();
+      if (owner) await removed(owner, 'une de tes publications', text, by);
       break;
     }
     case 'deleteComment': {
       const postId = str(a.postId, 200);
       const cid = str(a.cid, 200);
       if (!postId || !cid) throw new HttpsError('invalid-argument', 'Commentaire manquant.');
+      const author = (await db.doc(`posts/${postId}/comments/${cid}`).get()).data()?.uid;
       await db.doc(`posts/${postId}/comments/${cid}`).delete();
+      if (author) await removed(author, 'un de tes commentaires', text, by);
       break;
     }
     case 'resolve': {

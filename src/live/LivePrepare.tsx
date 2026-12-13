@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -20,7 +20,7 @@ import { OptionRow, Sheet, Toast, tap, useToast } from '../talk/LiveKit';
 import { showLiveInfo } from './chatAccess';
 import { screenShareAvailable } from '../../modules/zembo-face';
 import { CameraPreview, mediaAvailable } from './media';
-import type { AudienceMode, CommentsMode } from './onair';
+import { blockedText, liveBlockedUntil, type AudienceMode, type CommentsMode } from './onair';
 
 // L'écran avant le live, d'après la maquette de Madina (décembre 2026), aux couleurs de Zembo (or et noir).
 // La caméra et les réglages seulement : Basculer, Beauté, Filtres… apparaissent une fois le live lancé.
@@ -132,8 +132,15 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
     void pickCover();
   };
 
-  const go = (rehearsal: boolean) => {
+  const checking = useRef(false);
+  const go = async (rehearsal: boolean) => {
     if (sending) return toast.show('Ta photo de couverture s’envoie, encore un instant');
+    if (checking.current) return;
+    checking.current = true;
+    // sans réseau, on n'attend pas : la base refuse de toute façon un live suspendu
+    const until = await Promise.race([liveBlockedUntil(), new Promise<number>((r) => setTimeout(() => r(0), 1500))]);
+    checking.current = false;
+    if (until) return Alert.alert('Lives suspendus', blockedText(until));
     const t = filterText(title.current.trim()).slice(0, 80);
     // gardé sur ce téléphone pour le prochain live (titre effacé : on l'oublie aussi)
     if (titleKey) (t ? AsyncStorage.setItem(titleKey, t) : AsyncStorage.removeItem(titleKey)).catch(() => {});
@@ -245,7 +252,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
             )}
           </View>
 
-          <Pressable onPress={() => (tap(), go(false))} accessibilityRole="button" style={({ pressed }) => pressed && { transform: [{ scale: 0.98 }] }}>
+          <Pressable onPress={() => (tap(), void go(false))} accessibilityRole="button" style={({ pressed }) => pressed && { transform: [{ scale: 0.98 }] }}>
             <LinearGradient colors={goldGradient} style={styles.go}>
               <MaterialCommunityIcons name="broadcast" size={21} color={INK} />
               <Text style={styles.goText}>Passer en DIRECT</Text>
@@ -343,7 +350,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
           sub="Teste ta caméra et ton micro : personne n’est prévenu"
           onPress={() => {
             setSheet(null);
-            setTimeout(() => go(true), 240);
+            setTimeout(() => void go(true), 240);
           }}
         />
         <OptionRow

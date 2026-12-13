@@ -25,6 +25,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
+import { useMessageMenu } from '../lib/safety';
 import { useFriendList } from '../games/GameSetup';
 import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
@@ -528,6 +529,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
   // ── chat, cadeaux, partage ──
   const feed = useLiveChatFeed(room, 20);
+  const msgMenu = useMessageMenu(demo ? null : room, isHost);
   const [demoChat, setDemoChat] = useState<{ id: string; pseudo: string; text: string }[]>([]);
   useEffect(() => {
     if (!demo) return;
@@ -1066,15 +1068,15 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       )}
 
       {/* ── commentaires ── */}
-      <View style={[styles.chat, { bottom: f.chatBottom, height: f.chatH, width: width - 96 }]} pointerEvents="none">
+      <View style={[styles.chat, { bottom: f.chatBottom, height: f.chatH, width: width - 96 }]} pointerEvents="box-none">
         {chatHidden && <Text style={styles.chatHidden}>💬 Commentaires masqués pendant la définition</Text>}
         {!chatHidden && chat.map((x) => (
-          <View key={x.id} style={styles.chatRow}>
+          <Pressable key={x.id} style={styles.chatRow} onLongPress={() => 'uid' in x && msgMenu({ id: x.id, uid: x.uid as string, user: x.pseudo, text: x.text })} delayLongPress={350}>
             <Avatar uid={'uid' in x ? (x.uid as string) : undefined} name={x.pseudo || '?'} size={24} />
             <Text style={styles.chatLine} numberOfLines={1}>
               <Text style={styles.chatWho}>{x.pseudo} </Text> {x.text}
             </Text>
-          </View>
+          </Pressable>
         ))}
       </View>
       <Hearts beat={hearts} style={{ right: 18, bottom: insets.bottom + 70 }} />

@@ -52,3 +52,46 @@ test('erreur remontée : ni jeton, ni email, ni identifiant de compte', () => {
   assert.ok(!/abcd1234|eyJ|awa@|wQAx/.test(t), t);
   assert.equal(cleanError('x'.repeat(900), 300).length, 300);
 });
+
+// ── anti-spam et liens ──
+const { chatGuard } = require('../live');
+const { dropLinks, sameKey } = require('../moderation');
+
+test('anti-spam : le même message refusé à la 3e fois, sourdine au 4e refus', () => {
+  let d = {};
+  let now = 1_000_000;
+  const say = (text, free) => {
+    now += 2500;
+    const r = chatGuard(d, sameKey(text), now, free);
+    d = r.next;
+    return r;
+  };
+  assert.deepEqual(['Suivez-moi !', 'suivez moi', 'SUIVEZ MOIII'].map((t) => say(t).ok), [true, true, false]);
+  assert.equal(say('Bonsoir à tous').ok, true);
+  assert.deepEqual([say('suivez moi').lock, say('suivez moi').lock, say('suivez moi').lock], [false, false, true]);
+  // une minute plus tard, on peut le redire
+  now += 61_000;
+  assert.equal(say('suivez moi').ok, true);
+});
+
+test('anti-spam : émojis plus libres, hôte libre de se répéter, 12 messages en 20 secondes', () => {
+  const many = (texts, free, step = 1000) => {
+    let d = {};
+    return texts.map((t, i) => {
+      const r = chatGuard(d, sameKey(t), 5_000_000 + i * step, free);
+      d = r.next;
+      return r;
+    });
+  };
+  assert.deepEqual(many(Array(7).fill('❤️❤️')).map((r) => r.ok), [true, true, true, true, true, true, false]);
+  assert.ok(many(Array(10).fill('Merci !'), true, 3000).every((r) => r.ok && !r.lock));
+  const flood = many(Array.from({ length: 14 }, (_, i) => `message numéro ${'abcdefghijklmn'[i]}`));
+  assert.deepEqual([flood[11].ok, flood[12].ok], [true, false]);
+});
+
+test('liens : retirés, sauf ceux de Zembo ; les phrases normales passent', () => {
+  for (const t of ['va sur https://gagne-vite.xyz/abc', 'écris-moi t.me/arnaque', 'www.promo.net maintenant', 'regarde bonplan.com']) assert.equal(dropLinks(t).links, 1, t);
+  assert.equal(dropLinks('clique bonplan.com/x vite').text, 'clique [lien retiré] vite');
+  for (const t of ['Bonsoir.Je suis là', 'J’ai 3.5 sur 5', 'Oui...non', 'https://zembo-claude.web.app/support', 'fini.me voilà']) assert.equal(dropLinks(t).links, 0, t);
+  assert.equal(dropLinks('https://zembo-claude.web.app.arnaque.com').links, 1);
+});

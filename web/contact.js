@@ -1,3 +1,8 @@
+// Lien « Contester » de l'app : le bon sujet est déjà choisi
+if (location.hash === '#contester') {
+  const topic = document.querySelector('#s-topic');
+  if (topic) topic.value = 'appeal';
+}
 // Formulaire de contact : envoyé à l'équipe Zembo (Administration → Aide)
 document.querySelectorAll('form[data-contact]').forEach((form) => {
   const msg = form.querySelector('.msg');

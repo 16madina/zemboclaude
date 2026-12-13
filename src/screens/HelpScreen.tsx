@@ -40,7 +40,11 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Pourquoi certains mots sont remplacés par •••• ?',
-    a: 'Zembo masque automatiquement les insultes dans les commentaires, les chats et les légendes. Après plusieurs messages masqués, un avertissement est envoyé, puis le compte peut être suspendu.',
+    a: 'Zembo masque automatiquement les insultes dans les commentaires, les chats et les légendes. Dans les lives, les liens et les messages répétés sont aussi retirés. Après plusieurs messages masqués, un avertissement est envoyé, puis le compte peut être suspendu.',
+  },
+  {
+    q: 'Je pense qu’une sanction est une erreur',
+    a: 'Profil → ☰ → Statut de mon compte : tu y vois chaque décision et son motif, et tu peux la contester une fois. Si ton compte est suspendu, utilise le formulaire sur zembo-claude.web.app/support.',
   },
   {
     q: 'Comment monter sur scène ou m’asseoir à une Table ?',

@@ -22,6 +22,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { authError, normalizePseudo, useSession } from '../lib/session';
 import { ageOf, birthHint, formatBirth, MIN_AGE, parseBirth } from '../lib/age';
+import { AGE_LOCKED, TOO_YOUNG, ageLocked, rememberMinor } from '../lib/ageLock';
 import { googleAvailable } from '../lib/google';
 import { useAppleAvailable } from '../lib/apple';
 
@@ -115,7 +116,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
       if (!prenom.trim() || !nom.trim() || !pseudo.trim() || !email.trim()) return setError('Remplis ton nom, prénom, pseudo et email.');
       if (normalizePseudo(pseudo).length < 3) return setError('Ton pseudo doit avoir au moins 3 caractères.');
       if (!parseBirth(birth)) return setError('Indique ta date de naissance (JJ/MM/AAAA).');
-      if ((ageOf(parseBirth(birth)) ?? 0) < MIN_AGE) return setError(`Zembo est réservé aux ${MIN_AGE} ans et plus.`);
+      if (await tooYoung(birth, setError)) return;
       if (password.length < 6) return setError('Le mot de passe doit contenir au moins 6 caractères.');
       if (!agree) return setError(MUST_AGREE);
     }
@@ -438,7 +439,7 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
     if (!prenom.trim() || !nom.trim()) return setError('Indique ton prénom et ton nom.');
     if (!pseudoOk) return setError('Ton pseudo doit avoir au moins 3 caractères.');
     if (!parseBirth(birth)) return setError('Indique ta date de naissance (JJ/MM/AAAA).');
-    if ((ageOf(parseBirth(birth)) ?? 0) < MIN_AGE) return setError(`Zembo est réservé aux ${MIN_AGE} ans et plus.`);
+    if (await tooYoung(birth, setError)) return;
     if (!agree) return setError(MUST_AGREE);
     tap();
     setBusy(true);
@@ -572,6 +573,19 @@ function CompleteProfile({ onClose }: { onClose: () => void }) {
 
 const TERMS_URL = 'https://zembo-claude.web.app/terms';
 const PRIVACY_URL = 'https://zembo-claude.web.app/privacy';
+
+/** Moins de 18 ans, ou une telle date donnée sur ce téléphone depuis moins de 24 heures : l'inscription s'arrête */
+async function tooYoung(birth: string, say: (t: string) => void) {
+  if (await ageLocked()) {
+    say(AGE_LOCKED);
+    return true;
+  }
+  if ((ageOf(parseBirth(birth)) ?? 0) >= MIN_AGE) return false;
+  await rememberMinor();
+  say(TOO_YOUNG);
+  return true;
+}
+
 const MUST_AGREE = 'Coche la case pour accepter les conditions d’utilisation et la politique de confidentialité.';
 
 /** Obligatoire avant de créer un compte : conditions d'utilisation + politique de confidentialité */
