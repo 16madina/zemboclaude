@@ -20,6 +20,7 @@ import { useTalkAbsences } from '../talk/TalkExtras';
 import { useChatAccess } from './chatAccess';
 import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
+import { LiveReport, type LiveOver } from './LiveReport';
 import { LiveShareSheet } from './LiveShareSheet';
 import { AUDIO_SEATS, AudioStage } from './AudioStage';
 import { duoAct, duoError, useDuoAsks, useDuoRepair } from './duo';
@@ -53,6 +54,7 @@ import { MY_LOOK, seenAsPublic, useMyLook, type MyLook } from './nativeLook';
 import { FloatCam, MyScreen, ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
+import { useReacts } from './reacts';
 import { useStage } from './stage';
 
 // « Lancer un live » : le live normal, comme sur TikTok.
@@ -87,14 +89,17 @@ export function SimpleLive({ open, onClose, onGame }: { open: boolean; onClose: 
 
 function HostFlow({ onClose, onGame }: { onClose: () => void; onGame: (g: GameId) => void }) {
   const [config, setConfig] = useState<LiveConfig | null>(null);
-  return config ? <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
+  // terminé : le live se ferme pour de bon (salle quittée, retiré de l'accueil), et son bilan prend sa place
+  const [over, setOver] = useState<LiveOver | null>(null);
+  if (over) return <LiveReport live={over} onClose={onClose} />;
+  return config ? <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} onEnd={setOver} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
 }
 
 // ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
 
 /** `hostRoom` : j'entre dans le live de quelqu'un ; sans lui, c'est mon live (réglé par `config`) */
-/** `onCancel` : l'hôte annule pendant le décompte et revient à sa préparation */
-export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: { onClose: () => void; onCancel?: () => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
+/** `onCancel` : l'hôte annule pendant le décompte et revient à sa préparation ; `onEnd` : il a terminé son live */
+export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, config }: { onClose: () => void; onCancel?: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const T = insets.top;
@@ -113,6 +118,7 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
   const rehearsal = !!config?.rehearsal;
   // l'hôte passe à l'antenne à la fin du décompte (3, 2, 1) : avant, personne n'est prévenu et le live n'apparaît nulle part
   const [live, setLive] = useState(!isHost);
+  const [liveFrom, setLiveFrom] = useState(0);
   const hostAir = useHostOnAir('live', {
     active: isHost && !rehearsal && live,
     title: config?.title ?? '',
@@ -197,6 +203,8 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
       .finally(() => setFollowBusy(false));
   };
   useWatching(isHost || ended || !allowed ? null : room);
+  // mes likes et mes partages, comptés dans le bilan de l'hôte
+  const reacts = useReacts(rehearsal || ended || !allowed ? null : room);
   const media = useLiveMedia(ended || !allowed ? null : room, {
     publish: onAir,
     // pendant un partage d'écran, ma caméra continue hors de Zembo dans le mini lecteur ; si l'iPhone la coupe,
@@ -610,7 +618,15 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
     if (rehearsal) return onClose();
     Alert.alert('Terminer le live ?', 'Le live s’arrête pour tout le monde.', [
       { text: 'Continuer', style: 'cancel' },
-      { text: 'Terminer', style: 'destructive', onPress: onClose },
+      {
+        text: 'Terminer',
+        style: 'destructive',
+        onPress: () => {
+          if (!onEnd || !room || !liveFrom) return onClose();
+          // `startedAt` : l'heure posée par le serveur, pour retrouver le bilan de ce live
+          onEnd({ room, title: config?.title || (audio ? 'Live audio' : 'Live'), startedAt: air?.startedAt ?? 0, from: liveFrom, to: Date.now() });
+        },
+      },
     ]);
   };
 
@@ -769,6 +785,7 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
         onPress={(e) => {
           tap();
           fly.add('❤️', e.nativeEvent.locationX, e.nativeEvent.locationY);
+          if (!isHost) reacts.add('likes');
         }}
       />
 
@@ -1211,7 +1228,7 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
         }}
       />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} overLive />
-      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
+      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} onInvited={() => reacts.add('shares')} what={isHost ? 'à ton live' : 'à ce live'} />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
         {onAir && !audio && (
           <LookTools
@@ -1271,6 +1288,7 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
         hostPseudo={hostName}
         title={title}
         gold={colors.gold}
+        onShared={() => reacts.add('shares')}
       />
 
       {!ended && !allowed && settled && (
@@ -1299,6 +1317,7 @@ export function SimpleLiveRoom({ onClose, onCancel, hostRoom, start, config }: {
           rehearsal={rehearsal}
           onCancel={onCancel ?? onClose}
           onLive={() => {
+            setLiveFrom(Date.now());
             setLive(true);
             // « Multi-invités » : le panneau des invités s'ouvre une fois en direct
             if (config?.mode === 'multi' && !rehearsal) setTimeout(() => setSheet('guests'), 1500);

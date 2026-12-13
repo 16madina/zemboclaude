@@ -569,14 +569,19 @@ async function closeSession(room, l, createdMs, endedMs) {
   const ref = db.doc(`liveSessions/${sid}`);
   const metaRef = db.doc(`liveMeta/${room}`);
   const chat = db.collection(`onAir/${room}/chat`).where('createdAt', '<=', Timestamp.fromMillis(endedMs));
-  const [ses, meta, messages, seen, last, config] = await Promise.all([
+  const ended = Timestamp.fromMillis(endedMs);
+  const [ses, meta, messages, seen, last, config, reacts, fans] = await Promise.all([
     ref.get(),
     metaRef.get(),
     chat.count().get(),
     ref.collection('seen').count().get(),
     chat.orderBy('createdAt', 'desc').limit(LOG_MAX).get(),
     db.doc('config/live').get(),
+    // likes et partages de chaque personne (effacés à la fin), et abonnements pris pendant ce live
+    db.collection(`onAir/${room}/reacts`).where('createdAt', '<=', ended).select('likes', 'shares').get(),
+    l.uid ? db.collection(`users/${l.uid}/followers`).where('createdAt', '>=', Timestamp.fromMillis(createdMs)).where('createdAt', '<=', ended).count().get() : null,
   ]);
+  const sum = (field) => reacts.docs.reduce((n, d) => n + (Number(d.get(field)) || 0), 0);
   if (ses.data()?.endedAt) return; // déjà fait (le serveur peut recevoir deux fois le même signal)
   const mine = meta.data()?.sid === sid ? meta.data() : {};
   const reported = !!ses.data()?.reported;
@@ -602,6 +607,9 @@ async function closeSession(room, l, createdMs, endedMs) {
       peakViewers: Math.max(Number(ses.data()?.peakViewers) || 0, mine.peak || 0, seen.data().count ? 1 : 0),
       uniqueViewers: seen.data().count,
       messages: messages.data().count,
+      likes: sum('likes'),
+      shares: sum('shares'),
+      newFollowers: fans ? fans.data().count : 0,
     },
     { merge: true },
   );
@@ -805,7 +813,7 @@ exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 3
   if (room.startsWith('live-')) await duo.liveOver(room.slice(5), e.data?.data() || {}).catch((err) => console.error('live à deux', room, err));
   await closeSession(room, e.data?.data() || {}, e.data?.createTime?.toMillis() || endedMs, endedMs).catch((err) => console.error('séance', room, err));
   await publishLives();
-  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `lives/${room}/bans`]) {
+  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `onAir/${room}/reacts`, `lives/${room}/bans`]) {
     // les exclusions ne valent que pour ce live
     if (!again) await db.recursiveDelete(db.collection(path));
     else await deleteBefore(db.collection(path), endedMs);

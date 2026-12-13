@@ -25,6 +25,7 @@ export function LiveShareSheet({
   hostPseudo,
   title,
   gold,
+  onShared,
 }: {
   open: boolean;
   onClose: () => void;
@@ -35,6 +36,8 @@ export function LiveShareSheet({
   /** nom du jeu ou du live (« Lettres d'Or ») */
   title: string;
   gold: string;
+  /** un partage est parti (compté dans le bilan de l'hôte) */
+  onShared?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const me = auth.currentUser?.uid ?? null;
@@ -56,6 +59,7 @@ export function LiveShareSheet({
   const sendTo = (uid: string) => {
     if (!room || !me || sent.has(uid)) return;
     setSent((s) => new Set(s).add(uid));
+    onShared?.();
     addDoc(collection(db, 'invites'), { from: me, to: uid, room, createdAt: serverTimestamp() }).catch(() =>
       setSent((s) => {
         const n = new Set(s);
@@ -64,8 +68,14 @@ export function LiveShareSheet({
       }),
     );
   };
-  const more = () => void Share.share({ message }).catch(() => {});
-  const openApp = (url: string) => void Linking.openURL(url).catch(more);
+  const more = () =>
+    void Share.share({ message })
+      .then((r) => r.action === Share.sharedAction && onShared?.())
+      .catch(() => {});
+  const openApp = (url: string) =>
+    void Linking.openURL(url)
+      .then(() => onShared?.())
+      .catch(more);
 
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>

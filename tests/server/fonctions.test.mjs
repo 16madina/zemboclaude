@@ -212,6 +212,19 @@ test('historique : un live terminé laisse sa séance et ses messages', async ()
   assert.deepEqual(calls.at(-1), ['deleteRoom', ROOM]);
 });
 
+test('bilan : likes, partages et nouveaux abonnés comptés, puis le détail effacé', async () => {
+  await db.doc(`users/${HOST}/followers/ancien00000`).set({ createdAt: Timestamp.fromMillis(Date.now() - 86_400_000) });
+  const { snap, sid } = await start();
+  const at = FieldValue.serverTimestamp();
+  await db.doc(`onAir/${ROOM}/reacts/${VIEW}`).set({ likes: 40, shares: 2, createdAt: at });
+  await db.doc(`onAir/${ROOM}/reacts/${GUEST}`).set({ likes: 5, shares: 0, createdAt: at });
+  await db.doc(`users/${HOST}/followers/${VIEW}`).set({ createdAt: at });
+  await end(snap);
+  const s = (await db.doc(`liveSessions/${sid}`).get()).data();
+  assert.deepEqual([s.likes, s.shares, s.newFollowers], [45, 2, 1]);
+  assert.equal((await db.collection(`onAir/${ROOM}/reacts`).get()).size, 0);
+});
+
 test('signal reçu deux fois : la séance n’est pas comptée deux fois', async () => {
   const { snap, sid } = await start();
   await say(VIEW, 'un');

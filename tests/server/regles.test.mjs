@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { admin, closeAll, code, db, member, phone, wipe } from './outils.mjs';
 
 const { Timestamp } = admin;
@@ -112,6 +112,30 @@ test('historique : visible par son créateur et la modération, modifiable par p
   assert.equal(await code(getDocs(collection(phone(HOST), 'liveSessions', sid, 'log'))), NO);
   assert.equal(await code(getDocs(collection(boss, 'liveSessions', sid, 'log'))), 'ok');
   assert.equal(await code(updateDoc(doc(phone(HOST), 'liveSessions', sid), { peakViewers: 9999 })), NO);
+});
+
+test('likes et partages : les miens seulement, ils ne font que monter, sans abus', async () => {
+  const react = (uid, d, as = uid) => setDoc(doc(phone(as), 'onAir', ROOM, 'reacts', uid), { createdAt: serverTimestamp(), ...d });
+  const more = (uid, d) => updateDoc(doc(phone(uid), 'onAir', ROOM, 'reacts', uid), d);
+  assert.equal(await code(react(VIEW, { likes: 3, shares: 0 })), NO, 'pas de live');
+  await go();
+  assert.equal(await code(react(VIEW, { likes: 9999, shares: 0 })), NO);
+  assert.equal(await code(react(VIEW, { likes: 3, shares: 0 }, HOST)), NO);
+  assert.equal(await code(react(VIEW, { likes: 3, shares: 0 })), 'ok');
+  assert.equal(await code(more(VIEW, { likes: increment(12), shares: increment(1) })), 'ok');
+  assert.equal(await code(more(VIEW, { likes: 1 })), NO);
+  assert.equal(await code(more(VIEW, { likes: increment(500) })), NO);
+  assert.equal(await code(getDoc(doc(phone(HOST), 'onAir', ROOM, 'reacts', VIEW))), NO);
+  // l'hôte peut partager son live, pas l'aimer
+  assert.equal(await code(react(HOST, { likes: 5, shares: 0 })), NO);
+  assert.equal(await code(react(HOST, { likes: 0, shares: 1 })), 'ok');
+  // exclu du live
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
+  assert.equal(await code(more(VIEW, { likes: increment(1) })), NO);
+  // son bilan : l'hôte retrouve son dernier live
+  await db.doc(`liveSessions/${ROOM}_5`).set({ uid: HOST, room: ROOM, startedAt: Timestamp.fromMillis(5) });
+  assert.equal(await code(getDocs(query(collection(phone(HOST), 'liveSessions'), where('uid', '==', HOST), orderBy('startedAt', 'desc'), limit(1)))), 'ok');
+  assert.equal(await code(getDocs(query(collection(phone(VIEW), 'liveSessions'), where('uid', '==', HOST), orderBy('startedAt', 'desc'), limit(1)))), NO);
 });
 
 test('données du serveur : aucun téléphone ne peut les écrire', async () => {

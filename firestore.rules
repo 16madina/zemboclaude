@@ -581,6 +581,23 @@ service cloud.firestore {
         allow create: if isMe(uid) && notBanned() && stampOnly() && exists(/databases/$(database)/documents/onAir/$(room)) && !blockedBy(hostOf(room)) && !bannedFrom(room);
         allow delete: if isMe(uid);
       }
+      // mes likes et mes partages dans ce live : ils ne font que monter, par petits paquets ; l'hôte ne s'aime pas lui-même.
+      // Additionnés par le serveur à la fin, puis effacés : personne ne lit le détail.
+      match /reacts/{uid} {
+        function tally(likes, shares) {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['likes', 'shares', 'createdAt'])
+            && d.likes is int && d.likes >= likes && d.likes <= likes + 300 && d.likes <= 20000
+            && d.shares is int && d.shares >= shares && d.shares <= shares + 20 && d.shares <= 200
+            && (uid != hostOf(room) || d.likes == 0);
+        }
+        function here() {
+          return isMe(uid) && notBanned() && exists(/databases/$(database)/documents/onAir/$(room)) && !blockedBy(hostOf(room)) && !bannedFrom(room);
+        }
+        allow read, delete: if false;
+        allow create: if here() && canWatch() && request.resource.data.createdAt == request.time && tally(0, 0);
+        allow update: if here() && request.resource.data.createdAt == resource.data.createdAt && tally(resource.data.likes, resource.data.shares);
+      }
     }
 
     // Liste des lives de l'accueil, en un seul document tenu par le serveur (mêmes informations que onAir)
