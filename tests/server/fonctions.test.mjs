@@ -122,6 +122,14 @@ test('caméra coupée par l’hôte : droit retiré, rendu, et refusé aussi à 
   assert.deepEqual(jwt((await call('livekitToken', HOST, { room: ROOM })).token).video.canPublishSources, ['camera', 'microphone']);
 });
 
+test('salon audio : aucune caméra possible, ni à l’entrée ni en montant', async () => {
+  await onAir(ROOM, { mode: 'audio' });
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: [GUEST] });
+  assert.deepEqual(jwt((await call('livekitToken', GUEST, { room: ROOM })).token).video.canPublishSources, ['microphone']);
+  await change({ host: HOST, stage: [''] }, { host: HOST, stage: [GUEST] });
+  assert.deepEqual(calls.at(-1)[3].permission.canPublishSources, [2]);
+});
+
 test('autres formats : le micro est coupé par le serveur, sans toucher aux droits', async () => {
   await change({ host: HOST, stage: [GUEST], muted: [] }, { host: HOST, stage: [GUEST], muted: [GUEST] }, `openmic-${HOST}`);
   assert.deepEqual(calls, [['mutePublishedTrack', `openmic-${HOST}`, GUEST, 'TR_micro', true]]);

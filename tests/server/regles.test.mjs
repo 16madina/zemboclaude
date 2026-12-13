@@ -140,3 +140,10 @@ test('couper une caméra : l’hôte seulement ; l’invité ne peut pas se la r
   assert.equal(await code(updateDoc(at(HOST), { camOff: [] })), 'ok');
   assert.equal(await code(updateDoc(at(HOST), { camOff: 'tout' })), NO);
 });
+
+test('salon audio : le type est « video » ou « audio », avec 8 places', async () => {
+  assert.equal(await code(go(HOST, { mode: 'audio' })), 'ok');
+  assert.equal(await code(go(VIEW, { mode: 'autre' })), NO);
+  const at = doc(phone(HOST), 'lives', ROOM);
+  assert.equal(await code(setDoc(at, { host: HOST, stage: Array(8).fill(''), names: {}, muted: [], capacity: 9 })), 'ok');
+});

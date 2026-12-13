@@ -32,6 +32,7 @@ function liveCard(room, d) {
     pseudo: String(d.pseudo || ''),
     name: String(d.name || ''),
     category: String(d.category || ''),
+    mode: d.mode === 'audio' ? 'audio' : 'video',
     audience: d.audience === 'followers' ? 'followers' : 'all',
     comments: ['followers', 'none'].includes(d.comments) ? d.comments : 'all',
     viewers: Math.max(0, Number(d.viewers) || 0),
@@ -41,11 +42,12 @@ function liveCard(room, d) {
 
 /**
  * Ce qu'une personne sur scène peut envoyer, d'après ce que l'hôte a coupé (micro, caméra).
+ * Salon audio (`audioOnly`) : jamais de caméra.
  * Pour LiveKit, une liste vide veut dire « tout est permis » : si les deux sont coupés, c'est canPublish qui devient faux.
  */
-function stageRights(uid, live, S) {
+function stageRights(uid, live, S, audioOnly = false) {
   const off = (l) => Array.isArray(l) && l.includes(uid);
-  const sources = [...(off(live.camOff) ? [] : [S.CAMERA]), ...(off(live.muted) ? [] : [S.MICROPHONE])];
+  const sources = [...(audioOnly || off(live.camOff) ? [] : [S.CAMERA]), ...(off(live.muted) ? [] : [S.MICROPHONE])];
   return { canPublish: sources.length > 0, canPublishSources: sources };
 }
 

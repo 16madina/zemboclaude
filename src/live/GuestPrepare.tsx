@@ -22,7 +22,10 @@ export function GuestPrepare({
   onMic,
   onGo,
   onLeave,
+  audio,
 }: {
+  /** salon audio : pas de caméra */
+  audio?: boolean;
   open: boolean;
   host: string;
   name: string;
@@ -37,12 +40,12 @@ export function GuestPrepare({
   return (
     // toucher à côté ne ferme rien : on ne perd pas sa place par erreur
     <Sheet open={open} onClose={() => {}}>
-      {open && <Body host={host} name={name} cam={cam} mic={mic} onCam={onCam} onMic={onMic} onGo={onGo} onLeave={onLeave} />}
+      {open && <Body host={host} name={name} cam={cam} mic={mic} onCam={onCam} onMic={onMic} onGo={onGo} onLeave={onLeave} audio={audio} />}
     </Sheet>
   );
 }
 
-function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave }: Omit<Parameters<typeof GuestPrepare>[0], 'open'>) {
+function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit<Parameters<typeof GuestPrepare>[0], 'open'>) {
   const [left, setLeft] = useState(SEAT_MS / 1000);
   // l'aperçu rend la caméra avant que le live la prenne
   const [going, setGoing] = useState(false);
@@ -65,14 +68,14 @@ function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave }: Omit<Parame
   return (
     <View style={{ alignItems: 'center' }}>
       <Text style={styles.title}>{`@${host} t’a accepté(e)`}</Text>
-      <Text style={styles.sub}>Vérifie ta caméra : personne ne te voit encore.</Text>
-      <View style={styles.frame}>
+      <Text style={styles.sub}>{audio ? 'Vérifie ton micro : personne ne t’entend encore.' : 'Vérifie ta caméra : personne ne te voit encore.'}</Text>
+      <View style={[styles.frame, audio && styles.frameAudio]}>
         <LinearGradient colors={['#3A2B10', '#120D06']} style={StyleSheet.absoluteFill} />
         <Avatar uid={auth.currentUser?.uid} name={name || 'Toi'} size={84} />
-        <CameraPreview active={cam && !going} style={StyleSheet.absoluteFill as object} />
+        <CameraPreview active={cam && !audio && !going} style={StyleSheet.absoluteFill as object} />
       </View>
       <View style={styles.choices}>
-        <Choice on={cam} icon={cam ? 'video-outline' : 'video-off-outline'} label={cam ? 'Caméra allumée' : 'Audio seulement'} onPress={onCam} />
+        {!audio && <Choice on={cam} icon={cam ? 'video-outline' : 'video-off-outline'} label={cam ? 'Caméra allumée' : 'Audio seulement'} onPress={onCam} />}
         <Choice on={mic} icon={mic ? 'microphone-outline' : 'microphone-off'} label={mic ? 'Micro ouvert' : 'Micro coupé'} onPress={onMic} />
       </View>
       <Pressable
@@ -112,9 +115,19 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 18, fontWeight: '900', textAlign: 'center', marginTop: 6 },
   sub: { color: colors.textDim, fontSize: 13.5, textAlign: 'center', marginTop: 3 },
   frame: { width: 186, height: 248, marginTop: 14, borderRadius: 20, borderWidth: 2, borderColor: colors.gold, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  frameAudio: { width: 116, height: 116, borderRadius: 58 },
   choices: { flexDirection: 'row', gap: 26, marginVertical: 14 },
   choice: { alignItems: 'center', gap: 5, width: 112 },
-  round: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  round: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
   roundOn: { borderColor: colors.gold, backgroundColor: 'rgba(212,175,55,0.16)' },
   choiceText: { color: colors.text, fontSize: 12.5, fontWeight: '700' },
   go: { height: 50, borderRadius: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },

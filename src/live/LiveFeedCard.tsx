@@ -9,7 +9,7 @@ import { auth } from '../lib/firebase';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { Initial } from './LiveViewer';
 import { DemoPreview } from './DemoLive';
-import { FORMAT_LABEL, useOnAirLive, type OnAirLive } from './onair';
+import { FORMAT_LABEL, labelOf, useOnAirLive, type OnAirLive } from './onair';
 import { LettresDor } from '../games/LettresDor';
 import { MotDor } from '../games/MotDor';
 import { Avatar } from '../lib/profiles';
@@ -125,8 +125,8 @@ export const LiveFeedCard = memo(function LiveFeedCard({
             <Text style={styles.liveTagText}>LIVE</Text>
           </LinearGradient>
           <View style={styles.format}>
-            <Ionicons name={ICON[live.format]} size={12} color={colors.goldLight} />
-            <Text style={styles.formatText}>{FORMAT_LABEL[live.format]}</Text>
+            <Ionicons name={live.mode === 'audio' ? 'mic' : ICON[live.format]} size={12} color={colors.goldLight} />
+            <Text style={styles.formatText}>{labelOf(live)}</Text>
           </View>
           <View style={styles.format}>
             <Ionicons name="eye" size={12} color={colors.goldLight} />

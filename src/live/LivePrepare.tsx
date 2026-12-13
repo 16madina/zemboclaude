@@ -25,7 +25,7 @@ export type LiveConfig = {
   category: string;
   audience: AudienceMode;
   comments: CommentsMode;
-  /** audio : caméra coupée au départ ; multi : la liste des invités s'ouvre tout de suite */
+  /** audio : salon audio (pas de caméra, huit places) ; multi : la liste des invités s'ouvre tout de suite */
   mode: 'video' | 'audio' | 'multi';
   /** répétition : la vidéo marche, mais le live n'est annoncé à personne */
   rehearsal: boolean;

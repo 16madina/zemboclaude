@@ -19,6 +19,7 @@ import { useChatAccess } from './chatAccess';
 import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import { LiveShareSheet } from './LiveShareSheet';
+import { AUDIO_SEATS, AudioStage } from './AudioStage';
 import { GiftDrawer } from './GiftDrawer';
 import { GuestHead, type LivePerson } from './GuestCard';
 import { GuestPrepare } from './GuestPrepare';
@@ -28,17 +29,7 @@ import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from
 import { LivePrepare, type LiveConfig } from './LivePrepare';
 import { LookPanel, LookTools, type LookTool } from './LookTools';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
-import {
-  HOST_GONE_MS,
-  roomOf,
-  sendLiveMessage,
-  useHostOnAir,
-  useHostSilence,
-  useLiveChatFeed,
-  useOnAirLive,
-  useWatching,
-  type OnAirLive,
-} from './onair';
+import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from './onair';
 import { useStage } from './stage';
 
 // « Lancer un live » : le live normal, comme sur TikTok.
@@ -47,7 +38,7 @@ import { useStage } from './stage';
 // 3. les spectateurs demandent à monter (ou sont invités) : jusqu'à 6 personnes, caméra et micro ouverts,
 //    dans la disposition choisie par l'hôte (LiveLayout).
 
-const SLOTS = MAX_GUESTS;
+const VIDEO_SEATS = MAX_GUESTS;
 /** une rose envoyée : elle s'envole sur tous les téléphones du live (gratuit, rien n'est enregistré) */
 const ROSE_TOPIC = 'zembo-rose';
 /** Micro et caméra d'un invité : couper tout de suite, ou demander (rallumer à sa place n'est pas possible) */
@@ -99,7 +90,14 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     title: config?.title ?? '',
     pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
-    config: { description: '', comments: config?.comments ?? 'all', rules: '', audience: config?.audience, category: config?.category },
+    config: {
+      description: '',
+      comments: config?.comments ?? 'all',
+      rules: '',
+      audience: config?.audience,
+      category: config?.category,
+      mode: config?.mode === 'audio' ? 'audio' : 'video',
+    },
   });
   useEffect(() => {
     if (hostAir.stopped) onClose();
@@ -107,6 +105,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const air = useOnAirLive(room);
   const silent = useHostSilence(isHost ? null : air);
   const ended = !isHost && (air === null || silent > HOST_GONE_MS);
+  // salon audio : pas de caméra, huit places en ronds (AudioStage) ; le reste du live est le même
+  const audio = isHost ? config?.mode === 'audio' : (air ?? start)?.mode === 'audio';
+  const SLOTS = audio ? AUDIO_SEATS : VIDEO_SEATS;
   const stage = useStage(room, { host: isHost, slots: SLOTS, pseudo, capacity: SLOTS + 1 });
   const role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
   const asked = stage.role === 'requested';
@@ -136,7 +137,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       .finally(() => setFollowBusy(false));
   };
   useWatching(isHost || ended || !allowed ? null : room);
-  const media = useLiveMedia(ended || !allowed ? null : room, { publish: onAir, camera: camOn && !camBlocked, mic: micOn && !mutedByHost, name: pseudo });
+  const media = useLiveMedia(ended || !allowed ? null : room, { publish: onAir, camera: !audio && camOn && !camBlocked, mic: micOn && !mutedByHost, name: pseudo });
 
   // l'apparence et la disposition choisies par l'hôte, envoyées à tout le live (et redite, pour ceux qui arrivent)
   const [look, setLook] = useState<Look>(NO_LOOK);
@@ -199,7 +200,13 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
 
   const guests = stage.stage
     .filter(Boolean)
-    .map((uid) => ({ uid, me: uid === me, name: stage.names[uid] || 'Invité', mic: !stage.muted.includes(uid) && (uid === me ? micOn : media.status !== 'on' || media.micOn(uid)), speaking: speakers.has(uid === me ? 'me' : uid) }));
+    .map((uid) => ({
+      uid,
+      me: uid === me,
+      name: stage.names[uid] || 'Invité',
+      mic: !stage.muted.includes(uid) && (uid === me ? micOn : media.status !== 'on' || media.micOn(uid)),
+      speaking: speakers.has(uid === me ? 'me' : uid),
+    }));
   const free = SLOTS - guests.length;
 
   // ── commentaires ──
@@ -207,7 +214,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const msgMenu = useMessageMenu(room, isHost);
   const access = useChatAccess(air ?? start, isHost);
   const msgs: LiveMsg[] = useMemo(
-    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
+    () =>
+      feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
     [feed, me],
   );
   const send = (t: string) => {
@@ -293,6 +301,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const doGuest = (uid: string, name: string, a: GuestAction) => {
     if (a === 'askMic') return ask(uid, name, 'mic');
     if (a === 'askCam') return ask(uid, name, 'cam');
+    if (a === 'unmute' && audio) run(stage.lowerHand(uid));
     if (a === 'mute' || a === 'unmute') return run(stage.toggleMute(uid));
     run(stage.toggleCam(uid));
     // rendue, mais toujours éteinte : c'est à l'invité de l'allumer
@@ -346,10 +355,24 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     return subscribe(REPLY_TOPIC, (data, from) => {
       const r = readReply(data);
       const name = nameOf.current(from);
-      if (r && name) toast.show(r.ok ? `${name} allume ${r.what === 'cam' ? 'sa caméra' : 'son micro'}` : `${name} préfère ne pas allumer ${r.what === 'cam' ? 'sa caméra' : 'son micro'}`);
+      if (r && name)
+        toast.show(r.ok ? `${name} allume ${r.what === 'cam' ? 'sa caméra' : 'son micro'}` : `${name} préfère ne pas allumer ${r.what === 'cam' ? 'sa caméra' : 'son micro'}`);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHost]);
+
+  // salon audio : qui lève la main (parmi les personnes montées)
+  const hands = audio ? stage.hands.filter((u) => stage.stage.includes(u)) : [];
+  const handUp = hands.includes(me);
+  const handKey = hands.join(',');
+  const handsBefore = useRef<string[]>([]);
+  useEffect(() => {
+    const cur = handKey ? handKey.split(',') : [];
+    const fresh = cur.find((u) => !handsBefore.current.includes(u));
+    handsBefore.current = cur;
+    if (isHost && fresh) toast.show(`${nameOf.current(fresh) ?? 'Quelqu’un'} lève la main`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handKey]);
 
   const askRise = () => {
     if (asked) {
@@ -360,8 +383,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     toast.show('Demande envoyée : l’hôte doit accepter');
   };
   const leaveStage = () => {
+    if (handUp) run(stage.raiseHand(false));
     run(stage.leave());
-    toast.show('Tu n’es plus à l’écran');
+    toast.show(audio ? 'Tu écoutes maintenant' : 'Tu n’es plus à l’écran');
   };
   const askClose = () => {
     if (!isHost) return onClose();
@@ -378,7 +402,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     uid: stage.hostUid || (isHost ? me : ''),
     me: isHost,
     name: hostName,
-    mic: !isHost || micOn,
+    mic: isHost ? micOn : !audio || media.status !== 'on' || media.micOn(stage.hostUid),
     speaking: speakers.has(isHost ? 'me' : stage.hostUid),
     host: true,
   };
@@ -392,7 +416,8 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   const cells = layoutCells(shown, W - 20, gridH, 6);
   const grid = !!cells;
   // clavier ouvert : les commentaires montent sur un fond sombre, bien séparés des cadres
-  const chatH = kbOpen ? 120 : cells ? Math.max(110, Math.min(avail - gridH - 14, H * 0.32)) : H * 0.32;
+  const [audioH, setAudioH] = useState(H < 740 ? 300 : 390);
+  const chatH = kbOpen ? 120 : audio ? Math.max(100, avail - audioH - 8) : cells ? Math.max(110, Math.min(avail - gridH - 14, H * 0.32)) : H * 0.32;
   const main = big ?? hostPerson;
   const mainCam = big ? media.cameraOf(big.me ? 'me' : big.uid) : hostCam;
   const rest = big ? [hostPerson, ...others.filter((p) => p !== big)] : others;
@@ -401,16 +426,50 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   // « Latéral droit » : six cases, un peu plus petites pour laisser voir l'hôte
   const tileW = shown === 'side' ? 87 : 92;
   const tileH = Math.min(shown === 'side' ? 92 : 124, Math.floor((avail - 10) / Math.max(1, rest.length + empty)) - 8);
-  const note = media.status === 'error' ? (media.why ?? 'Connexion à la vidéo impossible pour le moment') : media.status === 'connecting' ? 'Connexion…' : !mediaAvailable ? 'La vidéo marche dans l’app installée' : null;
+  const note =
+    media.status === 'error'
+      ? (media.why ?? 'Connexion à la vidéo impossible pour le moment')
+      : media.status === 'connecting'
+        ? 'Connexion…'
+        : !mediaAvailable
+          ? 'La vidéo marche dans l’app installée'
+          : null;
 
+  /** une place vide touchée : l'hôte invite (ou voit les demandes), un spectateur demande à monter */
+  const touchEmpty = (first: boolean) => {
+    tap();
+    if (role === 'guest') return;
+    if (isHost) return stage.requests.length ? setSheet('guests') : openInvite();
+    if ((asked && first) || (!asked && stage.canRequest)) return askRise();
+    toast.show(asked ? 'Ta demande est déjà envoyée' : 'L’hôte n’accepte pas de demande pour le moment');
+  };
   const toggleMic = () => (mutedByHost ? toast.show('L’hôte a coupé ton micro') : setMicOn((v) => !v));
   // à droite du champ (maquette) : invités, rose, cadeau, partage, trois points
   const buttons = (
     <View style={styles.buttons}>
+      {audio && onAir && (
+        <BarButton
+          icon={micOn && !mutedByHost ? 'mic' : 'mic-off'}
+          label={micOn && !mutedByHost ? 'Couper mon micro' : 'Ouvrir mon micro'}
+          on={micOn && !mutedByHost}
+          off={!micOn || mutedByHost}
+          onPress={toggleMic}
+        />
+      )}
       {role === 'host' && <BarButton icon="people-outline" label="Invités" badge={stage.requests.length} onPress={() => setSheet('guests')} />}
-      {role === 'viewer' && stage.canRequest && <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Annuler ma demande' : 'Demander à monter'} on={asked} onPress={askRise} />}
-      {role === 'guest' && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
-      <BarButton emoji="🌹" label="Envoyer une rose" onPress={sendRose} />
+      {role === 'viewer' && stage.canRequest && (
+        <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Annuler ma demande' : 'Demander à monter'} on={asked} onPress={askRise} />
+      )}
+      {role === 'guest' && !audio && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
+      {role === 'guest' && audio && (
+        <BarButton
+          icon={handUp ? 'hand-left' : 'hand-left-outline'}
+          label={handUp ? 'Baisser la main' : 'Lever la main'}
+          on={handUp}
+          onPress={() => run(stage.raiseHand(!handUp))}
+        />
+      )}
+      {!audio && <BarButton emoji="🌹" label="Envoyer une rose" onPress={sendRose} />}
       <BarButton emoji="🎁" label="Cadeaux" onPress={() => (setGiftFor(null), setSheet('gifts'))} />
       <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />
       <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
@@ -421,7 +480,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
     <View style={styles.root}>
       {/* en grand : l'hôte, ou l'invité agrandi ; en grille, chacun a sa case */}
       <LinearGradient colors={['#3A2B10', '#120D06', '#0A0806']} style={StyleSheet.absoluteFill} />
-      {grid ? null : mainCam ? (
+      {grid || audio ? null : mainCam ? (
         <CameraFeed trackRef={mainCam} mirror={main.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.center, { gap: 12, paddingBottom: 120, paddingRight: rest.length + empty ? 90 : 0 }]}>
@@ -429,8 +488,13 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           <Text style={styles.note}>{note ?? (main.me ? (camOn ? 'Ta caméra s’allume…' : 'Ta caméra est coupée') : `${main.name} est en direct, sans caméra`)}</Text>
         </View>
       )}
-      {!grid && !big && !!mainCam && <LookColors look={look} />}
-      <LinearGradient colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.65)']} locations={[0, 0.18, 0.55, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      {!audio && !grid && !big && !!mainCam && <LookColors look={look} />}
+      <LinearGradient
+        colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.65)']}
+        locations={[0, 0.18, 0.55, 1]}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
       {/* toucher l'écran : un cœur */}
       <Pressable
         style={StyleSheet.absoluteFill}
@@ -444,7 +508,13 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       <View style={[styles.top, { top: T + 6 }]} pointerEvents="box-none">
         <View style={styles.hostChip}>
           {/* un spectateur touche l'hôte : sa fiche */}
-          <Pressable disabled={isHost} onPress={() => openPerson(stage.hostUid, hostName)} style={styles.hostWho} accessibilityRole="button" accessibilityLabel={`Fiche de ${hostName}`}>
+          <Pressable
+            disabled={isHost}
+            onPress={() => openPerson(stage.hostUid, hostName)}
+            style={styles.hostWho}
+            accessibilityRole="button"
+            accessibilityLabel={`Fiche de ${hostName}`}
+          >
             <Avatar uid={stage.hostUid || (isHost ? me : '')} name={hostName} size={34} />
             <View style={{ flexShrink: 1 }}>
               <Text style={styles.hostName} numberOfLines={1}>
@@ -456,10 +526,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
             </View>
           </Pressable>
           {!isHost && !!me && !!stage.hostUid && (
-            <Pressable
-              onPress={() => follow(!following)}
-              style={following ? L.followOn : L.followOff}
-            >
+            <Pressable onPress={() => follow(!following)} style={following ? L.followOn : L.followOff}>
               <Text style={following ? L.followTextOn : L.followTextOff}>{following ? 'Suivi' : 'Suivre'}</Text>
             </Pressable>
           )}
@@ -472,6 +539,12 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         ) : (
           <LiveBadge />
         )}
+        {audio && (
+          <Pill>
+            <Ionicons name="mic" size={12} color={colors.goldLight} />
+            <Text style={L.pillText}>Audio</Text>
+          </Pill>
+        )}
         <Pill>
           <Ionicons name="eye" size={12} color={colors.text} />
           <Text style={L.pillText}>{air?.viewers ?? 0}</Text>
@@ -481,113 +554,127 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         </Pressable>
       </View>
 
+      {audio && (
+        <AudioStage
+          host={hostPerson}
+          people={others}
+          hands={hands}
+          empty={free}
+          emptyLabel={isHost ? 'Inviter' : role === 'guest' ? 'Libre' : 'Demander'}
+          waiting={asked}
+          compact={H < 740}
+          onPerson={(p) => openPerson(p.uid, p.name)}
+          onEmpty={touchEmpty}
+          onHeight={setAudioH}
+          top={T + 62}
+        />
+      )}
       {/* les personnes dans le live : en cases à droite (panneau) ou en grille */}
-      <View style={[grid ? styles.grid : styles.guests, { top: T + 62 }]} pointerEvents="box-none">
-        {(grid ? [main, ...rest] : rest).map((p, i) => {
-          const cam = media.cameraOf(p.me ? 'me' : p.uid);
-          return (
-            <Pressable
-              key={p.uid || 'hote'}
-              disabled={p.me && !(p.host && big)}
-              onPress={() => (p.host && isHost ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : openPerson(p.uid, p.name))}
-              style={[styles.tile, cells ? cells[i] : { width: tileW, height: tileH }, p.speaking && p.mic && styles.tileOn]}
-              accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
-            >
-              {cam ? (
-                <CameraFeed trackRef={cam} mirror={p.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
-              ) : (
-                <View style={[StyleSheet.absoluteFill, styles.center]}>
-                  <Avatar uid={p.uid} name={p.name} size={cells ? Math.min(64, cells[i].height * 0.45) : Math.min(46, tileH * 0.5)} />
+      {!audio && (
+        <View style={[grid ? styles.grid : styles.guests, { top: T + 62 }]} pointerEvents="box-none">
+          {(grid ? [main, ...rest] : rest).map((p, i) => {
+            const cam = media.cameraOf(p.me ? 'me' : p.uid);
+            return (
+              <Pressable
+                key={p.uid || 'hote'}
+                disabled={p.me && !(p.host && big)}
+                onPress={() => (p.host && isHost ? (tap(), setLayout((l) => ({ ...l, big: '' }))) : openPerson(p.uid, p.name))}
+                style={[styles.tile, cells ? cells[i] : { width: tileW, height: tileH }, p.speaking && p.mic && styles.tileOn]}
+                accessibilityLabel={`${p.name}, dans le live${p.mic ? '' : ', micro coupé'}`}
+              >
+                {cam ? (
+                  <CameraFeed trackRef={cam} mirror={p.me && media.facing === 'user'} style={StyleSheet.absoluteFill} />
+                ) : (
+                  <View style={[StyleSheet.absoluteFill, styles.center]}>
+                    <Avatar uid={p.uid} name={p.name} size={cells ? Math.min(64, cells[i].height * 0.45) : Math.min(46, tileH * 0.5)} />
+                  </View>
+                )}
+                {p.host && !!cam && <LookColors look={look} />}
+                {!!awayEnds[p.uid] && !p.me && <AwayBadge endsAt={awayEnds[p.uid]} compact />}
+                <View style={styles.tileFoot}>
+                  {!p.mic && <Ionicons name="mic-off" size={11} color="#FF8A80" />}
+                  <Text style={styles.tileName} numberOfLines={1}>
+                    {p.me ? 'Toi' : p.name}
+                  </Text>
                 </View>
-              )}
-              {p.host && !!cam && <LookColors look={look} />}
-              {!!awayEnds[p.uid] && !p.me && <AwayBadge endsAt={awayEnds[p.uid]} compact />}
-              <View style={styles.tileFoot}>
-                {!p.mic && <Ionicons name="mic-off" size={11} color="#FF8A80" />}
-                <Text style={styles.tileName} numberOfLines={1}>
-                  {p.me ? 'Toi' : p.name}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        })}
-        {/* les cases vides : l'hôte invite, un spectateur demande à monter */}
-        {Array.from({ length: empty }, (_, i) => {
-          const waiting = asked && i === 0;
-          return (
-            <Pressable
-              key={`vide-${i}`}
-              disabled={role === 'guest'}
-              onPress={() => {
-                tap();
-                if (isHost) return stage.requests.length ? setSheet('guests') : openInvite();
-                if (waiting || (!asked && stage.canRequest)) return askRise();
-                toast.show(asked ? 'Ta demande est déjà envoyée' : 'L’hôte n’accepte pas de demande pour le moment');
-              }}
-              style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { width: tileW, height: tileH }]}
-              accessibilityRole="button"
-              accessibilityLabel={isHost ? 'Case vide : inviter quelqu’un' : waiting ? 'Demande envoyée, toucher pour annuler' : 'Case vide : demander à monter'}
-            >
-              <Ionicons name={waiting ? 'time-outline' : 'add'} size={cells ? 28 : 22} color={waiting ? colors.goldLight : '#fff'} />
-              <Text style={styles.inviteText}>{isHost ? 'Inviter' : waiting ? 'En attente' : role === 'guest' ? 'Libre' : 'Demander'}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <LookEffect look={look} />
+              </Pressable>
+            );
+          })}
+          {/* les cases vides : l'hôte invite, un spectateur demande à monter */}
+          {Array.from({ length: empty }, (_, i) => {
+            const waiting = asked && i === 0;
+            return (
+              <Pressable
+                key={`vide-${i}`}
+                disabled={role === 'guest'}
+                onPress={() => touchEmpty(i === 0)}
+                style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { width: tileW, height: tileH }]}
+                accessibilityRole="button"
+                accessibilityLabel={isHost ? 'Case vide : inviter quelqu’un' : waiting ? 'Demande envoyée, toucher pour annuler' : 'Case vide : demander à monter'}
+              >
+                <Ionicons name={waiting ? 'time-outline' : 'add'} size={cells ? 28 : 22} color={waiting ? colors.goldLight : '#fff'} />
+                <Text style={styles.inviteText}>{isHost ? 'Inviter' : waiting ? 'En attente' : role === 'guest' ? 'Libre' : 'Demander'}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+      {!audio && <LookEffect look={look} />}
 
       {/* en bas : les commentaires, les boutons, la saisie */}
-      <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (!!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
-        <View style={[styles.comments, { height: chatH }, !kbOpen && !cells && rest.length + empty > 0 && { marginRight: tileW + 18 }]} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (audio || !!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
+        <View style={[styles.comments, { height: chatH }, !audio && !kbOpen && !cells && rest.length + empty > 0 && { marginRight: tileW + 18 }]} pointerEvents="box-none">
           <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={msgMenu} />
         </View>
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
-        {!kbOpen && !!tool && (
-          <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-            <LookPanel look={look} tool={tool} onLook={setLook} onClose={() => setTool(null)} />
-          </View>
-        )}
-        {media.lost && (
-          <View style={styles.muted} accessibilityRole="alert">
-            <Ionicons name="cloud-offline-outline" size={14} color={colors.goldLight} />
-            <Text style={[styles.mutedText, { color: colors.goldLight }]}>Connexion perdue, on te reconnecte…</Text>
-          </View>
-        )}
-        {!kbOpen && onAir && (!micOn || mutedByHost) && (
-          <Pressable onPress={() => (tap(), toggleMic())} style={styles.muted} accessibilityRole="button">
-            <Ionicons name="mic-off" size={14} color="#FF8A80" />
-            <Text style={styles.mutedText}>{mutedByHost ? 'L’hôte a coupé ton micro' : 'Micro coupé · touche pour le rouvrir'}</Text>
-          </Pressable>
-        )}
-        {access.canChat ? (
-          <ChatInput onSend={send} placeholder="Commenter…" smileyEnd right={kbOpen ? null : buttons} />
-        ) : (
-          <View style={[styles.closedRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-            <Text style={styles.closed} numberOfLines={2}>
-              {access.note}
-            </Text>
-            {buttons}
-          </View>
-        )}
+          {!kbOpen && !!tool && (
+            <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+              <LookPanel look={look} tool={tool} onLook={setLook} onClose={() => setTool(null)} />
+            </View>
+          )}
+          {media.lost && (
+            <View style={styles.muted} accessibilityRole="alert">
+              <Ionicons name="cloud-offline-outline" size={14} color={colors.goldLight} />
+              <Text style={[styles.mutedText, { color: colors.goldLight }]}>Connexion perdue, on te reconnecte…</Text>
+            </View>
+          )}
+          {!kbOpen && onAir && (!micOn || mutedByHost) && (
+            <Pressable onPress={() => (tap(), toggleMic())} style={styles.muted} accessibilityRole="button">
+              <Ionicons name="mic-off" size={14} color="#FF8A80" />
+              <Text style={styles.mutedText}>{mutedByHost ? 'L’hôte a coupé ton micro' : 'Micro coupé · touche pour le rouvrir'}</Text>
+            </Pressable>
+          )}
+          {access.canChat ? (
+            <ChatInput onSend={send} placeholder="Commenter…" smileyEnd right={kbOpen ? null : buttons} />
+          ) : (
+            <View style={[styles.closedRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+              <Text style={styles.closed} numberOfLines={2}>
+                {access.note}
+              </Text>
+              {buttons}
+            </View>
+          )}
         </View>
       </KeyboardAvoidingView>
 
       {fly.layer}
       <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${giftFor?.name ?? hostName}`} first={giftFor?.gift} />
-      <Toast text={toast.text} top={T + 70} />
+      <Toast text={toast.text} top={audio ? T + 62 + audioH - 8 : T + 70} />
 
       {/* l'hôte : qui veut monter, qui est déjà là */}
       <Sheet open={sheet === 'guests'} onClose={close} title="Invités" subtitle={free ? `${free} place(s) libre(s) sur ${SLOTS}` : `Les ${SLOTS} places sont prises`}>
-        <LayoutPicker
-          layout={layout}
-          guests={guests.length}
-          onPick={(id, fits) => {
-            close();
-            if (!fits) return toast.show(`Vous êtes trop nombreux pour cette disposition : ${guests.length} invités en ce moment`);
-            setLayout({ id, big: '' });
-          }}
-        />
-        <ScrollView style={{ maxHeight: H * 0.26 }}>
+        {!audio && (
+          <LayoutPicker
+            layout={layout}
+            guests={guests.length}
+            onPick={(id, fits) => {
+              close();
+              if (!fits) return toast.show(`Vous êtes trop nombreux pour cette disposition : ${guests.length} invités en ce moment`);
+              setLayout({ id, big: '' });
+            }}
+          />
+        )}
+        <ScrollView style={{ maxHeight: H * (audio ? 0.4 : 0.26) }}>
           {stage.requests.map((r) => (
             <View key={r.uid} style={L.rowCard}>
               <Avatar uid={r.uid} name={r.pseudo || 'Invité'} size={38} />
@@ -617,7 +704,9 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
               </Pressable>
             </View>
           ))}
-          {!stage.requests.length && !guests.length && <Text style={[L.sub, { marginBottom: 10 }]}>Personne n’a encore demandé à monter. Les spectateurs touchent une case vide pour demander.</Text>}
+          {!stage.requests.length && !guests.length && (
+            <Text style={[L.sub, { marginBottom: 10 }]}>Personne n’a encore demandé à monter. Les spectateurs touchent une case vide pour demander.</Text>
+          )}
         </ScrollView>
         <Pressable
           onPress={() => {
@@ -652,17 +741,29 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         {!!picked &&
           isHost &&
           [
-            layout.big === picked.uid
-              ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
-              : { emoji: '🔍', title: 'Agrandir', sub: 'Cette personne prend la grande place', action: () => setLayout((l) => ({ ...l, big: picked.uid })), danger: false },
+            ...(audio
+              ? []
+              : [
+                  layout.big === picked.uid
+                    ? { emoji: '↩️', title: 'Me remettre en grand', sub: 'Tu reprends la grande place', action: () => setLayout((l) => ({ ...l, big: '' })), danger: false }
+                    : { emoji: '🔍', title: 'Agrandir', sub: 'Cette personne prend la grande place', action: () => setLayout((l) => ({ ...l, big: picked.uid })), danger: false },
+                ]),
             ...guestActions({
               muted: stage.muted.includes(picked.uid),
               micOn: media.status !== 'on' || media.micOn(picked.uid),
               camBlocked: stage.camOff.includes(picked.uid),
               camOn: !!media.cameraOf(picked.uid),
-            }).map((a) => ({ ...GUEST_ROWS[a], action: () => doGuest(picked.uid, picked.name, a), danger: false })),
+            })
+              .slice(0, audio ? 1 : 2)
+              .map((a) => ({ ...GUEST_ROWS[a], action: () => doGuest(picked.uid, picked.name, a), danger: false })),
             { emoji: '⬇️', title: 'Faire descendre', sub: 'La personne redevient spectatrice', action: () => run(stage.remove(picked.uid)), danger: false },
-            { emoji: '🚫', title: 'Exclure du live', sub: 'Elle sort et ne peut pas revenir avant la fin', action: () => room && safety.exclude(room, picked.uid, picked.name), danger: true },
+            {
+              emoji: '🚫',
+              title: 'Exclure du live',
+              sub: 'Elle sort et ne peut pas revenir avant la fin',
+              action: () => room && safety.exclude(room, picked.uid, picked.name),
+              danger: true,
+            },
           ].map((it) => (
             <OptionRow
               key={it.title}
@@ -678,6 +779,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           ))}
       </Sheet>
       <GuestPrepare
+        audio={audio}
         open={role === 'guest' && !ready && !ended}
         host={hostName}
         name={pseudo}
@@ -687,7 +789,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
         onMic={toggleMic}
         onGo={() => {
           setReady(true);
-          toast.show(`Tu es en direct${camOn && !camBlocked ? '' : ', sans caméra'}${micOn && !mutedByHost ? '' : ', micro coupé'}`);
+          toast.show(`Tu es en direct${audio || (camOn && !camBlocked) ? '' : ', sans caméra'}${micOn && !mutedByHost ? '' : ', micro coupé'}`);
         }}
         onLeave={(late) => {
           run(stage.leave());
@@ -697,7 +799,7 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} overLive />
       <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what={isHost ? 'à ton live' : 'à ce live'} />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
-        {onAir && (
+        {onAir && !audio && (
           <LookTools
             look={look}
             host={isHost}
@@ -716,8 +818,15 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
               { emoji: '⏹', title: 'Terminer le live', sub: 'Il s’arrête pour tout le monde', action: askClose, danger: true },
             ]
           : [
+              ...(audio && role === 'guest' ? [{ emoji: '⬇️', title: 'Descendre', sub: 'Tu restes dans le live pour écouter', action: leaveStage, danger: false }] : []),
               { emoji: '👋', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: openInvite, danger: false },
-              { emoji: '🚩', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: () => safety.report({ type: 'live', ref: room ?? 'live', uid: stage.hostUid, pseudo: hostName }), danger: false },
+              {
+                emoji: '🚩',
+                title: 'Signaler le live',
+                sub: 'Prévenir la modération Zembo',
+                action: () => safety.report({ type: 'live', ref: room ?? 'live', uid: stage.hostUid, pseudo: hostName }),
+                danger: false,
+              },
               { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
             ]
         ).map((it) => (
@@ -734,14 +843,27 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
           />
         ))}
       </Sheet>
-      <LiveShareSheet open={shareOpen} onClose={() => setShareOpen(false)} room={room} hostUid={stage.hostUid || (isHost ? me : '')} hostPseudo={hostName} title={title} gold={colors.gold} />
+      <LiveShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        room={room}
+        hostUid={stage.hostUid || (isHost ? me : '')}
+        hostPseudo={hostName}
+        title={title}
+        gold={colors.gold}
+      />
 
       {!ended && !allowed && settled && (
         <View style={styles.gate}>
           <Avatar uid={stage.hostUid || start?.uid} name={hostName} size={84} />
           <Text style={styles.gateTitle}>Live réservé aux abonnés</Text>
           <Text style={styles.gateText}>Abonne-toi à @{hostName} pour entrer dans ce live.</Text>
-          <Pressable onPress={() => follow(true)} disabled={followBusy || !stage.hostUid} style={{ alignSelf: 'stretch', opacity: followBusy ? 0.6 : 1 }} accessibilityRole="button">
+          <Pressable
+            onPress={() => follow(true)}
+            disabled={followBusy || !stage.hostUid}
+            style={{ alignSelf: 'stretch', opacity: followBusy ? 0.6 : 1 }}
+            accessibilityRole="button"
+          >
             <LinearGradient colors={goldGradient} style={styles.go}>
               <Text style={styles.goText}>S’abonner et entrer</Text>
             </LinearGradient>
@@ -756,10 +878,32 @@ export function SimpleLiveRoom({ onClose, hostRoom, start, config }: { onClose: 
   );
 }
 
-function BarButton({ icon, emoji, label, onPress, on, badge }: { icon?: keyof typeof Ionicons.glyphMap; emoji?: string; label: string; onPress: () => void; on?: boolean; badge?: number }) {
+function BarButton({
+  icon,
+  emoji,
+  label,
+  onPress,
+  on,
+  off,
+  badge,
+}: {
+  icon?: keyof typeof Ionicons.glyphMap;
+  emoji?: string;
+  label: string;
+  onPress: () => void;
+  on?: boolean;
+  /** coupé : en rouge */ off?: boolean;
+  badge?: number;
+}) {
   return (
-    <Pressable onPress={() => (tap(), onPress())} hitSlop={4} style={({ pressed }) => [styles.barBtn, pressed && { transform: [{ scale: 0.88 }] }]} accessibilityRole="button" accessibilityLabel={badge ? `${label}, ${badge} demande(s)` : label}>
-      {emoji ? <Text style={styles.barEmoji}>{emoji}</Text> : <Ionicons name={icon} size={25} color={on ? colors.goldLight : '#fff'} style={styles.barIcon} />}
+    <Pressable
+      onPress={() => (tap(), onPress())}
+      hitSlop={4}
+      style={({ pressed }) => [styles.barBtn, pressed && { transform: [{ scale: 0.88 }] }]}
+      accessibilityRole="button"
+      accessibilityLabel={badge ? `${label}, ${badge} demande(s)` : label}
+    >
+      {emoji ? <Text style={styles.barEmoji}>{emoji}</Text> : <Ionicons name={icon} size={25} color={off ? '#FF8A80' : on ? colors.goldLight : '#fff'} style={styles.barIcon} />}
       {!!badge && (
         <View style={styles.badge}>
           <Text style={styles.badgeText}>{badge}</Text>
@@ -778,7 +922,17 @@ const styles = StyleSheet.create({
   goText: { color: '#1D1405', fontSize: 17, fontWeight: '900' },
 
   top: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  hostChip: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 3, paddingRight: 10, paddingVertical: 3, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)' },
+  hostChip: {
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 3,
+    paddingRight: 10,
+    paddingVertical: 3,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
   hostWho: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7 },
   hostName: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
   liveTitle: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600' },
@@ -787,7 +941,18 @@ const styles = StyleSheet.create({
   grid: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   tile: { width: 92, borderRadius: 14, overflow: 'hidden', backgroundColor: '#1A1410', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.35)' },
   tileOn: { borderColor: colors.gold },
-  tileFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 4, backgroundColor: 'rgba(0,0,0,0.5)' },
+  tileFoot: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
   tileName: { flex: 1, color: '#fff', fontSize: 11, fontWeight: '800' },
 
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0 },
@@ -798,10 +963,32 @@ const styles = StyleSheet.create({
   barBtn: { width: 35, height: 42, alignItems: 'center', justifyContent: 'center' },
   barIcon: { textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
   barEmoji: { fontSize: 24 },
-  muted: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginLeft: 12, marginBottom: 8, paddingHorizontal: 12, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.55)' },
+  muted: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginLeft: 12,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
   mutedText: { color: '#FF8A80', fontSize: 12, fontWeight: '800' },
   closedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  badge: { position: 'absolute', top: 0, right: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#FF2D55', alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    position: 'absolute',
+    top: 0,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: '#FF2D55',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   badgeText: { color: '#fff', fontSize: 10.5, fontWeight: '900' },
   inviteTile: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderColor: 'rgba(243,210,122,0.7)' },
   inviteText: { color: '#fff', fontSize: 11.5, fontWeight: '800' },

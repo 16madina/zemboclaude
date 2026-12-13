@@ -91,7 +91,7 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
     canSubscribe: true,
     canPublish: onStage,
     canPublishData: true,
-    ...(onStage && format === 'live' ? stageRights(host ? '' : uid, live, TrackSource) : {}),
+    ...(onStage && format === 'live' ? stageRights(host ? '' : uid, live, TrackSource, air.data()?.mode === 'audio') : {}),
   });
   return { url: LIVEKIT_URL, token: await at.toJwt(), onStage, host };
 });
@@ -122,6 +122,7 @@ exports.liveStageChanged = onDocumentUpdated(
     const svc = roomService();
     // live normal : le serveur retire vraiment le droit d'ouvrir le micro ou la caméra ; une app modifiée ne peut pas passer outre
     const strict = room.startsWith('live-');
+    const audioOnly = strict && (await getFirestore().doc(`onAir/${room}`).get()).data()?.mode === 'audio';
     const set = (identity, canPublish) =>
       svc
         .updateParticipant(room, identity, {
@@ -129,7 +130,7 @@ exports.liveStageChanged = onDocumentUpdated(
             canPublish,
             canSubscribe: true,
             canPublishData: true,
-            ...(strict && canPublish ? stageRights(identity, cur, TrackSource) : {}),
+            ...(strict && canPublish ? stageRights(identity, cur, TrackSource, audioOnly) : {}),
           },
         })
         .catch(() => {}); // pas encore connecté : il recevra le bon droit à sa connexion
@@ -623,8 +624,8 @@ exports.liveStarted = onDocumentCreated({ ...on('onAir/{room}'), timeoutSeconds:
   await publishLives();
   // un live coupé puis relancé ne prévient pas deux fois (une alerte par quart d'heure)
   if (!(await withinRate(`${l.uid}_livepush`, 1, 900))) return;
-  const label = FORMAT_LABEL[l.format] || 'Live';
-  const title = l.title && l.title !== label ? `${label} · ${l.title}` : label;
+  const label = l.mode === 'audio' ? 'Live audio' : FORMAT_LABEL[l.format] || 'Live';
+  const title = l.title && ![label, 'Live'].includes(l.title) ? `${label} · ${l.title}` : label;
   // tous les abonnés, par paquets de 1000
   const all = getFirestore().collection(`users/${l.uid}/followers`).orderBy('__name__').limit(1000);
   for (let page = await all.get(); page.size; page = page.size === 1000 ? await all.startAfter(page.docs[999]).get() : { size: 0 }) {

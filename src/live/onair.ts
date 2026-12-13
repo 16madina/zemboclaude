@@ -27,6 +27,9 @@ export const FORMAT_LABEL: Record<LiveFormat, string> = {
   live: 'Live',
 };
 
+/** Le nom du format à l'écran (« Live audio » pour un salon audio) */
+export const labelOf = (l: { format: LiveFormat; mode?: 'video' | 'audio' }) => (l.mode === 'audio' ? 'Live audio' : FORMAT_LABEL[l.format]);
+
 /** Qui peut écrire dans le chat d'un live */
 export type CommentsMode = 'all' | 'followers' | 'none';
 /** Qui peut regarder un live : tout le monde, ou seulement les abonnés de l'hôte */
@@ -58,6 +61,8 @@ export type OnAirLive = {
   audience: AudienceMode;
   /** sujet choisi par l'hôte (live normal) */
   category: string;
+  /** salon audio : pas de caméra (live normal) */
+  mode: 'video' | 'audio';
   /** live d'exemple (fictif) : montre à quoi ressemblera l'accueil, ouvre la démonstration */
   demo?: boolean;
   /** image de fond de la carte (exemples) */
@@ -118,6 +123,7 @@ function toLive(room: string, d: Record<string, unknown>): OnAirLive {
     comments: d.comments === 'followers' || d.comments === 'none' ? d.comments : 'all',
     audience: d.audience === 'followers' ? 'followers' : 'all',
     category: String(d.category ?? ''),
+    mode: d.mode === 'audio' ? 'audio' : 'video',
     startedAt: ms(d.startedAt),
     // date du serveur pas encore arrivée : c'est tout frais ; liste du serveur (pas de date) : 0, il fait lui-même le tri
     aliveAt: 'aliveAt' in d ? ms(d.aliveAt) || Date.now() : 0,
@@ -266,7 +272,7 @@ export function useHostOnAir(
     name?: string;
     onMessage?: (m: LiveChatMsg) => void;
     /** Talk Show : ce que l'hôte a rempli avant de lancer */
-    config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string };
+    config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string; mode?: 'video' | 'audio' };
   },
 ) {
   const uid = auth.currentUser?.uid ?? null;
@@ -293,6 +299,7 @@ export function useHostOnAir(
             comments: c.comments,
             ...(c.audience ? { audience: c.audience } : {}),
             ...(c.category ? { category: c.category.slice(0, 40) } : {}),
+            ...(c.mode === 'audio' ? { mode: 'audio' } : {}),
           }
         : {}),
       pseudo: opts.pseudo ?? '',

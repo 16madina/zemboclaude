@@ -13,7 +13,7 @@ import { VideoViewer } from '../components/VideoViewer';
 import { useUserPosts } from './posts';
 import { setFollow, useFollows, useStats } from './social';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
-import { FORMAT_LABEL, useOnAirLives } from '../live/onair';
+import { FORMAT_LABEL, labelOf, useOnAirLives } from '../live/onair';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { ChatRoom, type ChatWith } from '../chat/ChatRoom';
 
@@ -158,7 +158,7 @@ function Body({ target, onClose, overLive }: { target: ProfileTarget; onClose: (
             >
               <View style={styles.liveDot} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.liveTitle}>En direct · {FORMAT_LABEL[live.format]}</Text>
+                <Text style={styles.liveTitle}>En direct · {labelOf(live)}</Text>
                 {!!live.title && live.title !== FORMAT_LABEL[live.format] && (
                   <Text style={styles.liveSub} numberOfLines={1}>
                     {live.title}

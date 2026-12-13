@@ -38,6 +38,9 @@ test('droits sur scène : micro coupé, caméra coupée, les deux', () => {
   assert.deepEqual(r({ camOff: ['u'] }), { canPublish: true, canPublishSources: [2] });
   // liste vide = « tout » pour LiveKit : il faut retirer le droit entier
   assert.equal(r({ muted: ['u'], camOff: ['u'] }).canPublish, false);
+  // salon audio : le micro seulement, même si rien n'est coupé
+  assert.deepEqual(stageRights('u', {}, S, true).canPublishSources, [2]);
+  assert.equal(stageRights('u', { muted: ['u'] }, S, true).canPublish, false);
   assert.deepEqual(r({ muted: ['autre'], camOff: ['autre'] }).canPublishSources, [1, 2]);
 });
 

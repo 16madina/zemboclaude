@@ -499,7 +499,8 @@ service cloud.firestore {
         || (mode == 'followers' && exists(/databases/$(database)/documents/users/$(hostOf(room))/followers/$(request.auth.uid)));
     }
     function liveFields() {
-      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category'])
+      return request.resource.data.keys().hasOnly(['uid', 'format', 'title', 'pseudo', 'name', 'startedAt', 'aliveAt', 'viewers', 'description', 'rules', 'comments', 'filtered', 'audience', 'category', 'mode'])
+        && request.resource.data.get('mode', 'video') in ['video', 'audio']
         && request.resource.data.get('audience', 'all') in ['all', 'followers']
         && request.resource.data.get('category', '') is string && request.resource.data.get('category', '').size() <= 40
         && request.resource.data.format in ['table', 'slam', 'openmic', 'lettres', 'motdor', 'champions', 'karaoke', 'live']
