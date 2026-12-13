@@ -5,7 +5,9 @@ import { addDoc, collection, deleteDoc, doc, getDoc, limit, onSnapshot, orderBy,
 import { auth, db } from '../lib/firebase';
 import { filterText, hasLink, prepare } from '../lib/moderation';
 import { silenceText } from './chatText';
-import { useGone } from './hostTools';
+import { useGone } from './commentState';
+import { mySlow } from './mod/data';
+import { waitLeft } from './mod/words';
 import { watchLiveList } from './liveList';
 import { onMediaBack } from './reconnect';
 
@@ -238,6 +240,8 @@ export function useLiveChatFeed(room: string | null, max = 40) {
   return useMemo(() => (hidden.size ? msgs.filter((m) => !hidden.has(m.uid) && !hidden.has(m.reply?.uid ?? '')) : msgs), [msgs, hidden]);
 }
 
+/** L'heure de mon dernier message, par live (mode lent) */
+const lastSent = new Map<string, number>();
 /** Envoie un message dans le chat d'un live */
 export async function sendLiveMessage(room: string, pseudo: string, text: string, reply?: LiveReply) {
   const uid = auth.currentUser?.uid;
@@ -246,6 +250,10 @@ export async function sendLiveMessage(room: string, pseudo: string, text: string
   if (!uid || !t) return;
   const host = room.split('-')[1] === uid;
   if (!host && hasLink(t)) return Alert.alert('Pas de lien ici', 'Les liens ne sont pas autorisés dans les commentaires d’un live, pour protéger tout le monde des arnaques.');
+  // mode lent : le serveur refuse un message trop rapproché, on le dit avant
+  const left = waitLeft(lastSent.get(room) ?? 0, mySlow(room), Date.now());
+  if (left) return Alert.alert('Mode lent', `Attends encore ${left} seconde${left > 1 ? 's' : ''} avant d’écrire de nouveau.`);
+  lastSent.set(room, Date.now());
   await addDoc(collection(db, 'onAir', room, 'chat'), { uid, pseudo, text: t, ...(filtered ? { filtered } : {}), ...(reply ? { reply } : {}), createdAt: serverTimestamp() }).catch(async (e: { code?: string }) => {
     if (e.code !== 'permission-denied' || !(await explainRefusal(room, uid))) throw e;
   });

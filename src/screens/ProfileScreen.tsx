@@ -15,6 +15,7 @@ import { Avatar, usePublicProfile } from '../lib/profiles';
 import { EditProfile } from './EditProfile';
 import { formatCount } from '../utils/format';
 import { VideoViewer } from '../components/VideoViewer';
+import { MyMods } from '../live/mod/MyMods';
 import { AccountStatus } from '../settings/AccountStatus';
 import { SettingsDrawer } from '../settings/SettingsDrawer';
 import { useSession } from '../lib/session';
@@ -89,6 +90,7 @@ function ProfileView({
   const [adminOpen, setAdminOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [modsOpen, setModsOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('posts');
@@ -261,6 +263,7 @@ function ProfileView({
 
       <VideoViewer posts={list} start={viewer} onClose={() => setViewer(null)} />
       <AdminScreen open={adminOpen} onClose={() => setAdminOpen(false)} />
+      <MyMods open={modsOpen} onClose={() => setModsOpen(false)} />
       <AccountStatus open={statusOpen} onClose={() => setStatusOpen(false)} />
       <HelpScreen open={helpOpen} onClose={() => setHelpOpen(false)} />
       <SettingsDrawer
@@ -271,6 +274,7 @@ function ProfileView({
         onEditProfile={() => setEditOpen(true)}
         onBlocked={safety.openBlockedList}
         onStatus={() => setStatusOpen(true)}
+        onMods={() => setModsOpen(true)}
         onHelp={() => setHelpOpen(true)}
         onAdmin={() => setAdminOpen(true)}
         onSignOut={signOut}

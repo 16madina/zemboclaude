@@ -22,8 +22,8 @@ import { hx, useQuiet } from '../live/quiet';
 import { useSfx } from './sfx';
 import { padBottom, useKeyboardOpen } from '../lib/keyboard';
 import { GIFTS as GIFTS_ON } from '../lib/features';
-import { useMessageMenu, useSafety } from '../lib/safety';
-import { useGone } from '../live/hostTools';
+import { useSafety } from '../lib/safety';
+import { useGone } from '../live/commentState';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goldGradient } from '../theme';
 import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
@@ -47,6 +47,8 @@ import { Backdrop, RoundGold } from './LettresDor';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { LiveShareSheet } from '../live/LiveShareSheet';
+import { useModeration } from '../live/mod/Moderation';
+import { ModBadge } from '../live/mod/ModBadge';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
@@ -416,7 +418,7 @@ function Game({
   // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
   const leaveLive = () => (!follower && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
   // appui long sur un message : exclure (hôte), signaler, bloquer
-  const msgMenu = useMessageMenu(sharedRoom, realHost);
+  const mod = useModeration(sharedRoom, realHost, { off: quiet });
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
@@ -1675,16 +1677,22 @@ function Game({
       ) : (
         <>
           <Progress levelIdx={levelIdx} started={phase !== 'lobby'} />
+          {mod.notice}
           <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
             <View style={styles.chat}>
               {(training ? [] : chat.msgs.slice(-chatRows)).map((m) => {
                 const mention = m.text.match(/^@\S+/)?.[0];
                 return (
                   <View key={m.id} style={styles.msg}>
-                    <Pressable onPress={() => !m.me && replyTo(m.user)} onLongPress={() => msgMenu(m)} delayLongPress={350} disabled={m.me} hitSlop={4} style={styles.msgWho}>
-                      <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: GOLD }]} />
+                    <Pressable onPress={() => !m.me && replyTo(m.user)} onLongPress={() => mod.openMsg(m)} delayLongPress={350} disabled={m.me} hitSlop={4} style={styles.msgWho}>
+                      {m.uid ? (
+                        <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
+                      ) : (
+                        <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: GOLD }]} />
+                      )}
                       <Text style={[styles.msgName, m.me && { color: GOLD }]} numberOfLines={1}>
                         {m.user}
+                        {!!m.uid && mod.mods.has(m.uid) && <ModBadge />}
                       </Text>
                     </Pressable>
                     <Text style={styles.msgText} numberOfLines={1}>
@@ -1787,7 +1795,9 @@ function Game({
         hostPseudo={follower ? follow!.pseudo : (profile?.pseudo ?? '')}
         title="Mot d’Or"
         gold={GOLD}
+        onModerate={mod.can ? () => mod.openPanel() : undefined}
       />
+      {mod.layer}
       <EmojiSheet
         open={emojiOpen}
         draft={draft}

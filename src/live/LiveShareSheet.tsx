@@ -9,7 +9,6 @@ import { useSafety } from '../lib/safety';
 import { useChatList } from '../chat/chat';
 import { useFriendList } from '../games/GameSetup';
 import { colors } from '../theme';
-import { openCommentsMenu } from './commentsMenu';
 
 // Le bouton « Partager » d'un live (flèche dans la barre du bas), comme sur TikTok :
 // 1. « Envoyer à » : la photo de mes amis, d'abord ceux à qui je parle d'habitude ; un toucher leur envoie le live (notification + bandeau dans l'app)
@@ -27,6 +26,7 @@ export function LiveShareSheet({
   title,
   gold,
   onShared,
+  onModerate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -39,6 +39,8 @@ export function LiveShareSheet({
   gold: string;
   /** un partage est parti (compté dans le bilan de l'hôte) */
   onShared?: () => void;
+  /** ouvre la modération du live (créateur et modérateurs) */
+  onModerate?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const me = auth.currentUser?.uid ?? null;
@@ -120,17 +122,17 @@ export function LiveShareSheet({
             <Option icon="chatbubble-ellipses" tint="#34C759" label="SMS" onPress={() => openApp(`sms:&body=${encodeURIComponent(message)}`)} />
           </ScrollView>
 
-          {/* 3. petits boutons : l'hôte règle ses commentaires ; les autres signalent ou bloquent */}
-          {mine && !!room && (
+          {/* 3. petits boutons : la modération (créateur, modérateurs) ; signaler ou bloquer */}
+          {!!onModerate && !!room && (
             <>
               <View style={styles.sep} />
               <View style={styles.smallRow}>
                 <Small
-                  icon="chatbubbles-outline"
-                  label="Commentaires"
+                  icon="shield-checkmark-outline"
+                  label="Modération"
                   onPress={() => {
                     onClose();
-                    setTimeout(() => void openCommentsMenu(room), 350);
+                    setTimeout(onModerate, 350);
                   }}
                 />
                 <Small

@@ -367,6 +367,152 @@ test('chat : lien retiré, insultes masquées, trois insultes = avertissement, s
   assert.deepEqual(h.map((x) => [x.kind, x.auto]), [['warn', true]]);
 });
 
+// ── modérateurs ──
+const MOD = 'modoGGGG7777';
+const mod = (uid, action, d = {}) => call('liveMod', uid, { action, room: ROOM, ...d });
+const name = (d = {}) => mod(HOST, 'name', { uid: MOD, scope: 'live', ...d });
+const role = async () => (await db.doc(`liveMods/${HOST}/mods/${MOD}`).get()).data();
+const state = async () => (await db.doc(`lives/${ROOM}/control/state`).get()).data();
+const journal = async () => (await db.collection(`liveMods/${HOST}/log`).orderBy('at').get()).docs.map((d) => d.data());
+
+test('modérateur : nommé par le créateur seulement, pour un live ou pour tous, 10 au plus', async () => {
+  await member(MOD, { pushTokens: ['tel-modo'] });
+  assert.equal(await code(name()), 'failed-precondition', 'pas de live en cours');
+  await start();
+  assert.equal(await code(name()), 'ok');
+  assert.deepEqual((await state()).mods, [MOD]);
+  assert.equal(pushes.length, 1);
+  assert.equal((await role()).perms.includes('slow'), false);
+  // un modérateur ne nomme personne dans les lives du créateur, et ne change pas ses propres droits
+  assert.equal(await code(mod(MOD, 'name', { uid: VIEW, scope: 'live' })), 'failed-precondition');
+  assert.equal(await code(mod(MOD, 'perms', { uid: MOD, perms: ['slow'] })), 'not-found');
+  assert.equal((await role()).perms.includes('slow'), false);
+  for (let i = 0; i < 9; i++) {
+    await member(`autreMod${i}xx`);
+    await name({ uid: `autreMod${i}xx`, scope: 'all' });
+  }
+  await member('onziemeXXXX');
+  assert.equal(await code(name({ uid: 'onziemeXXXX' })), 'resource-exhausted');
+});
+
+test('modérateur : chaque permission est vérifiée, et retirée tout de suite', async () => {
+  await member(MOD);
+  await start();
+  await name({ perms: ['mute'] });
+  const msg = await say(VIEW, 'bof');
+  assert.equal(await code(mod(MOD, 'mute', { uid: VIEW, minutes: 1, reason: 'Spam' })), 'ok');
+  for (const [a, d] of [['delete', { id: msg.id }], ['ban', { uid: VIEW }], ['pin', { id: msg.id }], ['slow', { secs: 10 }], ['words', { word: 'foot' }], ['comments', { mode: 'none' }], ['accept', { uid: VIEW }], ['unban', { uid: VIEW }]])
+    assert.equal(await code(mod(MOD, a, d)), 'permission-denied', a);
+  assert.equal(await code(mod(VIEW, 'mute', { uid: GUEST, minutes: 1 })), 'permission-denied');
+  assert.equal(await code(call('liveMod', null, { action: 'mute', room: ROOM })), 'unauthenticated');
+  // le créateur change ses droits, puis le retire
+  await mod(HOST, 'perms', { uid: MOD, perms: ['delete'] });
+  assert.equal(await code(mod(MOD, 'mute', { uid: GUEST, minutes: 1 })), 'permission-denied');
+  assert.equal(await code(mod(MOD, 'delete', { id: msg.id })), 'ok');
+  await mod(HOST, 'unname', { uid: MOD });
+  assert.deepEqual((await state()).mods, []);
+  assert.equal(await code(mod(MOD, 'delete', { id: msg.id })), 'permission-denied');
+});
+
+test('modérateur : rien contre le créateur ni un autre modérateur ; un compte suspendu ne modère plus', async () => {
+  await member(MOD);
+  await start();
+  await name();
+  await name({ uid: GUEST });
+  for (const uid of [HOST, GUEST, MOD]) assert.notEqual(await code(mod(MOD, 'ban', { uid })), 'ok', uid);
+  const fromHost = await say(HOST, 'Bienvenue');
+  assert.equal(await code(mod(MOD, 'delete', { id: fromHost.id })), 'permission-denied');
+  await db.doc(`sanctions/${MOD}`).set({ banned: true });
+  assert.equal(await code(mod(MOD, 'mute', { uid: VIEW, minutes: 1 })), 'permission-denied');
+});
+
+test('sourdine : durées permises, motif, levée ; exclusion : sortie, retour refusé, réintégration par le créateur', async () => {
+  await member(MOD);
+  await start();
+  await name();
+  assert.equal(await code(mod(MOD, 'mute', { uid: VIEW, minutes: 7 })), 'invalid-argument');
+  for (const minutes of [0.5, 1, 5, 10, 0]) {
+    await mod(MOD, 'mute', { uid: VIEW, minutes, reason: 'Insultes' });
+    const s = (await db.doc(`lives/${ROOM}/silenced/${VIEW}`).get()).data();
+    assert.ok(Math.abs(s.until.toMillis() - Date.now() - (minutes || 1440) * 60_000) < 10_000);
+    assert.deepEqual([s.whole, s.reason, s.byName], [!minutes, 'Insultes', MOD.toLowerCase().slice(0, 12)]);
+  }
+  await mod(MOD, 'unmute', { uid: VIEW });
+  assert.equal((await db.doc(`lives/${ROOM}/silenced/${VIEW}`).get()).exists, false);
+  await enter(VIEW);
+  calls.length = 0;
+  await mod(MOD, 'ban', { uid: VIEW, reason: 'Harcèlement' });
+  assert.ok(calls.some(([n, , uid]) => n === 'removeParticipant' && uid === VIEW));
+  assert.equal((await db.doc(`onAir/${ROOM}/viewers/${VIEW}`).get()).exists, false);
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'permission-denied', 'reconnexion');
+  assert.equal(await code(mod(MOD, 'unban', { uid: VIEW })), 'permission-denied');
+  assert.equal(await code(mod(HOST, 'unban', { uid: VIEW })), 'ok');
+  assert.equal(await code(call('livekitToken', VIEW, { room: ROOM })), 'ok');
+  // l'historique : qui, sur qui, quoi, pourquoi, combien de temps ; et le compteur du modérateur
+  const j = await journal();
+  assert.deepEqual(j.map((x) => x.action), ['name', 'mute', 'mute', 'mute', 'mute', 'mute', 'unmute', 'ban', 'unban']);
+  assert.deepEqual([j[1].by, j[1].uid, j[1].reason, j[1].minutes], [MOD, VIEW, 'Insultes', 0.5]);
+  assert.deepEqual([(await role()).actions, (await role()).today.n], [7, 7]);
+});
+
+test('épingler, mode lent, mots interdits, anti-spam, commentaires fermés', async () => {
+  await member(MOD);
+  await start();
+  await name({ perms: ['pin', 'slow', 'filter', 'delete'] });
+  const msg = await say(VIEW, 'Question du jour');
+  await mod(MOD, 'pin', { id: msg.id });
+  assert.equal((await state()).pin.text, 'Question du jour');
+  await mod(MOD, 'delete', { id: msg.id });
+  assert.equal((await state()).pin, null);
+  await mod(MOD, 'words', { word: 'Football' });
+  assert.equal(await write(VIEW, 'allez le football'), 'allez le ••••••••');
+  assert.equal((await db.doc(`modStrikes/${VIEW}`).get()).exists, false, 'pas une insulte');
+  await mod(MOD, 'slow', { secs: 30 });
+  assert.equal(await write(VIEW, 'trop tôt'), undefined);
+  assert.equal(await write(MOD, 'moi je peux'), 'moi je peux');
+  await mod(MOD, 'slow', { secs: 0 });
+  await mod(MOD, 'spam', { on: false });
+  for (let i = 0; i < 4; i++) assert.equal(await write(VIEW, 'encore encore'), 'encore encore');
+  await mod(MOD, 'comments', { mode: 'none' });
+  assert.equal((await db.doc(`onAir/${ROOM}`).get()).data().comments, 'none');
+  assert.equal(await code(mod(MOD, 'comments', { mode: 'n’importe' })), 'invalid-argument');
+});
+
+test('demandes : un modérateur fait monter quelqu’un, sauf dans les jeux', async () => {
+  await member(MOD);
+  await start();
+  await name();
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: ['', ''], names: {} });
+  await db.doc(`lives/${ROOM}/requests/${VIEW}`).set({ pseudo: 'vue' });
+  await mod(MOD, 'accept', { uid: VIEW });
+  assert.deepEqual((await db.doc(`lives/${ROOM}`).get()).data().stage, [VIEW, '']);
+  assert.equal((await db.doc(`lives/${ROOM}/requests/${VIEW}`).get()).exists, false);
+  assert.equal(await code(mod(MOD, 'accept', { uid: GUEST })), 'not-found');
+  const game = `lettres-${HOST}`;
+  await start(game);
+  await db.doc(`lives/${game}`).set({ host: HOST, stage: [''] });
+  await db.doc(`lives/${game}/requests/${VIEW}`).set({ pseudo: 'vue' });
+  assert.equal(await code(call('liveMod', HOST, { action: 'accept', room: game, uid: VIEW })), 'failed-precondition');
+  assert.equal(await code(call('liveMod', HOST, { action: 'decline', room: game, uid: VIEW })), 'ok');
+});
+
+test('fin du live : « ce LIVE uniquement » s’arrête, « tous mes LIVE » revient ; bloquer retire le rôle', async () => {
+  await member(MOD);
+  const { snap } = await start();
+  await name();
+  await name({ uid: GUEST, scope: 'all' });
+  await mod(HOST, 'slow', { secs: 10 });
+  await end(snap);
+  assert.equal((await db.doc(`lives/${ROOM}/control/state`).get()).exists, false);
+  assert.equal(await role(), undefined);
+  assert.equal(await code(mod(GUEST, 'mute', { uid: VIEW, minutes: 1 })), 'failed-precondition', 'live terminé');
+  await start();
+  assert.deepEqual([(await state()).mods, (await state()).slow], [[GUEST], 0]);
+  await fire('blockAdded', { uid: HOST, bid: GUEST }, null);
+  assert.deepEqual((await state()).mods, []);
+  assert.equal(await code(mod(GUEST, 'mute', { uid: VIEW, minutes: 1 })), 'permission-denied');
+});
+
 // ── signalements ──
 const reportBy = async (uid, more = {}) => {
   const r = await db.collection('reports').add({ by: uid, type: 'live', ref: ROOM, targetUid: HOST, text: '', reason: 'spam', details: '', status: 'open', createdAt: FieldValue.serverTimestamp(), ...more });

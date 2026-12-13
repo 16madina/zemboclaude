@@ -165,4 +165,22 @@ function dropLinks(text) {
 /** Deux messages « pareils » : sans majuscules, accents, ponctuation ni lettres répétées ; « ~ » devant : seulement des émojis */
 const sameKey = (text) => squeeze1(norm(text).replace(/[^\p{L}\p{N}]+/gu, '')) || `~${String(text ?? '').trim()}`;
 
-module.exports = { scan, badName, setExtraWords, dropLinks, sameKey };
+/** Masque les mots interdits par un créateur dans ses lives (sans avertissement : ce ne sont pas forcément des insultes) */
+function maskWords(text, list) {
+  const bad = (Array.isArray(list) ? list : []).map((w) => norm(w).replace(/[^a-z0-9]+/g, ' ').trim().split(' ')).filter((p) => p[0]);
+  const src = String(text ?? '');
+  if (!bad.length) return src;
+  const ws = words(src);
+  const hit = new Set();
+  for (const p of bad) for (let i = 0; i + p.length <= ws.length; i++) if (p.every((w, k) => sameWord(ws[i + k].w, w))) p.forEach((_, k) => hit.add(i + k));
+  let out = '';
+  let at = 0;
+  ws.forEach((x, i) => {
+    if (!hit.has(i)) return;
+    out += src.slice(at, x.start) + '•'.repeat(Math.min(8, Math.max(3, x.end - x.start)));
+    at = x.end;
+  });
+  return out + src.slice(at);
+}
+
+module.exports = { scan, badName, setExtraWords, maskWords, dropLinks, sameKey };

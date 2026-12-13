@@ -75,7 +75,8 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
       (s) => {
         if (!s.exists() || gone.current) return;
         gone.current = true;
-        Alert.alert('Exclu(e) du live', 'L’hôte t’a exclu(e) de ce live. Tu pourras revenir à son prochain live.');
+        const why = String(s.data().reason ?? '');
+        Alert.alert('Exclu(e) du live', `Tu es exclu(e) de ce live par son créateur ou un modérateur.${why ? ` Motif : ${why}.` : ''} Tu pourras revenir au prochain.`);
         onClose();
       },
       () => {},

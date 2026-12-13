@@ -20,6 +20,7 @@ import { OptionRow, Sheet, Toast, tap, useToast } from '../talk/LiveKit';
 import { showLiveInfo } from './chatAccess';
 import { screenShareAvailable } from '../../modules/zembo-face';
 import { CameraPreview, mediaAvailable } from './media';
+import { MyMods } from './mod/MyMods';
 import { blockedText, liveBlockedUntil, type AudienceMode, type CommentsMode } from './onair';
 
 // L'écran avant le live, d'après la maquette de Madina (décembre 2026), aux couleurs de Zembo (or et noir).
@@ -132,6 +133,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
     void pickCover();
   };
 
+  const [modsOpen, setModsOpen] = useState(false);
   const checking = useRef(false);
   const go = async (rehearsal: boolean) => {
     if (sending) return toast.show('Ta photo de couverture s’envoie, encore un instant');
@@ -343,6 +345,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
           ))}
         </View>
       </Sheet>
+      <MyMods open={modsOpen} onClose={() => setModsOpen(false)} />
       <Sheet open={sheet === 'center'} onClose={() => setSheet(null)} title="Centre LIVE">
         <OptionRow
           emoji="🎬"
@@ -351,6 +354,15 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
           onPress={() => {
             setSheet(null);
             setTimeout(() => void go(true), 240);
+          }}
+        />
+        <OptionRow
+          emoji="🛡"
+          title="Mes modérateurs"
+          sub="Les personnes qui t’aident pendant tes lives"
+          onPress={() => {
+            setSheet(null);
+            setTimeout(() => setModsOpen(true), 240);
           }}
         />
         <OptionRow

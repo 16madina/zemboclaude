@@ -68,12 +68,14 @@ function cleanError(text, max) {
 
 /**
  * Anti-spam du chat d'un live, en un seul passage. `d` : ce qu'on sait déjà de la personne ; `key` : son message simplifié
- * (« ~ » devant : des émojis) ; `free` : l'hôte, libre de se répéter.
+ * (« ~ » devant : des émojis) ; `free` : l'hôte et ses modérateurs, libres de se répéter ; `slow` : mode lent, en secondes.
  * - 12 messages en 20 secondes au plus ;
  * - le même message : 2 fois par minute (6 pour des émojis ou un mot très court) ;
  * - au 4e message refusé en 10 minutes : sourdine (`lock`).
  */
-function chatGuard(d, key, now, free = false) {
+function chatGuard(d, key, now, free = false, slow = 0) {
+  // mode lent : trop tôt depuis son dernier message. Refusé sans compter comme du spam (petite marge pour le réseau)
+  if (slow && !free && d.okAt && now - d.okAt < slow * 1000 - 800) return { ok: false, lock: false, slow: true, next: d };
   const fresh = d.since && now - d.since < 20_000;
   const n = (fresh ? d.n || 0 : 0) + 1;
   const last = (Array.isArray(d.last) ? d.last : []).filter((x) => now - x.t < 60_000).slice(-11);
@@ -85,7 +87,7 @@ function chatGuard(d, key, now, free = false) {
   return {
     ok,
     lock,
-    next: { n, since: fresh ? d.since : now, last: [...last, { k: key.slice(0, 80), t: now }], bad: lock ? 0 : bad, badSince: bad && !lock ? (badFresh ? d.badSince : now) : 0 },
+    next: { n, since: fresh ? d.since : now, last: [...last, { k: key.slice(0, 80), t: now }], bad: lock ? 0 : bad, badSince: bad && !lock ? (badFresh ? d.badSince : now) : 0, okAt: ok ? now : d.okAt || 0 },
   };
 }
 

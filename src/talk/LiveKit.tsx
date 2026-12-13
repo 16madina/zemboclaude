@@ -14,7 +14,8 @@ import {
   type ViewStyle, Keyboard
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { ModBadge } from '../live/mod/ModBadge';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx } from '../live/quiet';
@@ -78,8 +79,11 @@ export function LiveChat({
   onLongPress,
   onPress,
   stacked,
+  mods,
 }: {
   msgs: LiveMsg[];
+  /** modérateurs du live : un petit bouclier à côté de leur nom */
+  mods?: ReadonlySet<string>;
   max?: number;
   /** photo plus grande, le nom au-dessus du message */
   stacked?: boolean;
@@ -111,6 +115,7 @@ export function LiveChat({
           <Text style={styles.msgText}>
             <Text style={{ color: m.tint, fontWeight: '800' }}>
               {m.user}
+              {!!m.uid && mods?.has(m.uid) && <ModBadge />}
               {stacked ? '\n' : ' '}
             </Text>
             {!!m.reply && (
@@ -270,7 +275,8 @@ export function FadeIn({ style, children, pointerEvents }: { style?: StyleProp<V
 }
 
 // ── Feuille qui monte du bas, dans l'écran (pas une fenêtre séparée) ──
-export function Sheet({ open, onClose, title, subtitle, children }: { open: boolean; onClose: () => void; title?: string; subtitle?: string; children: React.ReactNode }) {
+/** `dark` : le verre noir de la modération ; `onBack` : une flèche vers l'étape d'avant */
+export function Sheet({ open, onClose, title, subtitle, children, dark, icon, onBack }: { open: boolean; onClose: () => void; title?: string; subtitle?: string; children: React.ReactNode; dark?: boolean; icon?: React.ComponentProps<typeof MaterialCommunityIcons>['name']; onBack?: () => void }) {
   const insets = useSafeAreaInsets();
   const v = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(open);
@@ -282,17 +288,23 @@ export function Sheet({ open, onClose, title, subtitle, children }: { open: bool
   }, [open, v]);
   if (!shown) return null;
   return (
-    <KeyboardAvoidingView style={[StyleSheet.absoluteFill, { zIndex: 40 }]} behavior="padding" pointerEvents={open ? 'auto' : 'none'}>
+    <KeyboardAvoidingView style={[StyleSheet.absoluteFill, { zIndex: dark ? 80 : 40 }]} behavior="padding" pointerEvents={open ? 'auto' : 'none'}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', opacity: v }]}>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
       <View style={{ flex: 1 }} pointerEvents="none" />
       <Animated.View
-        style={[styles.sheet, { paddingBottom: insets.bottom + 14, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [500, 0] }) }] }]}
+        style={[styles.sheet, dark && styles.sheetDark, { paddingBottom: insets.bottom + 14, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [500, 0] }) }] }]}
       >
         <View style={styles.grabber} />
         {(title || subtitle) && (
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: dark ? 'center' : 'flex-start', gap: dark ? 8 : 0, marginBottom: 10 }}>
+            {onBack && (
+              <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Retour">
+                <Ionicons name="chevron-back" size={24} color={colors.text} />
+              </Pressable>
+            )}
+            {icon && <MaterialCommunityIcons name={icon} size={24} color="#D9B85D" />}
             <View style={{ flex: 1 }}>
               {title && <Text style={styles.sheetTitle}>{title}</Text>}
               {subtitle && <Text style={styles.sheetSub}>{subtitle}</Text>}
@@ -555,6 +567,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     maxHeight: '85%',
   },
+  sheetDark: { backgroundColor: 'rgba(13,13,15,0.975)', borderColor: 'rgba(217,184,93,0.45)', borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth },
   grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.textFaint, marginTop: 8, marginBottom: 12 },
   sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
   sheetSub: { color: colors.textDim, fontSize: 12.5, marginTop: 3 },

@@ -138,31 +138,58 @@ test('likes et partages : les miens seulement, ils ne font que monter, sans abus
   assert.equal(await code(getDocs(query(collection(phone(VIEW), 'liveSessions'), where('uid', '==', HOST), orderBy('startedAt', 'desc'), limit(1)))), NO);
 });
 
-test('hôte : supprimer un commentaire, mettre en sourdine, fermer les commentaires', async () => {
+test('commentaires : supprimés par l’hôte ; sourdine posée par le serveur seulement ; fermés pendant le live', async () => {
   await go();
   await member('autreEEE5555');
   const msg = await chat(VIEW);
   const at = (uid) => doc(phone(uid), 'onAir', ROOM, 'chat', msg.id);
   assert.equal(await code(deleteDoc(at('autreEEE5555'))), NO);
   assert.equal(await code(deleteDoc(at(HOST))), 'ok');
-  const quiet = (by, uid, mins, more = {}) => setDoc(doc(phone(by), 'lives', ROOM, 'silenced', uid), { pseudo: 'x', until: Timestamp.fromMillis(Date.now() + mins * 60_000).toDate(), createdAt: serverTimestamp(), ...more });
-  assert.equal(await code(quiet(VIEW, 'autreEEE5555', 5)), NO);
-  assert.equal(await code(quiet(HOST, HOST, 5)), NO);
-  assert.equal(await code(quiet(HOST, VIEW, 5)), 'ok');
+  const until = (mins) => Timestamp.fromMillis(Date.now() + mins * 60_000);
+  assert.equal(await code(setDoc(doc(phone(HOST), 'lives', ROOM, 'silenced', VIEW), { until: until(5).toDate() })), NO);
+  await db.doc(`lives/${ROOM}/silenced/${VIEW}`).set({ pseudo: 'x', until: until(5) });
   assert.equal(await code(chat(VIEW)), NO);
   assert.equal(await code(chat('autreEEE5555')), 'ok');
   assert.equal(await code(deleteDoc(doc(phone(VIEW), 'lives', ROOM, 'silenced', VIEW))), NO);
   assert.equal(await code(getDoc(doc(phone(VIEW), 'lives', ROOM, 'silenced', VIEW))), 'ok');
-  // la durée est passée, ou l'hôte lui rend la parole
-  await db.doc(`lives/${ROOM}/silenced/${VIEW}`).update({ until: Timestamp.fromMillis(Date.now() - 1000) });
-  assert.equal(await code(chat(VIEW)), 'ok');
-  assert.equal(await code(quiet(HOST, VIEW, 600)), 'ok');
-  assert.equal(await code(deleteDoc(doc(phone(HOST), 'lives', ROOM, 'silenced', VIEW))), 'ok');
+  // la durée est passée
+  await db.doc(`lives/${ROOM}/silenced/${VIEW}`).update({ until: until(-1) });
   assert.equal(await code(chat(VIEW)), 'ok');
   // commentaires fermés pendant le live
   assert.equal(await code(updateDoc(doc(phone(HOST), 'onAir', ROOM), { comments: 'none' })), 'ok');
   assert.equal(await code(chat(VIEW)), NO);
   assert.equal(await code(chat(HOST)), 'ok');
+});
+
+test('modérateurs : chacun lit ce que ses permissions permettent, personne n’écrit', async () => {
+  await go();
+  const MOD = 'modoGGGG7777';
+  await member(MOD);
+  const role = db.doc(`liveMods/${HOST}/mods/${MOD}`);
+  await role.set({ uid: MOD, perms: ['mute'], scope: 'live', room: ROOM });
+  await db.doc(`lives/${ROOM}/silenced/${VIEW}`).set({ pseudo: 'x' });
+  await db.doc(`lives/${ROOM}/bans/autreEEE5555`).set({ pseudo: 'x' });
+  await db.doc(`liveMods/${HOST}`).set({ words: ['a'] });
+  await db.doc(`liveMods/${HOST}/log/a`).set({ action: 'mute' });
+  const list = (uid, ...path) => code(getDocs(collection(phone(uid), ...path)));
+  assert.equal(await list(MOD, 'lives', ROOM, 'silenced'), 'ok');
+  assert.equal(await list(MOD, 'lives', ROOM, 'bans'), NO);
+  assert.equal(await list(VIEW, 'lives', ROOM, 'silenced'), NO);
+  assert.equal(await list(MOD, 'lives', ROOM, 'requests'), NO);
+  await role.update({ perms: ['ban', 'guests', 'filter'] });
+  assert.equal(await list(MOD, 'lives', ROOM, 'bans'), 'ok');
+  assert.equal(await list(MOD, 'lives', ROOM, 'requests'), 'ok');
+  assert.equal(await list(MOD, 'lives', ROOM, 'silenced'), NO);
+  const settings = (uid) => code(getDoc(doc(phone(uid), 'liveMods', HOST)));
+  assert.deepEqual([await settings(HOST), await settings(MOD), await settings(VIEW)], ['ok', 'ok', NO]);
+  // l'historique : le créateur seulement
+  assert.deepEqual([await list(HOST, 'liveMods', HOST, 'log'), await list(MOD, 'liveMods', HOST, 'log')], ['ok', NO]);
+  // un rôle pour un autre live ne vaut rien ici
+  await role.update({ room: `table-${HOST}` });
+  assert.equal(await list(MOD, 'lives', ROOM, 'bans'), NO);
+  // personne ne se nomme, ni ne change ses droits
+  for (const uid of [MOD, VIEW, HOST]) assert.equal(await code(setDoc(doc(phone(uid), 'liveMods', HOST, 'mods', uid), { perms: ['ban'] })), NO);
+  assert.equal(await code(setDoc(doc(phone(HOST), 'lives', ROOM, 'control', 'state'), { slow: 5 })), NO);
 });
 
 test('historique des sanctions : lu par la personne, écrit par le serveur seulement', async () => {

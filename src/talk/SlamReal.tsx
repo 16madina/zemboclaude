@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMessageMenu, useSafety } from '../lib/safety';
+import { useSafety } from '../lib/safety';
 import {
   Animated,
   Easing,
@@ -42,6 +42,8 @@ import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
 import { LiveShareSheet } from '../live/LiveShareSheet';
+import { useModeration } from '../live/mod/Moderation';
+import { ModBadge } from '../live/mod/ModBadge';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
 import { AwayBadge } from '../games/presence';
@@ -212,7 +214,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 20);
-  const msgMenu = useMessageMenu(room, isHost);
+  const mod = useModeration(room, isHost);
   const msgs = useMemo(
     () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me })),
     [feed, me],
@@ -660,11 +662,12 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         {/* sous-titres en direct, au-dessus des commentaires */}
         <LiveSubtitles subs={subs} visible={!!perf && subsOn} />
+        {mod.notice}
         <View style={styles.chat} pointerEvents="box-none">
           {msgs.slice(-4).map((m, i, arr) => (
             <Pressable
               key={m.id}
-              onLongPress={() => msgMenu(m)}
+              onPress={() => mod.openMsg(m)}
               delayLongPress={350}
               style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}
             >
@@ -672,7 +675,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
                 <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
               </View>
               <Text style={styles.msgText}>
-                <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user} </Text>
+                <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
                 {m.text}
               </Text>
             </Pressable>
@@ -818,7 +821,9 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         hostPseudo={hostName}
         title="Mic d’Or Thérapie"
         gold={colors.gold}
+        onModerate={mod.can ? () => mod.openPanel() : undefined}
       />
+      {mod.layer}
       <EmojiSheet
         open={emojiOpen}
         draft={draft}

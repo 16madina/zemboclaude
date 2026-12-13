@@ -19,7 +19,6 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { colors, goldGradient } from '../theme';
 import { REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
 import { ThrowFx, useThrowHaptics } from './ThrowFx';
-import { useMessageMenu } from '../lib/safety';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
 import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
@@ -35,6 +34,8 @@ import type { OnAirLive } from '../live/onair';
 import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
 import { LiveShareSheet } from '../live/LiveShareSheet';
+import { useModeration, type Moderation } from '../live/mod/Moderation';
+import { ModBadge } from '../live/mod/ModBadge';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 
 // Affiché par-dessus l'app, avec une glissade depuis le bas
@@ -122,6 +123,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
   const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
   const host = live.role === 'host' || live.role === 'demo';
+  const mod = useModeration(live.real ? live.room : null, live.role === 'host', { off: feed });
 
   // place libre : l'hôte ouvre les demandes ; un spectateur demande à s'asseoir
   const onEmptySeat = () => {
@@ -241,12 +243,13 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       })}
 
       {/* commentaires + saisie, par-dessus le bas de la table */}
-      {!feed && <LiveFooter live={live} onGift={() => setSheet('gift')} />}
+      {!feed && <LiveFooter live={live} onGift={() => setSheet('gift')} mod={mod} />}
 
       <SpectatorsSheet live={live} visible={sheet === 'spectators'} onClose={() => setSheet(null)} />
       <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
       <GiftSheet live={live} visible={sheet === 'gift'} onClose={() => setSheet(null)} onGift={(emoji) => setBurst({ key: Date.now(), emoji })} />
-      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onBan={mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      {mod.layer}
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
       <InviteSheet room={live.room ?? null} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à s’asseoir à ta Zembo Table" onInvited={live.addInvited} />
 
@@ -268,7 +271,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
 }
 
 // ─── Bas de l'écran : commentaires qui défilent + barre de saisie ─────────
-function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
+function LiveFooter({ live, onGift, mod }: { live: TableLive; onGift: () => void; mod: Moderation }) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -279,8 +282,6 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   const kbOpen = useKeyboardOpen();
   const [floats, setFloats] = useState<{ id: number; e: string; x: number }[]>([]);
   const recent = useMemo(() => [...live.chat].reverse().slice(0, 30), [live.chat]);
-  // appui long sur un message : l'hôte modère, tout le monde peut signaler ou bloquer
-  const menu = useMessageMenu(live.real ? live.room : null, live.role === 'host');
 
   const send = () => {
     const t = draft.trim();
@@ -298,10 +299,11 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.footer} pointerEvents="box-none">
       {/* commentaires : les plus récents en bas, les anciens s'effacent vers le haut */}
+      {mod.notice}
       <View style={styles.chatBox} pointerEvents="box-none">
         {/* les derniers messages, empilés vers le bas : le plus récent juste au-dessus du champ */}
         {[...recent.slice(0, 8)].reverse().map((m, i, arr) => (
-          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} onLong={menu} />
+          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} mod={mod} />
         ))}
       </View>
 
@@ -329,6 +331,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
         hostPseudo={hostSeat?.name ?? ''}
         title="Zembo Table"
         gold={colors.gold}
+        onModerate={mod.can ? () => mod.openPanel() : undefined}
       />
 
       <View style={[styles.inputRow, { paddingBottom: insets.bottom + 6 }]}>
@@ -380,7 +383,7 @@ function LiveFooter({ live, onGift }: { live: TableLive; onGift: () => void }) {
   );
 }
 
-function ChatLine({ m, fade, onLong }: { m: ChatMsg; fade: number; onLong: ReturnType<typeof useMessageMenu> }) {
+function ChatLine({ m, fade, mod }: { m: ChatMsg; fade: number; mod: Moderation }) {
   if (m.system) {
     return (
       <View style={[styles.sysLine, { opacity: fade }]}>
@@ -392,7 +395,7 @@ function ChatLine({ m, fade, onLong }: { m: ChatMsg; fade: number; onLong: Retur
     );
   }
   return (
-    <Pressable onLongPress={() => onLong({ id: m.id, uid: m.uid, user: m.name, text: m.text })} delayLongPress={350} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
+    <Pressable onPress={() => mod.openMsg({ id: m.id, uid: m.uid, user: m.name, text: m.text })} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
       {m.real ? (
         <View style={styles.lineAvatar}>
           <Avatar uid={m.uid} name={m.name} size={22} />
@@ -401,7 +404,7 @@ function ChatLine({ m, fade, onLong }: { m: ChatMsg; fade: number; onLong: Retur
         <Image source={photoUrl(m.name, 64)} style={styles.lineAvatar} />
       )}
       <Text style={styles.lineText}>
-        <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name} </Text>
+        <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
         {m.text}
       </Text>
     </Pressable>

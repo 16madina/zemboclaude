@@ -22,6 +22,11 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email == 'lazoneclient@gmail.com' && request.auth.token.email_verified == true;
     }
     function bannedFrom(room) { return exists(/databases/$(database)/documents/lives/$(room)/bans/$(request.auth.uid)); }
+    // modérateur de ce live, avec cette permission (donnée par le créateur, retirée aussitôt qu'il l'enlève)
+    function modOf(room, perm) {
+      let m = get(/databases/$(database)/documents/liveMods/$(hostOf(room))/mods/$(request.auth.uid));
+      return m != null && (m.data.scope == 'all' || m.data.room == room) && perm in m.data.perms;
+    }
     // mis(e) en sourdine dans ce live, en ce moment
     function silencedIn(room) {
       let s = get(/databases/$(database)/documents/lives/$(room)/silenced/$(request.auth.uid));
@@ -420,7 +425,8 @@ service cloud.firestore {
       // demandes pour monter sur scène : chacun la sienne ; l'hôte les voit et les retire
       // personnes exclues du live par l'hôte (effacées à la fin du live)
       match /bans/{uid} {
-        allow read: if isMe(uid) || (signedIn() && hostOf(room) == request.auth.uid);
+        allow read: if isMe(uid) || (signedIn() && (hostOf(room) == request.auth.uid || modOf(room, 'ban')));
+        // (l'app passe par la fonction liveMod, qui note aussi l'action ; ceci garde les anciennes versions en état de marche)
         allow create: if signedIn() && hostOf(room) == request.auth.uid && uid != request.auth.uid
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt'])
           && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
@@ -428,15 +434,15 @@ service cloud.firestore {
         allow delete: if signedIn() && hostOf(room) == request.auth.uid;
         allow update: if false;
       }
-      // sourdine : la personne regarde le live, mais n'écrit plus jusqu'à `until` (posée par l'hôte, ou par le serveur contre le spam)
+      // sourdine : la personne regarde le live, mais n'écrit plus jusqu'à `until` (écrite par le serveur : fonction liveMod, ou anti-spam)
       match /silenced/{uid} {
-        allow read: if isMe(uid) || (signedIn() && hostOf(room) == request.auth.uid);
-        allow create, update: if signedIn() && hostOf(room) == request.auth.uid && uid != request.auth.uid
-          && request.resource.data.keys().hasOnly(['pseudo', 'until', 'createdAt'])
-          && request.resource.data.pseudo is string && request.resource.data.pseudo.size() <= 40
-          && request.resource.data.until is timestamp
-          && request.resource.data.createdAt == request.time;
-        allow delete: if signedIn() && hostOf(room) == request.auth.uid;
+        allow read: if isMe(uid) || (signedIn() && (hostOf(room) == request.auth.uid || modOf(room, 'mute')));
+        allow write: if false;
+      }
+      // ce que tout le live suit en direct : modérateurs, mode lent, commentaire épinglé
+      match /control/state {
+        allow read: if signedIn();
+        allow write: if false;
       }
       // table ou partie « entre amis » : seuls les invités de l'hôte peuvent demander à monter
       function friendsOk(uid) {
@@ -444,7 +450,7 @@ service cloud.firestore {
         return seating == null || seating.get('friends', false) == false || uid in seating.get('invited', []);
       }
       match /requests/{uid} {
-        allow read: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
+        allow read: if isMe(uid) || (signedIn() && (get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid || modOf(room, 'guests')));
         allow create: if isMe(uid) && inOrder()
           && request.resource.data.keys().hasOnly(['pseudo', 'createdAt', 'slot'])
           && pseudoIsMine()
@@ -632,6 +638,21 @@ service cloud.firestore {
       allow write: if false;
       match /log/{mid} {
         allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+    // Modération des lives d'un créateur (écrite par la fonction liveMod) : ses réglages, ses modérateurs, l'historique
+    match /liveMods/{host} {
+      // un modérateur lit les mots interdits s'il gère les filtres, dans n'importe lequel des lives de ce créateur
+      allow read: if isMe(host) || (signedIn()
+        && 'filter' in get(/databases/$(database)/documents/liveMods/$(host)/mods/$(request.auth.uid)).data.perms);
+      allow write: if false;
+      match /mods/{uid} {
+        allow read: if isMe(host) || isMe(uid);
+        allow write: if false;
+      }
+      match /log/{id} {
+        allow read: if isMe(host);
         allow write: if false;
       }
     }

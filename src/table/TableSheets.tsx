@@ -128,12 +128,15 @@ export function SeatMenuSheet({
   seatN,
   onClose,
   onQuit,
+  onBan,
   onProfile,
 }: {
   live: TableLive;
   seatN: number | null;
   onClose: () => void;
   onQuit: () => void;
+  /** l'hôte exclut cette personne du live (modération commune) */
+  onBan: (who: { uid: string; name: string }) => void;
   /** ouvre le vrai profil d'une vraie personne (pour l'ajouter en ami) */
   onProfile?: (uid: string, name: string) => void;
 }) {
@@ -216,7 +219,7 @@ export function SeatMenuSheet({
           label="Exclure du live"
           danger
           onPress={later(() => {
-            safety.exclude(live.room!, seat.uid!, seat.name ?? '');
+            onBan({ uid: seat.uid!, name: seat.name ?? '' });
           })}
         />
       )}

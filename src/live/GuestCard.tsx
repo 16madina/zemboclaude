@@ -15,7 +15,7 @@ import { formatCount } from '../utils/format';
 
 export type LivePerson = { uid: string; name: string; /** son commentaire, si c'est lui qu'on a touché */ said?: { id: string; text: string } };
 
-export function GuestHead({ person, onProfile, onGift }: { person: LivePerson; onProfile: () => void; onGift: (gift: string) => void }) {
+export function GuestHead({ person, onProfile, onGift }: { person: LivePerson; onProfile: () => void; /** sans lui, pas de cadeaux (formats qui ont les leurs) */ onGift?: (gift: string) => void }) {
   const me = auth.currentUser?.uid;
   const profile = usePublicProfile(person.uid);
   const { followers } = useStats(person.uid);
@@ -61,7 +61,8 @@ export function GuestHead({ person, onProfile, onGift }: { person: LivePerson; o
           )}
         </Pressable>
       </View>
-      <Text style={styles.label}>{`Envoyer un cadeau à ${person.name}`}</Text>
+      {onGift && <Text style={styles.label}>{`Envoyer un cadeau à ${person.name}`}</Text>}
+      {onGift && (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.gifts} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
         {GIFTS.map((g) => (
           <Pressable key={g.name} onPress={() => (tap(), onGift(g.name))} style={styles.gift} accessibilityRole="button" accessibilityLabel={`${g.name}, ${g.cost} Zems`}>
@@ -70,6 +71,7 @@ export function GuestHead({ person, onProfile, onGift }: { person: LivePerson; o
           </Pressable>
         ))}
       </ScrollView>
+      )}
     </>
   );
 }

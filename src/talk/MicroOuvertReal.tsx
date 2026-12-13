@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
-import { openCommentsMenu } from '../live/commentsMenu';
+import { showMenu, useSafety } from '../lib/safety';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -38,6 +37,7 @@ import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 import { Avatar } from '../lib/profiles';
 import { LiveShareSheet } from '../live/LiveShareSheet';
+import { useModeration } from '../live/mod/Moderation';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { AwayBadge } from '../games/presence';
 import { throwImage } from '../table/ThrowFx';
@@ -128,7 +128,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 30);
   const safety = useSafety();
-  const msgMenu = useMessageMenu(room, isHost);
+  const mod = useModeration(room, isHost);
   const msgs: LiveMsg[] = useMemo(
     () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
     [feed, me],
@@ -203,7 +203,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   const kick = (uid: string, name: string | null) =>
     showMenu(name ?? 'Invité', [
       { label: 'Faire descendre de la scène', onPress: () => lower(uid, name) },
-      { label: 'Exclure du live', destructive: true, onPress: () => room && safety.exclude(room, uid, name ?? 'Invité') },
+      { label: 'Exclure du live', destructive: true, onPress: () => setTimeout(() => mod.askBan({ uid, name: name ?? 'Invité' }), 350) },
     ]);
   const lower = (uid: string, name: string | null) => {
     run(stage.remove(uid));
@@ -231,7 +231,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
       ? [
           { emoji: '🙋', title: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, action: () => setSheet('places') },
           { emoji: '✋', title: 'Demandes de montée', sub: 'Spectateurs qui veulent une place', badge: stage.requests.length, action: () => setSheet('rise') },
-          { emoji: '💬', title: 'Commentaires', sub: 'Choisir qui peut écrire pendant le live', action: () => room && void openCommentsMenu(room, toast.show) },
+          { emoji: '🛡', title: 'Modération', sub: 'Modérateurs, sourdines, exclus, filtres', action: () => mod.openPanel() },
           { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList },
           { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
           { emoji: '⏹', title: 'Terminer le live', sub: 'Fermer le Micro Ouvert pour tout le monde', action: onClose, danger: true },
@@ -422,7 +422,8 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
 
       {/* chat + saisie + barre du bas */}
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
-        <LiveChat msgs={msgs} max={5} onLongPress={msgMenu} />
+        {mod.notice}
+        <LiveChat msgs={msgs} max={5} onPress={mod.openMsg} onLongPress={mod.openMsg} mods={mod.mods} />
         {chatAccess.canChat ? <ChatInput ref={input} onSend={send} /> : <Text style={chatClosedStyle}>{chatAccess.note}</Text>}
         {role !== 'viewer' && !kbOpen && (
           <View style={[styles.bar, { paddingBottom: padBottom(insets.bottom, 18, 6) }]}>
@@ -478,7 +479,9 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         hostPseudo={hostName}
         title="Micro Ouvert"
         gold={colors.gold}
+        onModerate={mod.can ? () => mod.openPanel() : undefined}
       />
+      {mod.layer}
 
       {/* demandes de parole et de montée (hôte) */}
       <Sheet

@@ -2,7 +2,7 @@ import { Alert } from 'react-native';
 import { auth } from '../lib/firebase';
 import { useFollows } from '../post/social';
 import { silenceText } from './chatText';
-import { useMySilence } from './hostTools';
+import { useMySilence } from './commentState';
 import { DEFAULT_RULES, type OnAirLive } from './onair';
 
 /**

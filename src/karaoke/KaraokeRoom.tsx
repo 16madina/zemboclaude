@@ -7,8 +7,7 @@ import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
-import { showMenu, useMessageMenu, useSafety } from '../lib/safety';
-import { openCommentsMenu } from '../live/commentsMenu';
+import { showMenu, useSafety } from '../lib/safety';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { GIFTS } from '../lib/features';
 import { CameraFeed, useLiveMedia } from '../live/media';
@@ -17,6 +16,8 @@ import { showLiveInfo, useChatAccess } from '../live/chatAccess';
 import { useStage } from '../live/stage';
 import { InviteSheet } from '../live/InviteSheet';
 import { LiveShareSheet } from '../live/LiveShareSheet';
+import { useModeration } from '../live/mod/Moderation';
+import { ModBadge } from '../live/mod/ModBadge';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { useFollows } from '../post/social';
 import { FadeIn, LiveBadge, Pill, Sheet, TINTS, Toast, tap, useFloaters, useToast } from '../talk/LiveKit';
@@ -129,7 +130,7 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
 
   // ── chat ──
   const feed = useLiveChatFeed(room, 30);
-  const msgMenu = useMessageMenu(room, isHost);
+  const mod = useModeration(room, isHost);
   const [draft, setDraft] = useState('');
   const [chatBig, setChatBig] = useState(false);
   const kbOpen = useKeyboardOpen();
@@ -310,7 +311,8 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           onPress={() =>
             showMenu('Karaoké Live', [
               { label: '↗️ Partager le live', onPress: () => setShareOpen(true) },
-              ...(isHost ? (room ? [{ label: '💬 Qui peut commenter', onPress: () => setTimeout(() => void openCommentsMenu(room), 350) }] : []) : [{ label: '🚩 Signaler le live', onPress: () => safety.report({ type: 'live', ref: room ?? 'karaoke', uid: hostUid, pseudo: hostName }) }]),
+              ...(mod.can ? [{ label: '🛡 Modération', onPress: () => setTimeout(() => mod.openPanel(), 350) }] : []),
+              ...(isHost ? [] : [{ label: '🚩 Signaler le live', onPress: () => safety.report({ type: 'live', ref: room ?? 'karaoke', uid: hostUid, pseudo: hostName }) }]),
             ])
           }
           hitSlop={8}
@@ -582,12 +584,13 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           <LyricsView title={perf.song.title} artist={perf.song.artist} frame={frame} positionMs={positionMs} durationMs={play.player.durationMs || perf.song.durationMs} hasLyrics={!!play.lyrics?.lines.length} note={lyricsNote} />
         )}
 
+        {mod.notice}
         <View style={styles.chat} pointerEvents="box-none">
           {feed.slice(chatBig ? -7 : -2).map((m, i, arr) => (
-            <Pressable key={m.id} onLongPress={() => msgMenu({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text })} delayLongPress={350} style={[styles.msg, { opacity: Math.max(0.35, 1 - (arr.length - 1 - i) * 0.12) }]}>
+            <Pressable key={m.id} onPress={() => mod.openMsg({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text })} style={[styles.msg, { opacity: Math.max(0.35, 1 - (arr.length - 1 - i) * 0.12) }]}>
               <Avatar uid={m.uid} name={m.pseudo} size={20} />
               <Text style={styles.msgText} numberOfLines={chatBig ? 3 : 1}>
-                <Text style={{ color: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], fontWeight: '800' }}>{m.pseudo} </Text>
+                <Text style={{ color: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], fontWeight: '800' }}>{m.pseudo}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
                 {m.text}
               </Text>
             </Pressable>
@@ -715,7 +718,8 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
         onZems={() => setGiftOpen(false)}
       />
       <InviteSheet room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à son Karaoké Live" />
-      <LiveShareSheet open={shareOpen} onClose={() => setShareOpen(false)} room={room} hostUid={hostUid || (isHost ? me : '')} hostPseudo={hostName} title="Karaoké Live" gold={colors.gold} />
+      <LiveShareSheet open={shareOpen} onClose={() => setShareOpen(false)} room={room} hostUid={hostUid || (isHost ? me : '')} hostPseudo={hostName} title="Karaoké Live" gold={colors.gold} onModerate={mod.can ? () => mod.openPanel() : undefined} />
+      {mod.layer}
       <EmojiSheet open={emojiOpen} draft={draft} gold={colors.gold} onClose={() => setEmojiOpen(false)} onPick={(e) => setDraft((d) => (d + e).slice(0, 200))} onBack={() => setDraft((d) => dropLast(d))} onSend={() => (send(), setEmojiOpen(false))} />
       <SongPicker
         open={!!picking}

@@ -55,7 +55,7 @@ test('erreur remontée : ni jeton, ni email, ni identifiant de compte', () => {
 
 // ── anti-spam et liens ──
 const { chatGuard } = require('../live');
-const { dropLinks, sameKey } = require('../moderation');
+const { dropLinks, maskWords, sameKey } = require('../moderation');
 
 test('anti-spam : le même message refusé à la 3e fois, sourdine au 4e refus', () => {
   let d = {};
@@ -94,4 +94,18 @@ test('liens : retirés, sauf ceux de Zembo ; les phrases normales passent', () =
   assert.equal(dropLinks('clique bonplan.com/x vite').text, 'clique [lien retiré] vite');
   for (const t of ['Bonsoir.Je suis là', 'J’ai 3.5 sur 5', 'Oui...non', 'https://zembo-claude.web.app/support', 'fini.me voilà']) assert.equal(dropLinks(t).links, 0, t);
   assert.equal(dropLinks('https://zembo-claude.web.app.arnaque.com').links, 1);
+});
+
+test('mode lent : un message toutes les 10 secondes, sans compter comme du spam ; mots du créateur masqués', () => {
+  let d = {};
+  const at = (s, text, free) => {
+    const r = chatGuard(d, sameKey(text), 9_000_000 + s * 1000, free, 10);
+    d = r.next;
+    return r;
+  };
+  assert.deepEqual([at(0, 'bonjour').ok, at(3, 'salut toi').slow, at(5, 'et alors').slow, at(10, 'me revoilà').ok], [true, true, true, true]);
+  assert.equal(d.bad, 0);
+  assert.equal(at(11, 'modérateur', true).ok, true);
+  assert.equal(maskWords('On parle de Football ou de mon ex mari', ['football', 'ex mari']), 'On parle de •••••••• ou de mon ••• ••••');
+  assert.equal(maskWords('rien à cacher', ['football']), 'rien à cacher');
 });

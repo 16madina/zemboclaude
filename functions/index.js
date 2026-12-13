@@ -631,6 +631,7 @@ exports.liveStarted = onDocumentCreated({ ...on('onAir/{room}'), timeoutSeconds:
   if (l.description) await filterField(e.data.ref, 'description', { ...l, filtered: 0 }, 'Description de live');
   if (l.rules) await filterField(e.data.ref, 'rules', { ...l, filtered: 0 }, 'Règles de live');
   await openSession(e.params.room, l, e.data.createTime.toMillis());
+  await liveMod.liveOn(l.uid, e.params.room, e.data.createTime.toMillis()).catch((err) => console.error('modérateurs', err));
   await publishLives();
   // un live coupé puis relancé ne prévient pas deux fois (une alerte par quart d'heure)
   if (!(await withinRate(`${l.uid}_livepush`, 1, 900))) return;
@@ -665,24 +666,30 @@ exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), asyn
 });
 
 /** Le message passe-t-il l'anti-spam ? (chatGuard, dans live.js ; un seul document par personne) */
-async function chatCheck(uid, key, host) {
+async function chatCheck(uid, key, free, room, { slow, spam }) {
   const db = getFirestore();
   const ref = db.doc(`rate/${uid}_chat`);
   return db.runTransaction(async (tx) => {
     const now = Date.now();
-    const r = chatGuard((await tx.get(ref)).data() || {}, key, now, host);
-    tx.set(ref, { ...r.next, expireAt: new Date(now + 2 * 86_400_000) });
+    const d = (await tx.get(ref)).data() || {};
+    // anti-spam arrêté par le créateur : les répétitions passent, mais pas les rafales
+    // (le mode lent ne regarde que les messages écrits dans ce live-ci)
+    const r = chatGuard(d, spam ? key : `${key}#${now}`, now, free, d.okRoom === room ? slow : 0);
+    if (r.slow) return r;
+    tx.set(ref, { ...r.next, okRoom: r.ok ? room : d.okRoom || '', expireAt: new Date(now + 2 * 86_400_000) });
     return r;
   });
 }
 const SILENCE_MIN = 5;
 /** Sourdine automatique dans ce live : la personne regarde toujours, mais ne peut plus écrire pendant 5 minutes */
-async function autoSilence(room, uid, pseudo) {
+async function autoSilence(room, uid, pseudo, reason) {
   const ref = getFirestore().doc(`lives/${room}/silenced/${uid}`);
   const until = Date.now() + SILENCE_MIN * 60_000;
   // l'hôte l'a déjà mise en sourdine plus longtemps : on n'y touche pas
   if (((await ref.get()).data()?.until?.toMillis() || 0) >= until) return;
-  await ref.set({ pseudo: String(pseudo || '').slice(0, 40), until: Timestamp.fromMillis(until), auto: true, createdAt: FieldValue.serverTimestamp() });
+  await ref.set({ pseudo: String(pseudo || '').slice(0, 40), reason, until: Timestamp.fromMillis(until), whole: false, auto: true, by: 'zembo', byName: 'Zembo', createdAt: FieldValue.serverTimestamp() });
+  const owner = parseRoom(room)?.owner;
+  if (owner) await liveMod.note(owner, { room, action: 'mute', by: 'zembo', byName: 'Zembo', uid, pseudo: String(pseudo || ''), reason, minutes: SILENCE_MIN });
 }
 
 /** Message dans le chat d'un live : anti-spam, liens, puis filtre d'insultes */
@@ -690,21 +697,25 @@ exports.liveChatAdded = onDocumentCreated(on('onAir/{room}/chat/{cid}'), async (
   const m = e.data?.data() || {};
   const room = e.params.room;
   if (!m.uid) return;
-  const host = parseRoom(room)?.owner === m.uid;
-  const guard = await chatCheck(m.uid, moderation.sameKey(m.text), host);
+  const owner = parseRoom(room)?.owner;
+  const host = owner === m.uid;
+  // les réglages du créateur : mode lent, ses mots interdits, anti-spam ; ses modérateurs sont libres de se répéter
+  const rules = owner ? await liveMod.chatRules(owner, room, m.uid) : { slow: 0, mod: false, words: [], spam: true };
+  const guard = await chatCheck(m.uid, moderation.sameKey(m.text), host || rules.mod, room, rules);
   if (!guard.ok) {
     await e.data.ref.delete();
-    if (guard.lock) await autoSilence(room, m.uid, m.pseudo);
+    if (guard.lock) await autoSilence(room, m.uid, m.pseudo, 'Messages répétés');
     return;
   }
   // les liens des spectateurs sont retirés (l'hôte peut partager les siens)
-  const link = host ? { links: 0 } : moderation.dropLinks(m.text);
-  if (link.links) {
-    m.text = link.text;
-    await e.data.ref.update({ text: link.text }).catch(() => {});
+  let text = host || !rules.spam ? m.text : moderation.dropLinks(m.text).text;
+  if (!host) text = moderation.maskWords(text, rules.words);
+  if (text !== m.text) {
+    m.text = text;
+    await e.data.ref.update({ text }).catch(() => {});
   }
   // trois insultes : avertissement, et quelques minutes sans écrire
-  await filterField(e.data.ref, 'text', m, 'Chat de live', () => (host ? null : autoSilence(room, m.uid, m.pseudo)));
+  await filterField(e.data.ref, 'text', m, 'Chat de live', () => (host ? null : autoSilence(room, m.uid, m.pseudo, 'Insultes')));
   // le commentaire cité dans une réponse passe aussi au filtre
   if (m.reply?.text) {
     const quoted = moderation.scan(moderation.dropLinks(m.reply.text).text);
@@ -861,6 +872,8 @@ exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 3
   const endedMs = Date.parse(e.time) || Date.now();
   // l'hôte a déjà relancé un live : sa salle vidéo, ses nouveaux messages et ses spectateurs restent en place
   const again = (await db.doc(`onAir/${room}`).get()).exists;
+  // les modérateurs nommés pour ce live seulement perdent leur rôle
+  if (!again && parseRoom(room)) await liveMod.liveOver(parseRoom(room).owner, room).catch((err) => console.error('modérateurs', err));
   if (!again) await roomService().deleteRoom(room).catch(() => {}); // salle déjà vide ou fermée
   // live à deux : l'autre créateur continue seul
   if (room.startsWith('live-')) await duo.liveOver(room.slice(5), e.data?.data() || {}).catch((err) => console.error('live à deux', room, err));
@@ -939,6 +952,7 @@ async function wipeAccount(uid) {
     del(db.doc(`worldProfiles/${uid}`)),
     del(db.doc(`modStrikes/${uid}`)),
     db.recursiveDelete(db.doc(`sanctions/${uid}`)).catch(() => {}),
+    liveMod.forget(uid),
   ]);
   // l'historique de ses lives, et ses messages gardés dans ceux des autres (sauf les lives signalés)
   const sessions = await db.collection('liveSessions').where('uid', '==', uid).get();
@@ -998,6 +1012,13 @@ exports.liveDuo = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_AP
 });
 
 // ── Modération des lives ──
+const liveMod = require('./livemod').makeLiveMod({ notify, withinRate, kick: (room, uid) => kickFromRoom(room, uid, roomService()) });
+
+/** Le créateur et ses modérateurs : rôles, permissions, commentaires, sourdines, exclusions, filtres (voir livemod.js) */
+exports.liveMod = onCall({ region: REGION, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Connecte-toi d’abord.');
+  return liveMod.run(req.auth.uid, req.data);
+});
 
 /** L'hôte exclut quelqu'un de son live (lives/{salle}/bans/{uid}) : sortie immédiate, retour impossible jusqu'à la fin du live */
 exports.liveBanned = onDocumentCreated({ ...on('lives/{room}/bans/{uid}'), secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (e) => {
@@ -1354,6 +1375,8 @@ exports.blockAdded = onDocumentCreated({ ...on('users/{uid}/blocked/{bid}'), sec
   const db = getFirestore();
   // chacun sort tout de suite du live de l'autre
   await duo.end(uid, bid);
+  // bloqué : il n'est plus modérateur de l'autre
+  await Promise.all([liveMod.removeRole(uid, bid), liveMod.removeRole(bid, uid)]);
   await Promise.all([kickFromLives(uid, bid), kickFromLives(bid, uid)]);
   await Promise.all([
     db.doc(`users/${bid}/blockedBy/${uid}`).set({ createdAt: FieldValue.serverTimestamp() }),
