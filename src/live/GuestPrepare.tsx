@@ -67,7 +67,7 @@ function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit
   }, [going]);
   return (
     <View style={{ alignItems: 'center' }}>
-      <Text style={styles.title}>{`@${host} t’a accepté(e)`}</Text>
+      <Text style={styles.title}>{audio ? `@${host} te donne la parole` : `@${host} t’a accepté(e)`}</Text>
       <Text style={styles.sub}>{audio ? 'Vérifie ton micro : personne ne t’entend encore.' : 'Vérifie ta caméra : personne ne te voit encore.'}</Text>
       <View style={[styles.frame, audio && styles.frameAudio]}>
         <LinearGradient colors={['#3A2B10', '#120D06']} style={StyleSheet.absoluteFill} />

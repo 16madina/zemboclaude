@@ -33,6 +33,18 @@ export function guestActions(g: { muted: boolean; micOn: boolean; camBlocked: bo
   return [g.muted ? 'unmute' : g.micOn ? 'mute' : 'askMic', g.camBlocked ? 'camBack' : g.camOn ? 'camOff' : 'askCam'];
 }
 
+// Salon audio : tout le monde peut lever la main, et l'hôte donne la parole.
+export type RaisedHand = { uid: string; name: string; seated: boolean };
+/** Les mains levées, dans l'ordre à servir : les personnes déjà montées, puis celles qui écoutent */
+export function raisedHands(hands: string[], seated: { uid: string; name: string }[], asks: { uid: string; pseudo: string }[]): RaisedHand[] {
+  const up = hands.flatMap((u) => seated.filter((s) => s.uid === u)).map((s) => ({ uid: s.uid, name: s.name, seated: true }));
+  const listening = asks.filter((r) => !seated.some((s) => s.uid === r.uid)).map((r) => ({ uid: r.uid, name: r.pseudo || 'Quelqu’un', seated: false }));
+  return [...up, ...listening];
+}
+/** Donner la parole : faire monter, rendre le micro, demander de l'ouvrir, ou rien s'il est déjà ouvert */
+export const floorAction = (g: { seated: boolean; muted: boolean; micOn: boolean }): 'rise' | 'unmute' | 'askMic' | 'none' =>
+  !g.seated ? 'rise' : g.muted ? 'unmute' : g.micOn ? 'none' : 'askMic';
+
 /** Une fois accepté(e) par l'hôte, on a une minute pour se préparer et monter ; ensuite la place est rendue */
 export const SEAT_MS = 60_000;
 export const secondsLeft = (from: number, now: number) => Math.max(0, Math.ceil((from + SEAT_MS - now) / 1000));

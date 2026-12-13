@@ -80,13 +80,13 @@ export function AudioStage({
               onPress={() => onEmpty(i === 0)}
               style={styles.seat}
               accessibilityRole="button"
-              accessibilityLabel={mine ? 'Demande envoyée, toucher pour annuler' : `Place vide : ${emptyLabel.toLowerCase()}`}
+              accessibilityLabel={mine ? 'Ta main est levée, toucher pour la baisser' : `Place vide : ${emptyLabel.toLowerCase()}`}
             >
               <View style={[styles.empty, { width: seat + 8, height: seat + 8, borderRadius: seat }]}>
-                <Ionicons name={mine ? 'time-outline' : 'add'} size={22} color={colors.goldLight} />
+                <Ionicons name={mine ? 'hand-left' : 'add'} size={22} color={colors.goldLight} />
               </View>
               <Text style={[styles.name, { color: 'rgba(255,255,255,0.65)' }]} numberOfLines={1}>
-                {mine ? 'En attente' : emptyLabel}
+                {mine ? 'Main levée' : emptyLabel}
               </Text>
             </Pressable>
           );
