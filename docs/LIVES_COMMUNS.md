@@ -34,3 +34,18 @@ la modération. Personne ne voit le live, aucune notification, rien n'est écrit
 
 `src/live/inviteUp.tsx` : « Qui prend une place ? » (Table, Micro Ouvert ; `Watchers` dans le live normal). Accepter une demande,
 inviter quelqu'un qui regarde (`lives/{salle}/calls/{uid}`, la personne accepte ou refuse), ou inviter un ami absent.
+
+## Demander à participer (référence : TikTok)
+
+Un seul panneau pour tous les formats, `src/live/AskPanel.tsx`, ouvert par le petit bonhomme « + » de la barre du bas (ou une place vide).
+Chaque format passe `ask` à `useLiveDock` : titre, bouton, places libres, quand on monte, `send`, `cancel`. Décision de Madina :
+**aucun bouton au-dessus des commentaires** (seulement l'épingle et le mode lent). Pastille dorée sur l'icône tant que la demande attend.
+
+- Demandes : `lives/{salle}/requests/{uid}` (un document par personne : pas de doublon). Refusées par les règles si exclu, bloqué,
+  suspendu, hors invités, ou live terminé.
+- File d'attente : la fonction `asksChanged` écrit l'ordre dans `lives/{salle}/control/state.asks` ; chacun y lit le nombre et sa position.
+- L'hôte accepte par transaction (`stage.accept`) : les places sont relues sur le serveur. `liveStageChanged` prévient la personne (`accepted`).
+- Effacées : annulation, refus, départ du live (`viewerLeft`), 45 min sans réponse (`tidyRoom`), fin du live (`liveEnded`).
+- Côté créateur : `AskRow` (photo, pseudo, heure, Refuser, Accepter) dans `src/live/inviteUp.tsx`.
+- Jeux : `src/games/seats.ts`. Les vraies personnes passent avant les joueurs virtuels, qui cèdent leur place en salle d'attente ou
+  entre deux manches, jamais pendant.
