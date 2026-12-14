@@ -7,9 +7,8 @@ import type { Match } from './match';
 import { serieCurrent, seriePickLeft, seriePicker } from './serie';
 import { CATEGORY_LABEL } from './content';
 import { duelWords } from './duel';
-import { wordsOf } from './common';
+import { joinNames, wordsOf } from './common';
 import { WORDS_PER_SEC } from './rules';
-import { joinNames } from '../hosts';
 
 const themesOf = (list: string[]) => joinNames(list.map((c) => CATEGORY_LABEL[c as keyof typeof CATEGORY_LABEL] ?? c)).replace(/ et ([^ ]+)$/, ' ou $1');
 

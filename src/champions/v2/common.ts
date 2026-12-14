@@ -51,3 +51,5 @@ export function cut(
 
 /** Une clé de buzz ne sert qu'une fois (le serveur n'accepte que le premier buzz par clé) */
 export const buzzKeyOf = (game: string, tag: string, n: number, id: string, attempt: number) => `${game}-${tag}-${n}-${id}-${attempt}`;
+
+export const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`);

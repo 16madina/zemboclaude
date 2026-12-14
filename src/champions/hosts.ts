@@ -6,6 +6,7 @@
 // L'animateur ne décide jamais des points ni des bonnes réponses : il annonce ce que le moteur a décidé.
 
 import type { HostId, Mood } from './engine';
+import { joinNames } from './v2/common';
 
 export type HostEvent =
   | 'intro'
@@ -228,7 +229,6 @@ export const MOOD_OF: Record<HostEvent, Mood> = {
   streak: 'clap',
 };
 
-export const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`);
 
 /** Une réplique de l'animateur pour cet événement */
 export function lineFor(
