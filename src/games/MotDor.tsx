@@ -1438,8 +1438,8 @@ function Game({
   // la grille prend toute la largeur du cadre ; les cases grandissent aussi en hauteur sur les grands écrans
   const gridW = boardInner;
   const tileW = Math.floor((gridW - (len - 1) * 5) / len);
-  // en live, quand je joue : le clavier, les joueurs et la barre du bas doivent tenir ensemble à l'écran
-  const tight = !training && !quiet && meOnStage;
+  // en live : le clavier (ou les commentaires), les joueurs et la barre du bas doivent tenir ensemble à l'écran
+  const tight = !training && !quiet;
   const maxTileH = tight ? Math.max(28, Math.min(44, Math.floor((height - 664) / 6))) : Math.max(34, Math.min(46, Math.floor((height - 590) / 6.2)));
   const tileH = Math.min(maxTileH, Math.max(30, tileW));
   const camW = (width - 24 - 3 * 8) / 4;

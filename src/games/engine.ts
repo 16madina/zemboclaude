@@ -1,3 +1,4 @@
+import { isRude } from './rude';
 import { COMMON, RARE } from './words';
 
 // Moteur de « Lettres d'Or » : tirages, dictionnaire, solveurs et joueurs simulés.
@@ -62,7 +63,7 @@ export function solveLetters(letters: string[]) {
         break;
       }
     }
-    if (ok) found.push(w);
+    if (ok && !isRude(w)) found.push(w);
   }
   found.sort((a, b) => b.length - a.length || a.localeCompare(b));
   return { words: found, common: found.filter((w) => commonSet.has(w)) };

@@ -1,5 +1,6 @@
 import { isWord } from './engine';
 import { SECRETS } from './motdorWords';
+import { isRude } from './rude';
 
 // Moteur de « Mot d'Or » : mots à trouver, couleurs des lettres, points et joueurs simulés.
 
@@ -18,15 +19,13 @@ export const LEVEL_LABEL: Record<Level, string> = { facile: 'Facile', difficile:
 /** Le temps est plus long en Facile, plus court en Expert */
 export const TIME_FACTOR: Record<Level, number> = { facile: 1.3, difficile: 1, expert: 0.75 };
 export const turnTime = (len: number, level: Level) => Math.round(TURN_TIME[len] * TIME_FACTOR[level]);
-// mots à ne jamais faire deviner en live
-const BANNED = new Set(['CACA', 'PIPI', 'CULS', 'CONNE', 'PUTE', 'MERDE', 'BITE', 'CHIER', 'BAISER', 'NICHON', 'ENCULER', 'PUTAIN', 'SALOPE', 'CONNARD', 'BORDEL', 'NEGRE', 'NEGRESSE']);
 
 let pools: Record<number, string[]> | null = null;
 /** Tous les mots d'une longueur, du plus courant au plus rare */
 export function pool(len: number) {
   if (!pools) {
     pools = {};
-    for (const [k, v] of Object.entries(SECRETS)) pools[Number(k)] = v.split(' ').filter((w) => !BANNED.has(w));
+    for (const [k, v] of Object.entries(SECRETS)) pools[Number(k)] = v.split(' ').filter((w) => !isRude(w));
   }
   return pools[len] ?? [];
 }
