@@ -29,6 +29,7 @@ import { useFriendList } from '../games/GameSetup';
 import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
 import { sendMove, useGameState } from '../games/gameSync';
+import { GuestPrepare, useGuestReady } from '../live/GuestPrepare';
 import { useGhost } from '../live/essai/ghost';
 import { AskRow } from '../live/inviteUp';
 import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
@@ -495,11 +496,13 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   }, [onAir.stopped, onClose]);
   const [hostMic, setHostMic] = useState(true);
   const talker = m ? speaker(m) : null;
+  const [seatMic, setSeatMic] = useState(true);
+  const guest = useGuestReady(false, !isHost && onStageMe);
   const media = useLiveMedia(room, {
-    publish: isHost || onStageMe,
-    camera: onStageMe,
+    publish: isHost || (onStageMe && guest.ready),
+    camera: onStageMe && (isHost || guest.cam),
     // pendant le jeu, seul le candidat qui a la parole (ou qui joue sa série) a son micro ouvert
-    mic: isHost && !onStageMe ? hostMic : onStageMe && (!isHost || hostMic) && !st.muted.includes(me) && (!playing || talker === me),
+    mic: isHost && !onStageMe ? hostMic : onStageMe && (isHost ? hostMic : seatMic) && !st.muted.includes(me) && (!playing || talker === me),
     name: pseudo,
   });
   const hostMutedRef = useRef(hostMuted);
@@ -668,7 +671,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
             when: m ? 'Tu montes à la prochaine partie, si l’hôte t’accepte.' : 'Tu montes dès que l’hôte t’accepte.',
             asked: st.role === 'requested',
             closed: queueOn || st.role === 'requested' ? null : 'L’hôte a fermé les places pour le moment.',
-            camera: true,
+            instant: freeSeat,
             send: async () => {
               if (!freeSeat) return st.request(pseudo);
               // quelqu'un a été plus rapide : je rejoins la file
@@ -1154,6 +1157,18 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         onThrow={(uid, kind) => throws.throwAt(uid, kind)}
       />
       {dock.layer}
+      <GuestPrepare
+        open={guest.open && !ended}
+        title="Ta place est prête"
+        host={follow?.pseudo ?? 'L’hôte'}
+        name={pseudo}
+        cam={guest.cam}
+        mic={seatMic}
+        onCam={() => guest.setCam((v) => !v)}
+        onMic={() => setSeatMic((v) => !v)}
+        onGo={guest.go}
+        onLeave={() => void st.leave().catch(() => {})}
+      />
       {isHost && (
         <Deck
           open={deck}

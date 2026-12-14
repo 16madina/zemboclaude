@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { auth } from '../lib/firebase';
 import { Avatar } from '../lib/profiles';
 import { Sheet, tap } from '../talk/LiveKit';
-import { CameraPreview, mediaAvailable } from './media';
 import { M } from './mod/ui';
-import { askCamera, cameraAccess } from './camAccess';
 
 // Demander à participer : le même panneau dans tous les lives, ouvert par le petit bonhomme « + » de la barre du bas.
 // Chaque format dit seulement ce qui change (le titre, le bouton, les places) ; la file d'attente vient du serveur.
-// Le live continue derrière. Fermer le panneau ne retire pas la demande.
+// On envoie, le panneau se ferme ; si on le rouvre, sa place dans la liste est écrite au même endroit (décision de Madina).
+// La caméra et le micro ne sont demandés qu'une fois la personne acceptée (GuestPrepare).
 
 export type AskUp = {
   /** « Demander à jouer à Lettres d'Or » */
@@ -26,8 +24,8 @@ export type AskUp = {
   asked: boolean;
   /** l'hôte a fermé les demandes (ou les réserve à ses amis) : dit pourquoi */
   closed?: string | null;
-  /** jeux : la caméra s'allume en montant ; on demande l'accès avant, et on se voit pendant l'attente */
-  camera?: boolean;
+  /** ce bouton ne demande rien à l'hôte : on monte tout de suite, ou on remplit d'abord quelque chose */
+  instant?: boolean;
   send: () => Promise<unknown> | void;
   cancel: () => Promise<unknown>;
 };
@@ -65,68 +63,50 @@ export function useAskEnd(asked: boolean, onStage: boolean): { end: AskEnd; canc
 const people = (n: number) => `${n} personne${n > 1 ? 's' : ''}`;
 const places = (n: number) => `${n} place${n > 1 ? 's' : ''} libre${n > 1 ? 's' : ''}`;
 
-export function AskPanel({ open, onClose, ask, order, host, end, onCancel }: { open: boolean; onClose: () => void; ask: AskUp | null; /** les demandes en attente, dans l'ordre (uid) */ order: string[]; host: { uid: string; name: string }; end: AskEnd; onCancel: () => void }) {
+const rank = (n: number) => (n === 1 ? 'Tu es 1er(e) sur la liste d’attente' : `Tu es ${n}e sur la liste d’attente`);
+
+export function AskPanel({ open, onClose, ask, order, host, end, onCancel, say }: { open: boolean; onClose: () => void; ask: AskUp | null; /** les demandes en attente, dans l'ordre (uid) */ order: string[]; host: { uid: string; name: string }; end: AskEnd; onCancel: () => void; say: (t: string) => void }) {
   // le panneau garde son contenu pendant qu'il descend
   const [last, setLast] = useState(ask);
   if (ask && ask !== last) setLast(ask);
   const a = ask ?? last;
   return (
     <Sheet open={open && !!ask} onClose={onClose} dark>
-      {a && <Body key={String(a.asked)} a={a} order={order} host={host} end={end} open={open} onCancel={onCancel} />}
+      {a && <Body a={a} order={order} host={host} end={end} onCancel={onCancel} onClose={onClose} say={say} />}
     </Sheet>
   );
 }
 
-function Body({ a, order, host, end, open, onCancel }: { a: AskUp; order: string[]; host: { uid: string; name: string }; end: AskEnd; open: boolean; onCancel: () => void }) {
+/** Le même écran avant et après : seule la ligne sous le titre dit combien attendent, puis ma place dans la liste */
+function Body({ a, order, host, end, onCancel, onClose, say }: { a: AskUp; order: string[]; host: { uid: string; name: string }; end: AskEnd; onCancel: () => void; onClose: () => void; say: (t: string) => void }) {
   const me = auth.currentUser?.uid ?? '';
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<'cam' | 'net' | null>(null);
+  const [problem, setProblem] = useState(false);
   const place = order.indexOf(me) + 1;
   const waiting = order.length;
-  const send = async () => {
+  const act = async (what: () => Promise<unknown> | void, done?: string) => {
     if (busy) return;
     tap();
     setBusy(true);
-    setProblem(null);
+    setProblem(false);
     try {
-      if (a.camera && !(await askCamera())) return (setBusy(false), setProblem('cam'));
-      await a.send();
-      // partie : le panneau change dès que la demande est enregistrée (pas de deuxième envoi entre-temps)
-      setTimeout(() => setBusy(false), 4000);
+      await what();
+      // c'est fait : le panneau se ferme tout seul
+      onClose();
+      if (done) say(done);
     } catch {
+      setProblem(true);
+    } finally {
       setBusy(false);
-      setProblem('net');
     }
   };
-  const cancel = () => {
-    if (busy) return;
-    tap();
-    setBusy(true);
-    onCancel();
-    a.cancel()
-      .catch(() => setProblem('net'))
-      .finally(() => setBusy(false));
-  };
+  const send = () => act(a.send, a.instant ? undefined : 'Demande envoyée');
+  const cancel = () =>
+    act(() => {
+      onCancel();
+      return a.cancel();
+    }, 'Demande annulée');
   const count = waiting ? `${people(waiting)} ${waiting > 1 ? 'ont envoyé' : 'a envoyé'} une demande` : 'Aucune demande en attente';
-
-  if (a.asked)
-    return (
-      <View style={styles.body}>
-        {a.camera ? <Mirror open={open} /> : <Waiting uid={me} />}
-        <Text style={styles.title}>Demande envoyée</Text>
-        {place > 0 && (
-          <Text style={styles.place}>
-            {place === 1 ? 'Tu es le prochain sur la liste' : `Tu es en ${place}e position`}
-          </Text>
-        )}
-        <Facts list={[waiting > 1 ? `${people(waiting)} en attente` : 'Tu es seul(e) à attendre', a.free === null ? null : a.free ? places(a.free) : 'Toutes les places sont prises']} />
-        <Text style={styles.note}>{a.when} Tu peux fermer ce panneau : ta demande reste active.</Text>
-        {problem === 'net' && <Text style={styles.problem}>Connexion perdue. Réessaie dans un instant.</Text>}
-        <Pressable onPress={cancel} disabled={busy} style={({ pressed }) => [styles.btn, styles.ghost, (pressed || busy) && { opacity: 0.6 }]} accessibilityRole="button">
-          <Text style={styles.ghostText}>Annuler ma demande</Text>
-        </Pressable>
-      </View>
-    );
 
   return (
     <View style={styles.body}>
@@ -138,26 +118,23 @@ function Body({ a, order, host, end, open, onCancel }: { a: AskUp; order: string
           <Avatar uid={me} name="Toi" size={72} />
         </View>
       </View>
-      <Text style={styles.title}>{a.title}</Text>
-      <Text style={styles.sub}>{count}</Text>
+      <Text style={styles.title}>{a.asked ? 'Demande envoyée' : a.title}</Text>
+      <Text style={a.asked && place ? styles.place : styles.sub}>{a.asked && place ? rank(place) : count}</Text>
       {end && <Text style={styles.problem}>{end === 'refused' ? 'L’hôte n’a pas accepté ta demande cette fois. Tu peux redemander.' : 'Ta demande a expiré sans réponse. Tu peux redemander.'}</Text>}
       {a.free !== null && <Facts list={[a.free ? places(a.free) : 'Toutes les places sont prises']} />}
-      <Text style={styles.note}>
-        {a.closed ?? (a.free === 0 ? 'Tu rejoindras la file d’attente, dans l’ordre d’arrivée.' : a.camera ? 'Ta caméra s’allumera quand tu monteras.' : 'Tu vérifieras ta caméra et ton micro avant d’être en direct.')}
-      </Text>
-      {problem === 'cam' && (
-        <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button">
-          <Text style={styles.problem}>
-            Il faut ta caméra et ton micro pour jouer. <Text style={{ textDecorationLine: 'underline' }}>Ouvrir les réglages</Text>
-          </Text>
+      <Text style={styles.note}>{a.asked ? a.when : (a.closed ?? 'Tu choisiras ta caméra et ton micro quand tu seras accepté(e).')}</Text>
+      {problem && <Text style={styles.problem}>Connexion perdue. Réessaie dans un instant.</Text>}
+      {a.asked ? (
+        <Pressable onPress={() => void cancel()} disabled={busy} hitSlop={10} style={styles.cancel} accessibilityRole="button">
+          <Text style={styles.cancelText}>Annuler ma demande</Text>
+        </Pressable>
+      ) : (
+        <Pressable onPress={() => void send()} disabled={busy || !!a.closed} style={({ pressed }) => [{ alignSelf: 'stretch' }, (busy || !!a.closed) && { opacity: 0.45 }, pressed && { transform: [{ scale: 0.98 }] }]} accessibilityRole="button">
+          <LinearGradient colors={['#F0D58A', '#D9B85D', '#B8913A']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.btn}>
+            <Text style={styles.btnText}>{busy ? 'Envoi…' : a.cta}</Text>
+          </LinearGradient>
         </Pressable>
       )}
-      {problem === 'net' && <Text style={styles.problem}>Ta demande n’est pas partie. Réessaie dans un instant.</Text>}
-      <Pressable onPress={() => void send()} disabled={busy || !!a.closed} style={({ pressed }) => [{ alignSelf: 'stretch' }, (busy || !!a.closed) && { opacity: 0.45 }, pressed && { transform: [{ scale: 0.98 }] }]} accessibilityRole="button">
-        <LinearGradient colors={['#F0D58A', '#D9B85D', '#B8913A']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.btn}>
-          <Text style={styles.btnText}>{busy ? 'Envoi…' : a.cta}</Text>
-        </LinearGradient>
-      </Pressable>
     </View>
   );
 }
@@ -177,64 +154,6 @@ function Facts({ list }: { list: (string | null)[] }) {
   );
 }
 
-/** Deux ondes dorées autour de moi : la demande attend une réponse */
-function Waiting({ uid }: { uid: string }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const a = Animated.loop(Animated.timing(v, { toValue: 1, duration: 2200, easing: Easing.linear, useNativeDriver: true }));
-    a.start();
-    return () => a.stop();
-  }, [v]);
-  const wave = (from: number) => {
-    const at = Animated.modulo(Animated.add(v, from), 1);
-    return { opacity: at.interpolate({ inputRange: [0, 1], outputRange: [0.75, 0] }), transform: [{ scale: at.interpolate({ inputRange: [0, 1], outputRange: [1, 1.75] }) }] };
-  };
-  return (
-    <View style={styles.waiting} accessibilityLabel="En attente de la réponse de l’hôte">
-      <Animated.View style={[styles.wave, wave(0)]} />
-      <Animated.View style={[styles.wave, wave(0.5)]} />
-      <View style={styles.face}>
-        <Avatar uid={uid} name="Toi" size={72} />
-      </View>
-      <Hourglass />
-    </View>
-  );
-}
-/** Le sablier se retourne toutes les deux secondes : on attend une réponse */
-function Hourglass({ corner }: { corner?: boolean }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const a = Animated.loop(Animated.sequence([Animated.delay(1500), Animated.timing(v, { toValue: 1, duration: 500, easing: Easing.inOut(Easing.cubic), useNativeDriver: true })]));
-    a.start();
-    return () => a.stop();
-  }, [v]);
-  return (
-    <View style={[styles.glass, corner && { right: 8 }]}>
-      <Animated.View style={{ transform: [{ rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
-        <MaterialCommunityIcons name="timer-sand" size={15} color={M.ink} />
-      </Animated.View>
-    </View>
-  );
-}
-
-/** Jeux : je me vois pendant l'attente ; personne d'autre ne me voit encore */
-function Mirror({ open }: { open: boolean }) {
-  const [ok, setOk] = useState(false);
-  useEffect(() => {
-    void cameraAccess().then(setOk);
-  }, []);
-  if (!ok || !mediaAvailable) return <Waiting uid={auth.currentUser?.uid ?? ''} />;
-  return (
-    <View style={{ alignItems: 'center', gap: 6 }}>
-      <View style={styles.mirror}>
-        <CameraPreview active={open} style={StyleSheet.absoluteFill as object} />
-        <Hourglass corner />
-      </View>
-      <Text style={styles.small}>Toi seul(e) te vois pour l’instant</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   body: { alignItems: 'center', gap: 10, paddingTop: 12 },
   faces: { flexDirection: 'row', marginBottom: 2 },
@@ -246,14 +165,9 @@ const styles = StyleSheet.create({
   fact: { height: 32, paddingHorizontal: 13, borderRadius: 16, justifyContent: 'center', backgroundColor: M.glass, borderWidth: 1, borderColor: M.line },
   factText: { color: M.text, fontSize: 13, fontWeight: '700' },
   note: { color: M.faint, fontSize: 13, lineHeight: 18, textAlign: 'center', paddingHorizontal: 12 },
-  small: { color: M.faint, fontSize: 12 },
   problem: { color: '#FFB4AE', fontSize: 13.5, lineHeight: 19, fontWeight: '600', textAlign: 'center' },
   btn: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   btnText: { color: M.ink, fontSize: 17, fontWeight: '800' },
-  ghost: { alignSelf: 'stretch', backgroundColor: M.glass, borderWidth: 1, borderColor: M.line },
-  ghostText: { color: M.text, fontSize: 16, fontWeight: '700' },
-  waiting: { height: 104, width: 180, alignItems: 'center', justifyContent: 'center' },
-  wave: { position: 'absolute', width: 80, height: 80, borderRadius: 40, borderWidth: 1.5, borderColor: M.gold },
-  glass: { position: 'absolute', bottom: 8, right: 46, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: M.gold },
-  mirror: { width: 118, height: 158, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: M.gold, backgroundColor: '#17171B' },
+  cancel: { paddingVertical: 12, marginTop: 2 },
+  cancelText: { color: M.dim, fontSize: 14.5, fontWeight: '700', textDecorationLine: 'underline' },
 });

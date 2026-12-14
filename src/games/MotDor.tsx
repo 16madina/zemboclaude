@@ -37,6 +37,7 @@ import { useStage } from '../live/stage';
 import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop } from './LettresDor';
+import { GuestPrepare, useGuestReady } from '../live/GuestPrepare';
 import { useGhost } from '../live/essai/ghost';
 import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
@@ -418,11 +419,16 @@ function Game({
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, /* 4 : l'hôte peut présenter sans jouer, les quatre joueurs sont alors des invités */ slots: 4, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
+  // spectateur : l'hôte m'a accepté(e), ou la partie est finie et je suis parmi les prochains, ou déjà sur scène → je choisis ma caméra et mon micro
+  const meSeated = stage.some((p) => p.me);
+  const myTurnNext = queue.findIndex((x) => x.p.me);
+  const iAmNext = myTurnNext >= 0 && (queue[myTurnNext].status === 'accepted' || (autoSeat && phase === 'champion' && myTurnNext < size - 1));
+  const guest = useGuestReady(follower && !quiet && iAmNext, follower && !quiet && meSeated);
   const media = useLiveMedia(sharedRoom, {
     // l'hôte parle toujours à son live (même s'il présente sans jouer) ; caméra seulement quand il est sur scène.
     // entre amis : éliminé, on reste à l'écran caméra allumée
-    publish: follower ? (amis ? stage.some((p) => p.me) : meOnStage) : true,
-    camera: (follower || camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
+    publish: follower ? guest.ready && (amis ? meSeated : meOnStage) : true,
+    camera: (follower ? guest.cam : camReady) && (amis ? stage.some((p) => p.me) : meOnStage),
     // pendant un tour, seul le joueur actif parle (personne ne souffle le mot) ; entre les tours, tout le monde peut parler
     mic: myMic && (phase !== 'turn' || activeId === 'me'),
     name: profile?.pseudo,
@@ -1397,7 +1403,6 @@ function Game({
             when: seatNow ? 'Tu t’assois dans un instant.' : autoSeat ? 'Tu montes à la prochaine partie, dans l’ordre d’arrivée.' : 'Si l’hôte t’accepte, tu montes à la prochaine partie.',
             asked,
             closed: requestsOpen || reservedForMe ? null : 'L’hôte a fermé les demandes pour le moment.',
-            camera: true,
             send: () => st.request(profile?.pseudo ?? 'Invité'),
             cancel: st.cancelRequest,
           }
@@ -1411,6 +1416,7 @@ function Game({
       </>
     ),
     more: [
+      ...(follower && meSeated ? [{ icon: guest.cam ? ('video-off-outline' as const) : ('video-outline' as const), label: guest.cam ? 'Couper ma caméra' : 'Allumer ma caméra', onPress: () => guest.setCam((v) => !v) }] : []),
       { icon: soundOn ? 'volume-high' : 'volume-off', label: soundOn ? 'Couper les effets sonores' : 'Remettre les effets sonores', onPress: () => setSoundOn((x) => !x) },
       { icon: 'book-open-variant', label: 'Règles du jeu', onPress: () => setRulesOpen(true) },
     ],
@@ -1717,6 +1723,27 @@ function Game({
       {floaters.layer}
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
       {!quiet && dock.layer}
+      {follower && !quiet && (
+        <GuestPrepare
+          open={guest.open && !ended}
+          title={meSeated ? 'C’est à toi de jouer !' : 'Tu es accepté(e) : c’est bientôt à toi'}
+          timed={meSeated}
+          host={follow!.pseudo}
+          name={profile?.pseudo ?? ''}
+          cam={guest.cam}
+          mic={myMic}
+          onCam={() => guest.setCam((v) => !v)}
+          onMic={() => setMyMic((v) => !v)}
+          onGo={guest.go}
+          onLeave={() => {
+            // je ne joue pas : ma place, ou ma demande, est rendue
+            if (meSeated) sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
+            st.cancelRequest().catch(() => {});
+            st.leave().catch(() => {});
+            toast.show('Tu restes spectateur');
+          }}
+        />
+      )}
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}

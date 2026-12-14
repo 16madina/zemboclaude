@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Haptics from 'expo-haptics';
 import { auth } from '../lib/firebase';
 import { Avatar } from '../lib/profiles';
 import { Sheet, tap } from '../talk/LiveKit';
@@ -23,9 +24,15 @@ export function GuestPrepare({
   onGo,
   onLeave,
   audio,
+  title,
+  timed = true,
 }: {
   /** salon audio : pas de caméra */
   audio?: boolean;
+  /** « C'est bientôt à toi de jouer » */
+  title?: string;
+  /** ma place m'attend une minute ; faux : je suis accepté(e) mais je monte plus tard, rien ne presse */
+  timed?: boolean;
   open: boolean;
   host: string;
   name: string;
@@ -39,13 +46,24 @@ export function GuestPrepare({
 }) {
   return (
     // toucher à côté ne ferme rien : on ne perd pas sa place par erreur
-    <Sheet open={open} onClose={() => {}}>
-      {open && <Body host={host} name={name} cam={cam} mic={mic} onCam={onCam} onMic={onMic} onGo={onGo} onLeave={onLeave} audio={audio} />}
+    <Sheet open={open} onClose={() => {}} dark>
+      {open && <Body host={host} name={name} cam={cam} mic={mic} onCam={onCam} onMic={onMic} onGo={onGo} onLeave={onLeave} audio={audio} title={title} timed={timed} />}
     </Sheet>
   );
 }
 
-function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit<Parameters<typeof GuestPrepare>[0], 'open'>) {
+/**
+ * Jeux et Mic d'Or : accepté (`called`), puis sur scène (`seated`). Je choisis ma caméra et mon micro dès que je suis accepté ;
+ * rien n'est envoyé avant (`ready`). Je garde mon choix tant que je reste sur scène.
+ */
+export function useGuestReady(called: boolean, seated: boolean) {
+  const [ready, setReady] = useState(false);
+  const [cam, setCam] = useState(true);
+  if (ready && !called && !seated) setReady(false);
+  return { ready, cam, setCam, go: () => setReady(true), open: (called || seated) && !ready };
+}
+
+function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio, title, timed }: Omit<Parameters<typeof GuestPrepare>[0], 'open'>) {
   const [left, setLeft] = useState(SEAT_MS / 1000);
   // l'aperçu rend la caméra avant que le live la prenne
   const [going, setGoing] = useState(false);
@@ -53,8 +71,10 @@ function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit
   useEffect(() => {
     leave.current = onLeave;
   });
+  // le téléphone vibre : on peut être en train de regarder autre chose
+  useEffect(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}), []);
   useEffect(() => {
-    if (going) return;
+    if (going || !timed) return;
     const from = Date.now();
     const t = setInterval(() => {
       const s = secondsLeft(from, Date.now());
@@ -64,10 +84,10 @@ function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit
       leave.current(true);
     }, 1000);
     return () => clearInterval(t);
-  }, [going]);
+  }, [going, timed]);
   return (
     <View style={{ alignItems: 'center' }}>
-      <Text style={styles.title}>{audio ? `@${host} te donne la parole` : `@${host} t’a accepté(e)`}</Text>
+      <Text style={styles.title}>{title ?? (audio ? `@${host} te donne la parole` : `@${host} t’a accepté(e)`)}</Text>
       <Text style={styles.sub}>{audio ? 'Vérifie ton micro : personne ne t’entend encore.' : 'Vérifie ta caméra : personne ne te voit encore.'}</Text>
       <View style={[styles.frame, audio && styles.frameAudio]}>
         <LinearGradient colors={['#3A2B10', '#120D06']} style={StyleSheet.absoluteFill} />
@@ -90,11 +110,11 @@ function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio }: Omit
       >
         <LinearGradient colors={goldGradient} style={styles.go}>
           <MaterialCommunityIcons name="broadcast" size={20} color="#1D1405" />
-          <Text style={styles.goText}>Monter en direct</Text>
+          <Text style={styles.goText}>{timed ? 'Monter en direct' : 'Je suis prêt(e)'}</Text>
         </LinearGradient>
       </Pressable>
       <Pressable disabled={going} onPress={() => (tap(), onLeave(false))} hitSlop={10} style={styles.no} accessibilityRole="button">
-        <Text style={styles.noText}>{`Pas maintenant · ta place est gardée ${left} s`}</Text>
+        <Text style={styles.noText}>{timed ? `Pas maintenant · ta place est gardée ${left} s` : 'Finalement non'}</Text>
       </Pressable>
     </View>
   );

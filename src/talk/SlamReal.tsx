@@ -25,6 +25,7 @@ import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
+import { GuestPrepare, useGuestReady } from '../live/GuestPrepare';
 import { useChatMsgs, useLiveDock } from '../live/LiveDock';
 import type { LiveOver } from '../live/LiveReport';
 import { LiveChat } from './LiveKit';
@@ -141,7 +142,11 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
   // ── caméras et micros : la personne au mic, et l'hôte ──
   const [myCam, setMyCam] = useState(true);
   const [myMic, setMyMic] = useState(true);
-  const publishing = isHost || imOnStage;
+  // accepté(e) dans la file : je choisis ma caméra et mon micro ; rien ne s'allume avant
+  const inQueue = stage.queue.some((q) => q.uid === me);
+  const [later, setLater] = useState(false);
+  const guest = useGuestReady(!isHost && inQueue, !isHost && imOnStage);
+  const publishing = isHost || (imOnStage && guest.ready);
   // pendant un passage, le micro de l'hôte se coupe ; celui de la personne s'ouvre au top départ
   const micOpen = myMic && (imOnStage ? running : isHost ? !running : false);
   const media = useLiveMedia(room, { publish: publishing, camera: myCam, mic: micOpen, name: pseudo });
@@ -215,6 +220,7 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
       !isHost && !imOnStage && !stage.queue.some((q) => q.uid === me)
         ? {
             title: 'Demander le mic',
+            instant: true,
             cta: 'Choisir mon passage',
             free: null,
             when: 'Tu passes à ton tour, dès que l’hôte t’accepte.',
@@ -279,7 +285,7 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
   // ma demande vient d'être acceptée → « tu es dans la file » ; je suis le prochain → prévenir
   const wasQueued = useRef(false);
   useEffect(() => {
-    if (mine && !wasQueued.current) setFlow('confirm');
+    if (mine && !wasQueued.current) setLater(false);
     wasQueued.current = !!mine;
   }, [mine]);
   const noticed = useRef(false);
@@ -319,7 +325,8 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
   function askMic() {
     tap();
     if (imOnStage) return showToast('Tu es sur scène 🎤');
-    if (mine) return setFlow('confirm');
+    // pas encore préparé(e) : ma caméra et mon micro d'abord
+    if (mine) return guest.ready ? setFlow('confirm') : setLater(false);
     dock.openAsk();
   }
   const submitRequest = (r: SlamRequest) => {
@@ -677,6 +684,22 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
       )}
 
       {/* demande acceptée */}
+      <GuestPrepare
+        open={guest.open && !ended && (imOnStage || !later)}
+        title={imOnStage ? 'C’est à toi !' : 'Tu es accepté(e) : tu passes bientôt'}
+        timed={imOnStage}
+        host={hostName}
+        name={pseudo}
+        cam={myCam}
+        mic={myMic}
+        onCam={() => setMyCam((v) => !v)}
+        onMic={() => setMyMic((v) => !v)}
+        onGo={() => {
+          guest.go();
+          if (!imOnStage) setFlow('confirm');
+        }}
+        onLeave={() => (imOnStage ? run(stage.leave()) : setLater(true))}
+      />
       {flow === 'confirm' && mine && (
         <BottomCard onClose={() => setFlow(null)}>
           <Text style={styles.cardTitle}>Ta demande a été acceptée 🎉</Text>

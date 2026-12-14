@@ -295,6 +295,7 @@ export function useLiveDock(o: DockOptions) {
         host={{ uid: o.hostUid, name: o.hostName }}
         end={fate.end}
         onCancel={fate.cancelled}
+        say={mod.say}
       />
       {/* répétition : rappelé tout en haut, sans rien prendre sur les commentaires */}
       {essai && (

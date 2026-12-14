@@ -26,6 +26,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useStage } from '../live/stage';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
+import { GuestPrepare, useGuestReady } from '../live/GuestPrepare';
 import { useGhost } from '../live/essai/ghost';
 import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
@@ -517,12 +518,15 @@ function Game({
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, /* 4 : l'hôte peut présenter sans jouer, les quatre joueurs sont alors des invités */ slots: 4, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
+  // spectateur : l'hôte m'a accepté(e), ou je suis parmi les prochains, ou déjà sur scène → je choisis ma caméra et mon micro
+  const meSeated = meOnStage || meBenched;
+  const guest = useGuestReady(follower && !quiet && (iAmAccepted || !!overlay?.up?.some((p) => p.me)), follower && !quiet && meSeated);
   const media = useLiveMedia(sharedRoom, {
     // éliminé entre amis : on reste à l'écran, caméra allumée
     // l'hôte parle toujours à son live, même pendant les inscriptions ou s'il présente sans jouer ;
     // sa caméra s'allume quand il est sur scène
-    publish: follower ? !quiet && (meOnStage || meBenched) && phase !== 'mode' : !['mode', 'size', 'camcheck'].includes(phase),
-    camera: follower ? true : camReady && (meOnStage || meBenched) && phase !== 'signup',
+    publish: follower ? !quiet && meSeated && guest.ready && phase !== 'mode' : !['mode', 'size', 'camcheck'].includes(phase),
+    camera: follower ? guest.cam : camReady && (meOnStage || meBenched) && phase !== 'signup',
     mic: myMic && phase !== 'play',
     name: profile?.pseudo,
     // aperçu muet dans le fil : on reçoit seulement les images
@@ -1706,7 +1710,6 @@ function Game({
             free: phase === 'lobby' ? Math.max(openFree + stage.filter(isIA).length, reservedForMe ? 1 : 0) : 0,
             when: seatNow ? 'Tu montes dans un instant.' : autoSeat ? 'Tu montes à la prochaine manche, dans l’ordre d’arrivée.' : 'Si l’hôte t’accepte, tu montes à la prochaine manche.',
             asked,
-            camera: true,
             send: () => st.request(profile?.pseudo ?? 'Invité'),
             cancel: st.cancelRequest,
           }
@@ -2396,6 +2399,27 @@ function Game({
       {floaters.layer}
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
       {!quiet && dock.layer}
+      {follower && !quiet && (
+        <GuestPrepare
+          open={guest.open && !ended}
+          title={meSeated ? 'C’est à toi de jouer !' : 'Tu es accepté(e) : c’est bientôt à toi'}
+          timed={meSeated}
+          host={follow!.pseudo}
+          name={profile?.pseudo ?? ''}
+          cam={guest.cam}
+          mic={myMic}
+          onCam={() => guest.setCam((v) => !v)}
+          onMic={() => setMyMic((v) => !v)}
+          onGo={guest.go}
+          onLeave={() => {
+            // je ne joue pas : ma place, ou ma demande, est rendue
+            if (meSeated) sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
+            st.cancelRequest().catch(() => {});
+            st.leave().catch(() => {});
+            toast.show('Tu restes spectateur');
+          }}
+        />
+      )}
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}
