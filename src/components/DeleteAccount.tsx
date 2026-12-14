@@ -51,7 +51,7 @@ export function useDeleteAccount() {
   const start = () =>
     Alert.alert(
       'Supprimer mon compte',
-      `Ton compte Zembo, tes publications, tes commentaires, tes abonnements et ton profil Zembo Meet seront supprimés définitivement. Ce n’est pas réversible.\n\n${how}`,
+      `Ton compte Zembo, tes publications, tes commentaires, tes abonnements et toutes tes données seront supprimés définitivement. Ce n’est pas réversible.\n\n${how}`,
       [
         { text: 'Annuler', style: 'cancel' },
         { text: 'Supprimer', style: 'destructive', onPress: () => void run() },

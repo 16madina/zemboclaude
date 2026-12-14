@@ -43,6 +43,7 @@ import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
 import { usePush, type PushData } from './src/lib/push';
 import { isAdmin } from './src/lib/admin';
+import { STORE } from './src/lib/edition';
 import { AdminScreen, type AdminTab } from './src/admin/AdminScreen';
 import { InAppBanner } from './src/components/InAppBanner';
 import { useEnsurePublicIdentity } from './src/lib/profiles';
@@ -195,7 +196,7 @@ function Main() {
     }
     // l'administration : un signalement ou un message d'aide
     else if ((d.kind === 'report' || d.kind === 'support') && isAdmin()) setAdminAt(d.kind === 'report' ? 'reports' : 'support');
-    else if (d.kind === 'meet') {
+    else if (d.kind === 'meet' && !STORE) {
       setWorldGoTo({ tab: d.tab === 'messages' ? 'messages' : 'hellos', n: Date.now() });
       setWorldOpen(true);
     }
@@ -250,7 +251,7 @@ function Main() {
                 setTab('home');
                 setLiveToOpen({ room, n: Date.now() });
               }}
-              onOpenMeet={() => {
+              onOpenMeet={STORE ? undefined : () => {
                 setWorldGoTo({ tab: 'hellos', n: Date.now() });
                 setWorldOpen(true);
               }}

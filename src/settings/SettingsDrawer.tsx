@@ -135,6 +135,7 @@ export function SettingsDrawer({
             <Row icon="help-buoy-outline" label="Aide et contact" onPress={go(onHelp)} />
             <Row icon="lock-closed-outline" label="Politique de confidentialité" onPress={() => void Linking.openURL('https://zembo-claude.web.app/privacy').catch(() => {})} />
             <Row icon="document-text-outline" label="Conditions d’utilisation" onPress={() => void Linking.openURL('https://zembo-claude.web.app/terms').catch(() => {})} />
+            <Row icon="shield-checkmark-outline" label="Protection des enfants" onPress={() => void Linking.openURL('https://zembo-claude.web.app/child-safety').catch(() => {})} />
           </Section>
 
           <View style={styles.sep} />

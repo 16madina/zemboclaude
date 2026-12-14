@@ -87,25 +87,27 @@ footer { padding-block: 40px 60px; color: var(--dim); font-size: 13.5px; }
 
 <section id="avant">
   <h2>Avant de soumettre</h2>
-  <p>Ce qui reste à faire avant l’envoi aux deux magasins. Les pages légales sont en ligne :</p>
+  <p>Ce qui reste à faire avant l’envoi aux deux magasins. Les pages légales (la protection des enfants et les mises à jour du 14 décembre sont en ligne après la publication du site) :</p>
   <div class="kv">
     <div class="k">Confidentialité</div><div class="v"><a href="https://zembo-claude.web.app/privacy">zembo-claude.web.app/privacy</a></div>
     <div class="k">Conditions d’utilisation</div><div class="v"><a href="https://zembo-claude.web.app/terms">zembo-claude.web.app/terms</a></div>
     <div class="k">Assistance (Support URL)</div><div class="v"><a href="https://zembo-claude.web.app/support">zembo-claude.web.app/support</a></div>
     <div class="k">Suppression de compte</div><div class="v"><a href="https://zembo-claude.web.app/delete-account">zembo-claude.web.app/delete-account</a></div>
+    <div class="k">Protection des enfants</div><div class="v"><a href="https://zembo-claude.web.app/child-safety">zembo-claude.web.app/child-safety</a></div>
   </div>
 
   <div class="todo">
     <div class="task"><input type="checkbox" id="t-review"><label for="t-review"><strong>Créer le compte de test pour les testeurs <span class="pill you">toi</span></strong><span>Sur ton téléphone, inscris un compte avec un email que tu contrôles et une date de naissance adulte. Le pseudo ne peut pas contenir « zembo » (réservé à l’équipe), par exemple « testeur.store ». Tu colleras l’email et le mot de passe dans les deux formulaires, jamais dans le chat. Publie une vidéo avec ce compte pour que l’app ne soit pas vide.</span></label></div>
     <div class="task"><input type="checkbox" id="t-apple-key"><label for="t-apple-key"><strong>Clé Apple pour la révocation <span class="pill you">toi</span></strong><span>developer.apple.com → Keys → + → Sign in with Apple (app com.zembo.app). Puis Firebase → Authentication → Apple → Configuration du flux de code OAuth : ID d’équipe, ID de clé, contenu du fichier .p8.</span></label></div>
-    <div class="task"><input type="checkbox" id="t-meet"><label for="t-meet"><strong>Zembo Meet réel (étape 7)</strong><span>Zembo Meet montre encore des profils d’exemple. Apple refuse le faux contenu : il faut le vrai Zembo Meet (étape 7) ou le cacher avant l’envoi.</span></label></div>
-    <div class="task"><input type="checkbox" id="t-build"><label for="t-build"><strong>Nouvelles versions pour les magasins (étape 8)</strong><span>Une version iPhone (iPhone seulement, plus d’iPad : pas de captures iPad à fournir) et une version Android en .aab avec un numéro de version au-dessus de celle déjà sur le Play Store. Ces versions incluront aussi App Check et les achats intégrés.</span></label></div>
+    <div class="task"><input type="checkbox" id="t-why"><label for="t-why"><strong>Messages de refus d’Apple et de retrait de Google <span class="pill you">toi</span></strong><span>App Store Connect → Vérification de l’app (Resolution Center). Play Console → État des règles. Il faut corriger la cause exacte avant de renvoyer.</span></label></div>
+    <div class="task"><input type="checkbox" id="t-azure"><label for="t-azure"><strong>Réactiver la voix du narrateur <span class="pill you">toi</span></strong><span>portal.azure.com → Abonnements. Sans elle, le narrateur du Défi des Champions est presque muet.</span></label></div>
+    <div class="task"><input type="checkbox" id="t-build"><label for="t-build"><strong>Nouvelles versions pour les magasins</strong><span>iPhone 2.0.0 (9) et Android 2.0.0 (1001), construites avec le profil « production ». Elles cachent les cadeaux, les Zems, la rediffusion, les exemples et la Répétition. iPhone seulement : pas de captures iPad.</span></label></div>
     <div class="task"><input type="checkbox" id="t-shots"><label for="t-shots"><strong>Captures d’écran <span class="pill you">toi</span></strong><span>Apple : 3 à 10 captures iPhone 6,9 pouces (1320 × 2868), par exemple d’un iPhone 16 Pro Max ou 17 Pro Max. Google : 2 à 8 captures téléphone + une image de présentation 1024 × 500. Montre de vrais lives et de vraies vidéos de la communauté.</span></label></div>
     <div class="task"><input type="checkbox" id="t-email"><label for="t-email"><strong>Email de contact public pour Google Play <span class="pill you">toi</span></strong><span>Google exige un email visible sur la fiche. zembo.app et zemboapp.com ne reçoivent pas d’email aujourd’hui : choisis une adresse que tu lis (ou crée-en une). Apple, lui, se contente de la page d’assistance.</span></label></div>
     <div class="task"><input type="checkbox" id="t-test"><label for="t-test"><strong>Google : test fermé si ton compte développeur est personnel et récent</strong><span>Les comptes personnels créés après le 13 novembre 2023 doivent faire un test fermé avec au moins 12 testeurs pendant 14 jours avant la production. Si ce n’est pas ton cas, ignore.</span></label></div>
     <div class="task"><input type="checkbox" id="t-music"><label for="t-music"><strong>Droits sur la musique proposée dans l’app</strong><span>Si l’éditeur vidéo propose des musiques Zembo, tu dois avoir le droit de les distribuer (musique libre de droits ou licence). Apple pose la question des contenus tiers.</span></label></div>
   </div>
-  <p class="where">Déjà fait : suppression du compte dans l’app, signalement et blocage, filtre d’insultes, 18 ans et plus, connexion Apple, pages légales, pas de publicité ni de pistage, cadeaux et Zems masqués jusqu’aux vrais achats.</p>
+  <p class="where">Déjà fait : suppression du compte dans l’app, signalement et blocage, filtre d’insultes, 18 ans et plus, connexion Apple, pages légales, pas de publicité ni de pistage, Zembo Meet fermé, cadeaux et Zems masqués jusqu’aux vrais achats.</p>
 </section>
 
 <section id="apple">
@@ -114,7 +116,7 @@ footer { padding-block: 40px 60px; color: var(--dim); font-size: 13.5px; }
   <h3>Informations sur l’app</h3>
   <div class="kv">
     <div class="k">Nom</div><div class="v">Zembo</div>
-    <div class="k">Sous-titre</div><div class="v">Lives, vidéos et rencontres</div>
+    <div class="k">Sous-titre</div><div class="v">Lives, vidéos, jeux en direct</div>
     <div class="k">Catégorie principale</div><div class="v">Réseaux sociaux (Social Networking)</div>
     <div class="k">Catégorie secondaire</div><div class="v">Divertissement (Entertainment)</div>
     <div class="k">URL de confidentialité</div><div class="v">https://zembo-claude.web.app/privacy</div>
@@ -126,24 +128,26 @@ footer { padding-block: 40px 60px; color: var(--dim); font-size: 13.5px; }
 
   <h3>Confidentialité de l’app (App Privacy)</h3>
   <p class="where">App Store Connect → Confidentialité de l’app → Commencer</p>
-  <p><strong>Collectez-vous des données ?</strong> Oui. <strong>Pistage (tracking) ?</strong> Non, pour tous les types. <strong>Liées à l’identité ?</strong> Oui, pour tous les types (tout est rattaché au compte).</p>
+  <p><strong>Collectez-vous des données ?</strong> Oui. <strong>Pistage (tracking) ?</strong> Non, pour tous les types. <strong>Liées à l’identité ?</strong> Oui pour tous les types, sauf les données sur les plantages.</p>
   <div class="tablebox"><table>
     <thead><tr><th>Type de donnée Apple</th><th>Ce que c’est dans Zembo</th><th>Finalités à cocher</th></tr></thead>
     <tbody>
       <tr><td>Coordonnées → Nom</td><td>Prénom et nom</td><td>Fonctionnalité de l’app</td></tr>
       <tr><td>Coordonnées → Adresse e-mail</td><td>Email du compte</td><td>Fonctionnalité de l’app, Service client</td></tr>
       <tr><td>Coordonnées → Numéro de téléphone</td><td>Facultatif à l’inscription</td><td>Fonctionnalité de l’app</td></tr>
-      <tr><td>Informations sensibles</td><td>Orientation (profil Zembo Meet, facultative)</td><td>Fonctionnalité de l’app</td></tr>
-      <tr><td>Contenu utilisateur → Photos ou vidéos</td><td>Publications, photos Zembo Meet</td><td>Fonctionnalité de l’app</td></tr>
-      <tr><td>Contenu utilisateur → Données audio</td><td>Le son des vidéos publiées (réutilisable par d’autres)</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Contenu utilisateur → Photos ou vidéos</td><td>Publications, photo de profil, couverture de live</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Contenu utilisateur → Données audio</td><td>Le son des vidéos publiées ; dans le Défi des Champions, quelques secondes de voix pour reconnaître la réponse (pas gardées)</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Contenu utilisateur → E-mails ou messages texte</td><td>Messages privés entre membres</td><td>Fonctionnalité de l’app</td></tr>
       <tr><td>Contenu utilisateur → Service client</td><td>Messages écrits à l’équipe (Aide et contact)</td><td>Service client</td></tr>
-      <tr><td>Contenu utilisateur → Autre contenu</td><td>Légendes, commentaires, chats de live, World Card, signalements</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Contenu utilisateur → Autre contenu</td><td>Légendes, commentaires, chats de live, signalements</td><td>Fonctionnalité de l’app</td></tr>
       <tr><td>Identifiants → Identifiant utilisateur</td><td>Identifiant du compte</td><td>Fonctionnalité de l’app</td></tr>
       <tr><td>Données d’utilisation → Interactions avec le produit</td><td>J’aime, abonnements, enregistrements</td><td>Fonctionnalité de l’app</td></tr>
-      <tr><td>Autres données</td><td>Date de naissance, genre (Meet), pays et ville</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Autres données</td><td>Date de naissance, pays</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Identifiants → Identifiant de l’appareil</td><td>Jeton de notification du téléphone</td><td>Fonctionnalité de l’app</td></tr>
+      <tr><td>Diagnostics → Données sur les plantages</td><td>Rapports d’erreur anonymes : réponds « non liées à l’identité » pour ce type</td><td>Fonctionnalité de l’app</td></tr>
     </tbody>
   </table></div>
-  <p><strong>Ne pas cocher :</strong> santé, finances, localisation, contacts, historique de navigation ou de recherche, achats, diagnostics, identifiant de l’appareil. Le son et l’image des lives passent en direct sans être enregistrés : pour Apple, ce n’est pas une collecte.</p>
+  <p><strong>Ne pas cocher :</strong> santé, finances, localisation, contacts, historique de navigation ou de recherche, achats, informations sensibles. Le son et l’image des lives passent en direct sans être enregistrés : pour Apple, ce n’est pas une collecte.</p>
 
   <h3>Classification par âge</h3>
   <p class="where">App Store Connect → Informations sur l’app → Classification par âge. Les libellés peuvent varier un peu selon la version de la page.</p>
@@ -154,40 +158,49 @@ footer { padding-block: 40px 60px; color: var(--dim); font-size: 13.5px; }
       <tr><td>Vérification de l’âge (age assurance)</td><td class="no">Non</td><td>Date de naissance déclarée, pas de vérification par document</td></tr>
       <tr><td>Accès Web sans restriction</td><td class="no">Non</td><td>Pas de navigateur intégré</td></tr>
       <tr><td>Contenu généré par les utilisateurs</td><td class="yes">Oui</td><td>Vidéos, photos, commentaires, lives</td></tr>
-      <tr><td>Messagerie et chat</td><td class="yes">Oui</td><td>Chats des lives et commentaires</td></tr>
+      <tr><td>Messagerie et chat</td><td class="yes">Oui</td><td>Chats des lives, commentaires, messages privés</td></tr>
       <tr><td>Publicité</td><td class="no">Non</td><td>Aucune publicité</td></tr>
       <tr><td>Grossièretés ou humour grossier</td><td>Rare / modéré</td><td>Possible dans le contenu des membres, filtré</td></tr>
-      <tr><td>Thèmes matures ou suggestifs</td><td>Rare / modéré</td><td>Rencontres entre adultes (Zembo Meet)</td></tr>
-      <tr><td>Violence de dessin animé ou fantastique</td><td>Rare / modéré</td><td>Lancers d’objets à la Table (tomates, marteaux en dessin)</td></tr>
+      <tr><td>Thèmes matures ou suggestifs</td><td>Rare / modéré</td><td>Possible dans les discussions des membres. Zembo n’est pas une app de rencontres</td></tr>
+      <tr><td>Violence de dessin animé ou fantastique</td><td>Rare / modéré</td><td>Lancers d’objets en dessin (tomates, œufs, marteaux)</td></tr>
       <tr><td>Nudité, contenu sexuel</td><td class="no">Aucun</td><td>Interdit par les conditions, signalable</td></tr>
       <tr><td>Violence réaliste, armes, horreur</td><td class="no">Aucune</td><td></td></tr>
       <tr><td>Alcool, tabac, drogue</td><td class="no">Aucun</td><td></td></tr>
       <tr><td>Jeux d’argent simulés, concours, coffres à butin</td><td class="no">Non</td><td>Les jeux ne font rien gagner de réel</td></tr>
-      <tr><td>Médical, santé et bien-être</td><td class="no">Aucun</td><td>Mic d’Or Thérapie est du slam, pas un service de santé</td></tr>
+      <tr><td>Médical, santé et bien-être</td><td class="no">Aucun</td><td></td></tr>
       <tr><td>Classification plus élevée (remplacement)</td><td class="yes">18+</td><td>Zembo est réservé aux adultes : choisis 18+ si la page le propose</td></tr>
     </tbody>
   </table></div>
 
   <h3>Informations pour la vérification (App Review)</h3>
   <p class="where">Version → Informations pour la vérification de l’app. Coche « Connexion requise » et colle le compte de test.</p>
-  <div class="copy"><div class="head"><span class="label">Notes pour le testeur (en anglais, la langue des testeurs)</span><button type="button" data-copy>Copier</button></div><pre>Zembo is a French-language social app for adults (18+): short videos, live audio/video rooms (Zembo Table, Micro Ouvert, Mic d'Or Thérapie), live word games (Mot d'Or, Lettres d'Or) and Zembo Meet (respectful dating between adults).
+  <div class="copy"><div class="head"><span class="label">Notes pour le testeur (en anglais, la langue des testeurs)</span><button type="button" data-copy>Copier</button></div><pre>Zembo is a French-language social app for adults (18+): short videos, live video and audio rooms (Live, Zembo Table) and live quiz and word games (Lettres d'Or, Mot d'Or, Défi des Champions).
+
+WHAT CHANGED SINCE THE PREVIOUS VERSION
+Zembo has been completely rebuilt. It is no longer a dating app: there are no dating profiles, no matching and no random chat. People follow each other, publish videos, watch lives and ask the host to join on stage. The host accepts or declines each request.
 
 DEMO ACCOUNT: see the sign-in fields above (sign in with "Continuer avec l'email").
 
 HOW TO TEST
 - Home feed: real member videos and lives in progress.
-- Start a live: tap + then Zembo Table or Micro Ouvert. One device is enough to start a live; a second account is needed to see the viewer side.
+- Start a live: tap + then "Lancer un live" or "Zembo Table". One device is enough to start a live; a second account is needed to see the viewer side.
+- Play alone: tap + then a game. Free seats can be given to virtual players, clearly labelled.
 
 SAFETY FOR USER-GENERATED CONTENT (Guideline 1.2)
 - Terms of use (EULA) must be accepted with a checkbox at sign-up; they forbid objectionable content and abusive users.
-- Report: on a post, Share > Signaler; long-press a comment or a live chat message; "..." on a profile; flag button in lives.
+- Report: on a post, Share > Signaler; long-press a comment or a live chat message; "..." on a profile or a private conversation; tap a person in a live.
 - Block: same places ("Bloquer"). Blocked users disappear from each other's feeds, comments and lives.
 - An automatic filter masks insults (French and English) before they are posted; repeat offenders get an automatic warning.
 - Our moderation team reviews every report within 24 hours from an internal admin console and can remove content, stop a live, warn, suspend or ban accounts.
 
 ACCOUNT DELETION (Guideline 5.1.1(v)): Profile > menu (☰) > Supprimer mon compte. It deletes the account and all its data and revokes Sign in with Apple.
 
+CHILD SAFETY: https://zembo-claude.web.app/child-safety
+AGE: 18+ only. The date of birth is required at sign-up and minors are blocked.
+
 OTHER
+- Screen sharing (ReplayKit broadcast extension) lets a host show the phone screen in a live, only after the system prompt.
+- Background audio keeps the sound of a live playing when the phone is locked.
 - Sign in with Apple is offered next to Google sign-in.
 - Camera and microphone are used to record videos and to take part in lives; photos to publish from the library.
 - Push notifications: new followers, likes, comments, lives from people you follow.
@@ -207,6 +220,8 @@ OTHER
       <tr><td>Annonces</td><td>Non, l’app ne contient pas d’annonces</td></tr>
       <tr><td>Classification du contenu</td><td>Questionnaire IARC, voir plus bas</td></tr>
       <tr><td>Public cible et contenu</td><td>18 ans et plus uniquement. L’app n’attire pas les enfants : Non</td></tr>
+      <tr><td>Normes de sécurité pour les enfants</td><td>Lien des règles publiées : https://zembo-claude.web.app/child-safety. Signalement dans l’app : Oui (motif « Mineur en danger »). Contenus pédosexuels traités : Oui. Lois respectées : Oui. Contact : ton email (c’est toi qui confirmes ces engagements)</td></tr>
+      <tr><td>Autorisations des services au premier plan</td><td>« Lecture multimédia » : le son d’un live continue téléphone verrouillé. « Projection multimédia » : l’hôte partage son écran pendant un live, après l’accord du téléphone. Google demande une courte vidéo pour chaque usage</td></tr>
       <tr><td>Application d’actualités</td><td>Non</td></tr>
       <tr><td>Applications gouvernementales</td><td>Non</td></tr>
       <tr><td>Fonctionnalités financières</td><td>Mon appli ne fournit aucune fonctionnalité financière</td></tr>
@@ -217,7 +232,7 @@ OTHER
   </table></div>
 
   <h3>Sécurité des données (Data safety)</h3>
-  <p><strong>Votre appli collecte-t-elle ou partage-t-elle des données ?</strong> Oui. <strong>Chiffrées en transit ?</strong> Oui. <strong>Les utilisateurs peuvent demander la suppression ?</strong> Oui. <strong>Partage avec des tiers ?</strong> Non : Firebase, LiveKit et Expo sont des prestataires qui traitent les données pour Zembo, ce que Google ne compte pas comme du partage.</p>
+  <p><strong>Votre appli collecte-t-elle ou partage-t-elle des données ?</strong> Oui. <strong>Chiffrées en transit ?</strong> Oui. <strong>Les utilisateurs peuvent demander la suppression ?</strong> Oui. <strong>Partage avec des tiers ?</strong> Non : Firebase, LiveKit, Microsoft Azure et Expo sont des prestataires qui traitent les données pour Zembo, ce que Google ne compte pas comme du partage.</p>
   <div class="tablebox"><table>
     <thead><tr><th>Catégorie Google</th><th>Type</th><th>Obligatoire ?</th><th>Finalités</th></tr></thead>
     <tbody>
@@ -225,17 +240,17 @@ OTHER
       <tr><td>Informations personnelles</td><td>Adresse e-mail</td><td>Obligatoire</td><td>Fonctionnement de l’appli, Gestion du compte, Communications du développeur</td></tr>
       <tr><td>Informations personnelles</td><td>ID utilisateur</td><td>Obligatoire</td><td>Fonctionnement de l’appli, Gestion du compte</td></tr>
       <tr><td>Informations personnelles</td><td>Numéro de téléphone</td><td>Facultatif</td><td>Gestion du compte</td></tr>
-      <tr><td>Informations personnelles</td><td>Orientation sexuelle</td><td>Facultatif</td><td>Fonctionnement de l’appli (Zembo Meet)</td></tr>
-      <tr><td>Informations personnelles</td><td>Autres infos (date de naissance, genre, pays, ville)</td><td>Obligatoire</td><td>Fonctionnement de l’appli, Gestion du compte, Prévention des fraudes et sécurité</td></tr>
+      <tr><td>Informations personnelles</td><td>Autres infos (date de naissance, pays)</td><td>Obligatoire</td><td>Fonctionnement de l’appli, Gestion du compte, Prévention des fraudes et sécurité</td></tr>
       <tr><td>Photos et vidéos</td><td>Photos, Vidéos</td><td>Facultatif</td><td>Fonctionnement de l’appli</td></tr>
       <tr><td>Fichiers audio</td><td>Enregistrements vocaux ou audio</td><td>Facultatif</td><td>Fonctionnement de l’appli</td></tr>
       <tr><td>Messages</td><td>Autres messages dans l’appli</td><td>Facultatif</td><td>Fonctionnement de l’appli, Prévention des fraudes et sécurité</td></tr>
       <tr><td>Activité dans l’appli</td><td>Interactions avec l’appli</td><td>Obligatoire</td><td>Fonctionnement de l’appli</td></tr>
       <tr><td>Activité dans l’appli</td><td>Autre contenu généré par l’utilisateur</td><td>Facultatif</td><td>Fonctionnement de l’appli, Prévention des fraudes et sécurité</td></tr>
       <tr><td>Identifiants de l’appareil ou autres</td><td>Jeton de notification</td><td>Facultatif</td><td>Fonctionnement de l’appli</td></tr>
+      <tr><td>Infos et performance des applis</td><td>Journaux de plantage</td><td>Obligatoire</td><td>Analyse (corriger les erreurs)</td></tr>
     </tbody>
   </table></div>
-  <p>Pour chaque type : collecté oui, partagé non, traité de façon éphémère non. Ne coche pas : localisation, finances, santé, contacts, agenda, historique web, diagnostics.</p>
+  <p>Pour chaque type : collecté oui, partagé non, traité de façon éphémère non. Ne coche pas : localisation, finances, santé, contacts, agenda, historique web, orientation sexuelle.</p>
 
   <h3>Classification du contenu (questionnaire IARC)</h3>
   <ul>
@@ -253,9 +268,9 @@ OTHER
   <h2>Textes de la fiche</h2>
 
   <h3>Apple</h3>
-  <div class="copy"><div class="head"><span class="label">Sous-titre · 27 / 30</span><button type="button" data-copy>Copier</button></div><pre>Lives, vidéos et rencontres</pre></div>
-  <div class="copy"><div class="head"><span class="label">Texte promotionnel · 123 / 170</span><button type="button" data-copy>Copier</button></div><pre>Monte sur scène, assieds-toi à la Zembo Table et joue au Mot d’Or en direct avec la communauté. Réservé aux 18 ans et plus.</pre></div>
-  <div class="copy"><div class="head"><span class="label">Mots-clés · 93 / 100</span><button type="button" data-copy>Copier</button></div><pre>live,vidéo,table,slam,micro ouvert,rencontre,jeux de mots,communauté,afrique,francophone,chat</pre></div>
+  <div class="copy"><div class="head"><span class="label">Sous-titre · 29 / 30</span><button type="button" data-copy>Copier</button></div><pre>Lives, vidéos, jeux en direct</pre></div>
+  <div class="copy"><div class="head"><span class="label">Texte promotionnel · 146 / 170</span><button type="button" data-copy>Copier</button></div><pre>Passe en direct, assieds-toi à la Zembo Table et joue avec la communauté : Lettres d’Or, Mot d’Or, Défi des Champions. Réservé aux 18 ans et plus.</pre></div>
+  <div class="copy"><div class="head"><span class="label">Mots-clés · 91 / 100</span><button type="button" data-copy>Copier</button></div><pre>live,vidéo,table,quiz,jeux de mots,culture générale,communauté,afrique,francophone,chat,duo</pre></div>
 
   <h3>Google</h3>
   <div class="kv">
@@ -263,28 +278,28 @@ OTHER
     <div class="k">Catégorie</div><div class="v">Réseaux sociaux</div>
     <div class="k">Site Web</div><div class="v">https://zembo-claude.web.app</div>
   </div>
-  <div class="copy"><div class="head"><span class="label">Description courte · 79 / 80</span><button type="button" data-copy>Copier</button></div><pre>Lives, Zembo Table, jeux en direct, vidéos et rencontres. Pour les 18 ans et +.</pre></div>
+  <div class="copy"><div class="head"><span class="label">Description courte · 70 / 80</span><button type="button" data-copy>Copier</button></div><pre>Lives, Zembo Table, vidéos et jeux en direct. Pour les 18 ans et plus.</pre></div>
 
   <h3>Description complète (Apple et Google)</h3>
-  <div class="copy"><div class="head"><span class="label">Description · moins de 4 000 caractères</span><button type="button" data-copy>Copier</button></div><pre>Zembo, c’est la scène de la communauté francophone : des lives où l’on se parle vraiment, des jeux de mots en direct, des vidéos et des rencontres entre adultes.
+  <div class="copy"><div class="head"><span class="label">Description · moins de 4 000 caractères</span><button type="button" data-copy>Copier</button></div><pre>Zembo, c’est la scène de la communauté francophone : des lives où l’on se parle vraiment, des jeux en direct et des vidéos.
+
+PASSE EN DIRECT
+Lance ton live, réponds aux commentaires et fais monter du monde avec toi. Tu choisis qui te rejoint.
 
 ZEMBO TABLE
-Lance ta table en direct, de 2 à 8 places. Invite qui tu veux, donne la parole à ceux qui lèvent la main, et laisse le public lancer des roses… ou des tomates.
+Lance ta table en direct, de 2 à 8 places. Donne la parole à ceux qui lèvent la main, et laisse le public lancer des roses… ou des tomates.
 
-MICRO OUVERT
-Prends le micro à tour de rôle, en vidéo, devant toute la communauté.
+LETTRES D’OR
+Le jeu des lettres et des chiffres, à 4 joueurs sur scène. Trouve le mot le plus long et le compte le plus juste.
 
-MIC D’OR THÉRAPIE
-Le slam qui fait du bien : monte sur scène avec ton texte, le public réagit en direct.
+MOT D’OR
+Trouve le mot caché en 6 essais, de 4 à 9 lettres.
 
-MOT D’OR ET LETTRES D’OR
-Des jeux de mots en direct, à jouer avec les autres participants du live.
+LE DÉFI DES CHAMPIONS
+Un quiz en trois manches, avec un buzzer et un narrateur : le Grand Buzz, la Série d’Or et le Face-à-face.
 
 VIDÉOS
 Publie tes vidéos et tes photos, reprends les sons des autres, fais des Duos et suis les hashtags du moment.
-
-ZEMBO MEET
-Crée ta World Card et fais des rencontres respectueuses, entre adultes.
 
 UNE COMMUNAUTÉ SÛRE
 • Réservé aux 18 ans et plus
@@ -297,11 +312,10 @@ Zembo n’affiche pas de publicité et ne revend pas tes données.
 
 Conditions d’utilisation : https://zembo-claude.web.app/terms
 Confidentialité : https://zembo-claude.web.app/privacy</pre></div>
-  <p class="where">Si Zembo Meet n’est pas prêt à l’envoi, retire le paragraphe ZEMBO MEET.</p>
 </section>
 
 </main>
-<footer><div class="wrap">Établi le 7 novembre 2026 d’après le code de l’app : services utilisés (Firebase, LiveKit, Expo), données enregistrées, autorisations demandées. À revoir si une fonction qui touche aux données est ajoutée (achats, localisation, messages privés).</div></footer>
+<footer><div class="wrap">Mis à jour le 14 décembre 2026 d’après le code de l’app : services utilisés (Firebase, LiveKit, Expo, Microsoft Azure), données enregistrées, autorisations demandées. À revoir si une fonction qui touche aux données est ajoutée (achats, localisation).</div></footer>
 
 <script>
 document.querySelectorAll('[data-copy]').forEach(function (btn) {

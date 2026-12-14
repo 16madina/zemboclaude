@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
+import { STORE } from '../lib/edition';
 import { setEssai, setEssaiRole, useEssai, useEssaiRole } from '../live/essai/mode';
 
 export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions' | 'million' | 'live';
@@ -57,6 +58,7 @@ export function CreateSheet({
           <PublishButton icon="image" label="Photo" sub="Galerie ou caméra" onPress={() => onPublish('photo')} />
         </View>
         {/* répétition : les mêmes écrans, avec un public fictif ; vaut pour tous les lives et les jeux ci-dessous */}
+        {!STORE && (
         <Pressable onPress={() => setEssai(!essai)} style={[styles.essai, essai && styles.essaiOn]} accessibilityRole="switch" accessibilityState={{ checked: essai }}>
           <View style={{ flex: 1 }}>
             <Text style={styles.essaiTitle}>Répétition</Text>
@@ -64,6 +66,7 @@ export function CreateSheet({
           </View>
           <Switch value={essai} onValueChange={setEssai} trackColor={{ true: colors.gold, false: '#4A4854' }} />
         </Pressable>
+        )}
         {essai && (
           <View style={styles.roles}>
             {(

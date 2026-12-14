@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { admin, call, calls, closeAll, code, db, fire, fns, jwt, later, livekit, member, pushes, wipe } from './outils.mjs';
+import { admin, call, calls, closeAll, code, db, erased, fire, fns, jwt, later, livekit, member, pushes, wipe } from './outils.mjs';
 
 const { FieldValue, Timestamp } = admin;
 const HOST = 'hostAAAA1111';
@@ -768,4 +768,34 @@ test('acceptée : la personne est prévenue, pas l’hôte ni celle qui s’est 
   await up(`champions-${HOST}`, [GUEST, ''], { open: true });
   await up(`champions-${HOST}`, [HOST, '']);
   assert.deepEqual([(await inbox(GUEST)).length, (await inbox(HOST)).length], [0, 0]);
+});
+
+test('compte supprimé : messages privés, Zembo Meet, invitations, aide et photos effacés ; le reste des autres est gardé', async () => {
+  const pair = [HOST, VIEW].sort().join('_');
+  const other = [GUEST, HOST].sort().join('_');
+  const row = (u, cid) => db.doc(`users/${u}/chats/${cid}`).set({ last: 'secret', at: FieldValue.serverTimestamp() });
+  await Promise.all([
+    row(HOST, pair), row(VIEW, pair), row(HOST, other), row(GUEST, other),
+    db.collection(`chats/${pair}/messages`).add({ from: VIEW, text: 'secret' }),
+    db.collection(`chats/${pair}/messages`).add({ from: HOST, text: 'réponse' }),
+    db.collection(`chats/${other}/messages`).add({ from: GUEST, text: 'autre conversation' }),
+    db.doc(`worldHellos/${VIEW}_${GUEST}`).set({ from: VIEW, to: GUEST }),
+    db.doc(`worldHellos/${GUEST}_${VIEW}`).set({ from: GUEST, to: VIEW }),
+    db.doc(`worldHellos/${HOST}_${GUEST}`).set({ from: HOST, to: GUEST }),
+    db.doc(`worldMatches/${pair}`).set({ users: [HOST, VIEW].sort(), state: 'connected' }),
+    db.collection(`worldMatches/${pair}/messages`).add({ from: VIEW, text: 'secret' }),
+    db.collection('invites').add({ from: VIEW, to: GUEST, room: ROOM }),
+    db.collection('support').add({ uid: VIEW, email: 'x@test.fr', text: 'aide' }),
+    db.collection('support').add({ uid: HOST, email: 'y@test.fr', text: 'aide' }),
+  ]);
+  await fns.accountDeleted.run({ uid: VIEW }, {});
+  const left = async (p) => (await db.collection(p).get()).size;
+  assert.deepEqual(
+    [await left(`chats/${pair}/messages`), await left(`users/${VIEW}/chats`), await left(`worldMatches`), await left(`worldMatches/${pair}/messages`), await left('worldHellos'), await left('invites'), await left('support')],
+    [0, 0, 0, 0, 1, 0, 1],
+  );
+  assert.deepEqual((await db.collection(`users/${HOST}/chats`).get()).docs.map((d) => d.id), [other]);
+  assert.equal(await left(`chats/${other}/messages`), 1);
+  assert.equal((await db.doc(`users/${VIEW}`).get()).exists, false);
+  for (const dir of ['posts', 'avatars', 'talk', 'world']) assert.ok(erased.includes(`${dir}/${VIEW}/`), dir);
 });

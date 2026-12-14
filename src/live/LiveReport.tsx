@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Timestamp, collection, limit, onSnapshot, orderBy, query, where } from './db';
 import { auth, db } from '../lib/firebase';
+import { STORE } from '../lib/edition';
 import { Avatar } from '../lib/profiles';
 import { useSession } from '../lib/session';
 import { Sheet, Toast, tap, useToast } from '../talk/LiveKit';
@@ -166,6 +167,8 @@ export function LiveReport({ live, onClose }: { live: LiveOver; onClose: () => v
           </>
         )}
 
+        {!STORE && (
+          <>
         <LinearGradient colors={['rgba(176,108,30,0.55)', 'rgba(64,40,12,0.8)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.gains}>
           <View style={styles.gain}>
             <MaterialCommunityIcons name="gift" size={32} color={GOLD} />
@@ -212,14 +215,18 @@ export function LiveReport({ live, onClose }: { live: LiveOver; onClose: () => v
           ))}
         </View>
         <Text style={styles.soon}>Tes soutiens apparaîtront ici à l’ouverture des cadeaux</Text>
+          </>
+        )}
 
         <View style={styles.two}>
+          {!STORE && (
           <Pressable onPress={() => (tap(), toast.show('Les rediffusions ne sont pas encore ouvertes'))} style={[styles.second, { opacity: 0.6 }]} accessibilityRole="button">
             <MaterialCommunityIcons name="play" size={20} color="#fff" />
             <Text style={styles.secondText} numberOfLines={1} adjustsFontSizeToFit>
               Voir la rediffusion
             </Text>
           </Pressable>
+          )}
           <Pressable onPress={() => (tap(), setDetails(true))} style={[styles.second, styles.secondOn]} accessibilityRole="button">
             <MaterialCommunityIcons name="chart-bar" size={19} color={GOLD} />
             <Text style={styles.secondText} numberOfLines={1} adjustsFontSizeToFit>

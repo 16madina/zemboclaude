@@ -3,6 +3,7 @@ import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { auth } from '../lib/firebase';
+import { STORE } from '../lib/edition';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { useSafety } from '../lib/safety';
 import { ChatInput, Sheet, TINTS, tap, useFloaters, type LiveMsg } from '../talk/LiveKit';
@@ -119,10 +120,12 @@ export function useLiveDock(o: DockOptions) {
           setTimeout(() => inputRef.current?.focus(), 60);
         }
       : undefined,
-    onGift: (t, gift) => {
-      setGiftFor({ name: t.name, gift });
-      setSheet('gifts');
-    },
+    onGift: STORE
+      ? undefined
+      : (t, gift) => {
+          setGiftFor({ name: t.name, gift });
+          setSheet('gifts');
+        },
   });
 
   // ── demander à participer : un seul panneau pour tous les formats ──
@@ -191,7 +194,7 @@ export function useLiveDock(o: DockOptions) {
       {o.tools}
       {/* la modération est dans les trois points, pas ici (décision de Madina) */}
       {!o.isHost && !o.noRose && !o.noGifts && !o.tight && <BarButton emoji="🌹" label="Envoyer une rose" onPress={rose} />}
-      {!o.noGifts && !o.tight && <BarButton emoji="🎁" label="Cadeaux" onPress={openGifts} />}
+      {!STORE && !o.noGifts && !o.tight && <BarButton emoji="🎁" label="Cadeaux" onPress={openGifts} />}
       {!o.tight && <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />}
       <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
     </View>

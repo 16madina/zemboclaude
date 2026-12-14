@@ -28,6 +28,9 @@
     },
     "production": {
       "channel": "production",
+      "env": {
+        "ZEMBO_MAGASIN": "1"
+      },
       "android": {
         "buildType": "app-bundle",
         "gradleCommand": ":app:bundleRelease --no-parallel --max-workers=2"

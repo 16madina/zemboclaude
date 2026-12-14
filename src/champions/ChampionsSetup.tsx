@@ -249,15 +249,13 @@ function HostCard({ id, picked, onPick }: { id: HostId; picked: boolean; onPick:
       </View>
       <View style={{ padding: 14, gap: 10 }}>
         <Text style={styles.cardAbout}>{h.personality}</Text>
-        {/* extrait : la vraie voix IA arrive en phase 3 ; en attendant, la réplique s'affiche */}
         <Pressable onPress={() => setListen(true)} style={styles.listen}>
-          <Ionicons name="volume-high" size={18} color={GOLD} />
-          <Text style={styles.listenText}>Écouter un extrait</Text>
+          <Ionicons name="chatbubble-ellipses" size={18} color={GOLD} />
+          <Text style={styles.listenText}>Lire un extrait</Text>
         </Pressable>
         {listen && (
           <View style={styles.sample}>
             <Text style={styles.sampleText}>« {h.sample} »</Text>
-            <Text style={styles.sampleNote}>Voix IA pas encore branchée (phase 3) : voici ce qu’il dira.</Text>
           </View>
         )}
       </View>

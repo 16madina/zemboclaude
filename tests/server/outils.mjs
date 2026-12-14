@@ -28,6 +28,10 @@ RoomServiceClient.prototype.listParticipants = async (room) => {
   return (livekit.participants[room] || []).map((identity) => ({ identity }));
 };
 RoomServiceClient.prototype.getParticipant = async (_room, identity) => ({ identity, tracks: [{ sid: 'TR_micro', source: 2, muted: false }] });
+// le stockage des fichiers est remplacé : on note les dossiers effacés
+process.env.FIREBASE_CONFIG ||= JSON.stringify({ projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com` });
+export const erased = [];
+require('@google-cloud/storage').Bucket.prototype.deleteFiles = async ({ prefix }) => void erased.push(prefix);
 // aucune notification réelle
 export const pushes = [];
 const realFetch = globalThis.fetch;
@@ -58,6 +62,7 @@ export const closeAll = () => Promise.all(apps.map((a) => deleteApp(a)));
 export async function wipe() {
   calls.length = 0;
   pushes.length = 0;
+  erased.length = 0;
   livekit.participants = {};
   livekit.down = false;
   livekit.refuse = null;

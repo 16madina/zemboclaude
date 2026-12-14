@@ -12,14 +12,15 @@ import { duoAct, duoError } from './duo';
 import { duoCreators, type DuoAsk } from './duoRules';
 import { findPerson } from '../games/botFaces';
 import { LivePhoto } from './LivePhoto';
+import { STORE } from '../lib/edition';
 import { labelOf, useOnAirLives } from './onair';
 import { SideDrawer } from './SideDrawer';
 
 // Live à deux : la liste des créateurs en direct à inviter, et l'invitation reçue.
 
 // Exemples (demande de Madina, décembre 2026) : des personnes et des photos fictives, pour voir le tiroir tant que Zembo
-// a peu de lives. Toujours signalées « Exemple », jamais invitées pour de vrai. À passer à `false` avant l'ouverture au public.
-const SHOW_EXAMPLES = true;
+// a peu de lives. Toujours signalées « Exemple », jamais invitées pour de vrai. Absents de la version des magasins.
+const SHOW_EXAMPLES = !STORE;
 const EXAMPLES = [
   { id: 'awa', viewers: 1240, face: '0%' },
   { id: 'moussa', viewers: 862, face: '75%' },

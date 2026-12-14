@@ -11,6 +11,7 @@ import { Card, GAMES } from '../components/CreateSheet';
 import { upload } from '../post/posts';
 import { colors, goldGradient } from '../theme';
 import { app, auth } from '../lib/firebase';
+import { STORE } from '../lib/edition';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
@@ -187,12 +188,14 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
             <Text style={styles.centreText}>Centre LIVE</Text>
           </Pressable>
           <View style={{ flex: 1, alignItems: 'flex-end' }}>
+            {!STORE && (
             <Pressable onPress={giftsSoon} style={styles.coins} accessibilityRole="button" accessibilityLabel="Mes Zems : 0">
               <LinearGradient colors={goldGradient} style={styles.coin}>
                 <Text style={styles.coinZ}>Z</Text>
               </LinearGradient>
               <Text style={styles.coinsText}>0</Text>
             </Pressable>
+            )}
           </View>
         </View>
         <View style={styles.logoRow} pointerEvents="none">

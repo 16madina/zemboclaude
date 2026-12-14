@@ -56,7 +56,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Comment supprimer mon compte ?',
-    a: 'Profil → ☰ → Supprimer mon compte. Ton compte et toutes tes données (publications, vidéos, commentaires, abonnements, profil Zembo Meet) sont supprimés définitivement.',
+    a: 'Profil → ☰ → Supprimer mon compte. Ton compte et toutes tes données (publications, vidéos, commentaires, abonnements) sont supprimés définitivement.',
   },
   {
     q: 'Qui peut utiliser Zembo ?',

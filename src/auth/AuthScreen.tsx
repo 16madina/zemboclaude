@@ -190,7 +190,7 @@ function LoginForm({ onClose }: { onClose: () => void }) {
         <Image source={LOGO} style={styles.logo} contentFit="contain" accessibilityLabel="Zembo" />
         <Text style={styles.title}>{mode === 'login' ? 'Bon retour sur Zembo' : 'Crée ton compte Zembo'}</Text>
         <Text style={styles.sub}>
-          {mode === 'login' ? 'Retrouve tes lives, tables, messages et rencontres.' : 'Rejoins la communauté en quelques secondes.'}
+          {mode === 'login' ? 'Retrouve tes lives, tes tables, tes jeux et tes messages.' : 'Rejoins la communauté en quelques secondes.'}
         </Text>
 
         {/* Connexion / Inscription */}

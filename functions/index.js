@@ -976,6 +976,35 @@ async function wipeAccount(uid) {
     .deleteFiles({ prefix: `talk/${uid}/` })
     .catch((err) => console.warn('storage', err.message));
 
+  // photos de Zembo Meet
+  await getStorage()
+    .bucket()
+    .deleteFiles({ prefix: `world/${uid}/` })
+    .catch((err) => console.warn('storage', err.message));
+
+  // messages privés : toute la conversation, et sa ligne chez l'autre personne (avant d'effacer sa fiche, qui en a la liste)
+  const chats = await me.collection('chats').get();
+  for (const d of chats.docs) {
+    const other = String(d.id).split('_').find((u) => u !== uid);
+    await db.recursiveDelete(db.doc(`chats/${d.id}`)).catch((err) => console.warn('chats', err.message));
+    if (other) await del(db.doc(`users/${other}/chats/${d.id}`));
+  }
+  // Zembo Meet : ses Hellos dans les deux sens, ses rencontres et leurs messages
+  const [sent, got, met] = await Promise.all([
+    db.collection('worldHellos').where('from', '==', uid).get(),
+    db.collection('worldHellos').where('to', '==', uid).get(),
+    db.collection('worldMatches').where('users', 'array-contains', uid).get(),
+  ]);
+  await Promise.all([...sent.docs, ...got.docs].map((d) => del(d.ref)));
+  for (const d of met.docs) await db.recursiveDelete(d.ref).catch((err) => console.warn('meet', err.message));
+  // ses invitations, et les messages écrits à l'équipe (avec son email)
+  const [invFrom, invTo, support] = await Promise.all([
+    db.collection('invites').where('from', '==', uid).get(),
+    db.collection('invites').where('to', '==', uid).get(),
+    db.collection('support').where('uid', '==', uid).get(),
+  ]);
+  await Promise.all([...invFrom.docs, ...invTo.docs, ...support.docs].map((d) => del(d.ref)));
+
   // son live en cours
   await Promise.all(Object.keys(FORMAT_LABEL).map((f) => del(db.doc(`onAir/${f}-${uid}`))));
 

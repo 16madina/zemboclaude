@@ -15,7 +15,7 @@
         "UIBackgroundModes": ["audio", "voip"]
       },
       "usesAppleSignIn": true,
-      "buildNumber": "8"
+      "buildNumber": "9"
     },
     "android": {
       "adaptiveIcon": {
@@ -30,7 +30,7 @@
       "blockedPermissions": [
         "com.google.android.gms.permission.AD_ID"
       ],
-      "versionCode": 1000
+      "versionCode": 1001
     },
     "web": {
       "favicon": "./assets/favicon.png"
