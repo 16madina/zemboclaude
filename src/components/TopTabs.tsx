@@ -4,14 +4,19 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient, textShadow } from '../theme';
 
-export type FeedTab = 'foryou' | 'following' | 'games' | 'explore';
+export type FeedTab = 'foryou' | 'following' | 'games' | 'table';
 
-const TABS: { key: FeedTab; label: string; dot?: boolean }[] = [
-  { key: 'foryou', label: 'Pour toi' },
+/**
+ * De gauche à droite à l'écran. « Pour toi » est tout à droite, c'est là qu'on commence ; on glisse ensuite vers la gauche :
+ * Suivis, Z Game, Table (décision de Madina).
+ */
+export const TABS: { key: FeedTab; label: string; dot?: boolean }[] = [
+  { key: 'table', label: 'Table' },
+  { key: 'games', label: 'Z Game' },
   { key: 'following', label: 'Suivis', dot: true },
-  { key: 'games', label: 'Zembo Game' },
-  { key: 'explore', label: 'Explorer' },
+  { key: 'foryou', label: 'Pour toi' },
 ];
+export const placeOf = (t: FeedTab) => TABS.findIndex((x) => x.key === t);
 
 // Barre du haut posée sur la vidéo : LIVE · onglets · recherche
 export function TopTabs({ value, onChange, onLive, onSearch }: { value: FeedTab; onChange: (t: FeedTab) => void; onLive: () => void; onSearch?: () => void }) {
@@ -67,7 +72,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   liveTagText: { color: colors.bg, fontSize: 8, fontWeight: '900', letterSpacing: 0.4 },
-  tabs: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', gap: 13, paddingHorizontal: 6 },
+  tabs: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', gap: 18, paddingHorizontal: 6 },
   tab: { alignItems: 'center', paddingTop: 4 },
   tabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '600', ...textShadow },
   tabTextActive: { color: colors.white, fontWeight: '800' },

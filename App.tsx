@@ -212,7 +212,7 @@ function Main() {
   const onUnread = useCallback((n: number) => setInboxBadge(n), []);
 
   // le bouton « + » ouvre le menu de création au lieu de changer d'onglet
-  // la loupe de l'accueil : Explorer, barre de recherche ouverte
+  // la loupe de l'accueil : Découvrir, barre de recherche ouverte
   const [searchAt, setSearchAt] = useState(0);
   const onTab = (t: MainTab) => {
     if (t === 'create') return requireAuth('Connecte-toi pour lancer un live sur Zembo.', () => setCreateOpen(true));

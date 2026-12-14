@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { colors } from '../theme';
 import type { Post } from '../data/feed';
-import { VideoPost } from '../components/VideoPost';
-import { TopTabs, type FeedTab } from '../components/TopTabs';
+import { HomeFeed } from '../components/HomeFeed';
+import { TABS, TopTabs, placeOf, type FeedTab } from '../components/TopTabs';
 import { CommentsSheet } from '../components/CommentsSheet';
 import { ShareSheet } from '../components/ShareSheet';
 import { useFeedPosts } from '../post/posts';
@@ -13,8 +12,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import { PostActionsHost } from '../post/PostActionsHost';
 import { useOnAirLives, type OnAirLive } from '../live/onair';
-import { isGame } from '../live/categories';
-import { LiveFeedCard } from '../live/LiveFeedCard';
+import { aboutGame, isGame, isTable } from '../live/categories';
 import { LiveSwiper } from '../live/LiveSwiper';
 
 /** Un live en cours présenté comme une carte du fil */
@@ -49,14 +47,35 @@ function withLives(posts: Post[], lives: Post[]) {
   return out;
 }
 
-// Page d'accueil : vidéos plein écran qui défilent verticalement
+/**
+ * Les lives montrés dans une page. La liste ne change que tout en haut : plus bas, un live qui commence ou se termine
+ * décalerait la vidéo qu'on regarde. Les chiffres (spectateurs, titre) restent à jour.
+ */
+function useSteadyLives(onAir: OnAirLive[], atTop: boolean) {
+  const [rooms, setRooms] = useState<string[]>([]);
+  useEffect(() => {
+    if (!atTop) return;
+    const next = onAir.map((l) => l.room);
+    setRooms((cur) => (cur.join() === next.join() ? cur : next));
+  }, [atTop, onAir]);
+  const lastKnown = useRef(new Map<string, OnAirLive>());
+  onAir.forEach((l) => lastKnown.current.set(l.room, l));
+  return useMemo(
+    () => rooms.map((r) => lastKnown.current.get(r)).filter((l): l is OnAirLive => !!l),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rooms, onAir],
+  );
+}
+
+// Page d'accueil : des pages côte à côte. On commence sur Pour toi, tout à droite ; vers la gauche : Suivis, Z Game, Table. On touche un onglet, ou on glisse l'écran
+// sur le côté ; dans chaque page, les vidéos et les lives plein écran défilent vers le haut.
 export function HomeScreen({
   focused,
   jumpTop = 0,
   openRoom,
   onSearch,
 }: {
-  /** la loupe : ouvre la recherche (Explorer) */
+  /** la loupe : ouvre la recherche (Découvrir) */
   onSearch?: () => void;
   focused: boolean;
   jumpTop?: number;
@@ -64,8 +83,8 @@ export function HomeScreen({
   openRoom?: { room: string; n: number } | null;
 }) {
   const [tab, setTab] = useState<FeedTab>('foryou');
-  const [height, setHeight] = useState(0);
-  const [active, setActive] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const { width, height } = size;
   const [commentsFor, setCommentsFor] = useState<Post | null>(null);
   const [shareFor, setShareFor] = useState<Post | null>(null);
   const [noLive, setNoLive] = useState(false);
@@ -74,47 +93,32 @@ export function HomeScreen({
   const { user, requireAuth } = useSession();
   // les vrais lives en cours des autres membres
   const onAir = useOnAirLives();
-  // La liste des lives du fil ne change que tout en haut : plus bas, un live qui commence ou se
-  // termine décalerait la vidéo qu'on regarde. Les chiffres (spectateurs, titre) restent à jour.
   const others = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
-  const [shownRooms, setShownRooms] = useState<string[]>([]);
-  const atTop = active === 0;
-  useEffect(() => {
-    if (!atTop) return;
-    const next = others.map((l) => l.room);
-    setShownRooms((cur) => (cur.join() === next.join() ? cur : next));
-  }, [atTop, others]);
-  const lastKnown = useRef(new Map<string, OnAirLive>());
-  others.forEach((l) => lastKnown.current.set(l.room, l));
-  const lives = useMemo(
-    () =>
-      shownRooms
-        .map((r) => lastKnown.current.get(r))
-        .filter((l): l is OnAirLive => !!l)
-        .map(liveItem),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [shownRooms, others],
-  );
+  const games = useMemo(() => others.filter(isGame), [others]);
+  const tables = useMemo(() => others.filter(isTable), [others]);
+  const [topOf, setTopOf] = useState<Partial<Record<FeedTab, boolean>>>({});
+  const swipeList = useSteadyLives(others, topOf.foryou !== false);
+  const gameList = useSteadyLives(games, topOf.games !== false);
+  const tableList = useSteadyLives(tables, topOf.table !== false);
+  // un live ouvert depuis Z Game ou Table : en glissant vers le haut, on reste dans les jeux, ou dans les tables
+  const livesOf = useCallback((t: FeedTab) => (t === 'games' ? gameList : t === 'table' ? tableList : swipeList), [gameList, tableList, swipeList]);
   // l'univers des lives : on entre dans un live, puis on glisse vers le haut pour passer au suivant
-  const swipeList = useMemo(() => lives.map((p) => p.onAir!).filter(Boolean), [lives]);
   const [swipeAt, setSwipeAt] = useState<number | null>(null);
-  // ouvert depuis Zembo Game : en glissant, on reste dans les jeux
-  const gameList = useMemo(() => swipeList.filter(isGame), [swipeList]);
-  const [onlyGames, setOnlyGames] = useState(false);
+  const [within, setWithin] = useState<FeedTab>('foryou');
   // en sortant d'un live, sa carte dans le fil ne reprend pas le son (jusqu'au prochain glissement)
   const [hushed, setHushed] = useState(false);
   const openRealLive = useCallback(
-    (l: OnAirLive, games = false) => {
+    (l: OnAirLive, from: FeedTab = 'foryou') => {
       const i = Math.max(
         0,
-        (games ? gameList : swipeList).findIndex((x) => x.room === l.room),
+        livesOf(from).findIndex((x) => x.room === l.room),
       );
       requireAuth('Connecte-toi pour regarder le live.', () => {
-        setOnlyGames(games);
+        setWithin(from);
         setSwipeAt(i);
       });
     },
-    [requireAuth, swipeList, gameList],
+    [requireAuth, livesOf],
   );
   // alerte « en live » touchée : on ouvre ce live dès qu'il apparaît dans le fil
   const opened = useRef(0);
@@ -129,48 +133,54 @@ export function HomeScreen({
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [tagOf, setTagOf] = useState(false);
   const openProfile = useCallback((p: Post) => p.uid && setProfileOf({ uid: p.uid, pseudo: p.user.handle, name: p.user.name }), []);
-  const listRef = useRef<FlatList<Post>>(null);
-  // Pour toi : les plus récentes ; Zembo Game : seulement les parties en direct ; Explorer : les plus aimées ; Suivis : les membres que je suis
-  const data = useMemo(
-    () =>
-      tab === 'foryou'
-        ? withLives(real, lives)
-        : tab === 'explore'
-          ? withLives(
-              [...real].sort((a, b) => b.likes - a.likes),
-              lives,
-            )
-          : tab === 'games'
-            ? lives.filter((p) => p.onAir && isGame(p.onAir))
-            : followed,
-    [tab, real, followed, lives],
+  // Pour toi : tout, les plus récentes d'abord ; Suivis : seulement les membres que je suis ;
+  // Z Game : les parties en direct, puis les vidéos qui parlent des jeux ; Table : seulement les Zembo Tables en direct
+  const data = useMemo<Record<FeedTab, Post[]>>(
+    () => ({ foryou: withLives(real, swipeList.map(liveItem)), following: followed, games: [...gameList.map(liveItem), ...real.filter(aboutGame)], table: tableList.map(liveItem) }),
+    [real, followed, swipeList, gameList, tableList],
   );
-
-  // après une publication : onglet Pour toi, tout en haut
-  useEffect(() => {
-    if (!jumpTop) return;
-    setTab('foryou');
-    setActive(0);
-    requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
-  }, [jumpTop]);
+  // (la même valeur à chaque affichage : sinon la page reviendrait d'elle-même sur Pour toi)
+  const start = useMemo(() => ({ x: placeOf('foryou') * width, y: 0 }), [width]);
   const playing = focused && swipeAt === null && !profileOf && !tagOf;
 
-  const changeTab = (t: FeedTab) => {
+  // ── passer d'une page à l'autre : en glissant sur le côté, ou en touchant un onglet ──
+  const pager = useRef<ComponentRef<typeof ScrollView>>(null);
+  /** un onglet touché : on glisse jusqu'à lui sans s'arrêter sur celui du milieu */
+  const going = useRef<number | null>(null);
+  const show = useCallback((t: FeedTab) => {
     setTab(t);
     setHushed(false);
-    setActive(0);
+  }, []);
+  const changeTab = (t: FeedTab, animated = true) => {
+    const i = placeOf(t);
+    going.current = t === tab ? null : i;
+    show(t);
+    pager.current?.scrollTo({ x: i * width, animated });
+  };
+  const onSide = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = e.nativeEvent.contentOffset.x;
+    if (!width) return;
+    if (going.current !== null) {
+      if (Math.abs(x - going.current * width) < 2) going.current = null;
+      return;
+    }
+    // la page qui occupe plus de la moitié de l'écran devient la page en cours : sa vidéo démarre
+    const t = TABS[Math.max(0, Math.min(TABS.length - 1, Math.round(x / width)))].key;
+    if (t !== tab) show(t);
   };
 
-  const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (!height) return;
-    const i = Math.round(e.nativeEvent.contentOffset.y / height);
-    if (i !== active) setHushed(false);
-    setActive(i);
-  };
+  // après une publication : Pour toi, tout en haut
+  useEffect(() => {
+    if (!jumpTop) return;
+    going.current = null;
+    setTab('foryou');
+    pager.current?.scrollTo({ x: placeOf('foryou') * width, animated: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpTop]);
 
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
   const openShare = useCallback((p: Post) => setShareFor(p), []);
-  const openCard = useCallback((l: OnAirLive) => openRealLive(l, tab === 'games'), [openRealLive, tab]);
+  const openCard = useCallback((l: OnAirLive) => openRealLive(l, tab), [openRealLive, tab]);
   const openLive = useCallback((p: Post) => p.onAir && openRealLive(p.onAir), [openRealLive]);
   // bouton LIVE en haut : le premier live en cours, sinon un petit message
   const goLive = () => {
@@ -181,58 +191,44 @@ export function HomeScreen({
 
   return (
     <PostActionsHost onBusy={setTagOf}>
-      <View style={styles.root} onLayout={(e) => setHeight(Math.round(e.nativeEvent.layout.height))}>
+      <View style={styles.root} onLayout={(e) => setSize({ width: Math.round(e.nativeEvent.layout.width), height: Math.round(e.nativeEvent.layout.height) })}>
         {height > 0 && (
-          <FlatList
-            ref={listRef}
-            key={tab}
-            data={data}
-            keyExtractor={(p) => `${tab}-${p.id}`}
-            renderItem={({ item, index }) =>
-              item.onAir ? (
-                <LiveFeedCard
-                  live={item.onAir}
-                  height={height}
-                  isActive={playing && index === active}
-                  near={playing && Math.abs(index - active) === 1}
-                  muted={hushed}
-                  onOpen={openCard}
-                />
-              ) : (
-                <VideoPost
-                  post={item}
-                  height={height}
-                  isActive={playing && index === active}
-                  onComments={openComments}
-                  onShare={openShare}
-                  onOpenLive={openLive}
-                  onProfile={openProfile}
-                />
-              )
-            }
+          <ScrollView
+            ref={pager}
+            horizontal
             pagingEnabled
-            decelerationRate="fast"
-            showsVerticalScrollIndicator={false}
-            onMomentumScrollEnd={onScrollEnd}
-            getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
-            initialNumToRender={2}
-            maxToRenderPerBatch={2}
-            windowSize={3}
-            removeClippedSubviews
-            ListEmptyComponent={
-              <View style={[styles.empty, { height }]}>
-                <Ionicons name={tab === 'following' ? 'people-outline' : tab === 'games' ? 'game-controller-outline' : 'videocam-outline'} size={44} color={colors.gold} />
-                <Text style={styles.emptyTitle}>{tab === 'following' ? 'Rien de tes abonnements' : tab === 'games' ? 'Aucun jeu en direct' : 'Pas encore de vidéos'}</Text>
-                <Text style={styles.emptyText}>
-                  {tab === 'following'
-                    ? 'Abonne-toi à des membres pour voir leurs vidéos ici.'
-                    : tab === 'games'
-                      ? 'Lettres d’Or, Mot d’Or, Défi des Champions : les parties en direct s’affichent ici. Lance la tienne avec le bouton + !'
-                      : 'Publie la première vidéo avec le bouton + et lance la communauté Zembo !'}
-                </Text>
-              </View>
-            }
-          />
+            // on arrive sur Pour toi, la page de droite
+            contentOffset={start}
+            bounces={false}
+            overScrollMode="never"
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={onSide}
+            onScrollBeginDrag={() => {
+              going.current = null;
+            }}
+          >
+            {TABS.map(({ key }) => (
+              <HomeFeed
+                key={key}
+                tab={key}
+                data={data[key]}
+                width={width}
+                height={height}
+                playing={playing && key === tab}
+                muted={hushed}
+                toTop={key === 'foryou' ? jumpTop : 0}
+                onTop={(top) => setTopOf((m) => (m[key] === top ? m : { ...m, [key]: top }))}
+                onMove={() => setHushed(false)}
+                onComments={openComments}
+                onShare={openShare}
+                onOpenCard={openCard}
+                onOpenLive={openLive}
+                onProfile={openProfile}
+              />
+            ))}
+          </ScrollView>
         )}
 
         <TopTabs value={tab} onChange={changeTab} onLive={goLive} onSearch={onSearch} />
@@ -245,7 +241,7 @@ export function HomeScreen({
         <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
         <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
         <LiveSwiper
-          lives={onlyGames ? gameList : swipeList}
+          lives={livesOf(within)}
           start={swipeAt}
           onClose={() => {
             setHushed(true);
@@ -260,9 +256,6 @@ export function HomeScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  empty: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
-  emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 14, textAlign: 'center' },
-  emptyText: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: 8, textAlign: 'center' },
   toast: {
     position: 'absolute',
     top: 110,
