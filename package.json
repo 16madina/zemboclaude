@@ -52,6 +52,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "eas-build-post-install": "bash scripts/eas-moins-de-memoire.sh",
     "test": "npx tsx --test src/live/__tests__/*.test.ts src/lib/__tests__/*.test.ts src/champions/v2/__tests__/*.test.ts src/million/__tests__/*.test.ts src/karaoke/__tests__/*.test.ts functions/test/*.test.js",
     "test:serveur": "firebase emulators:exec --only firestore --project demo-zembo \"node --test --test-concurrency=1 tests/server/*.test.mjs\""
   },
