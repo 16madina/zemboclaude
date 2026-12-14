@@ -2372,7 +2372,7 @@ function Game({
       </View>
 
       {/* ── chat ── */}
-      {!quiet && !training && dock.mod.notice}
+      {!quiet && !training && <View style={{ marginTop: 8 }}>{dock.mod.notice}</View>}
       <View
         style={[styles.chatWrap, quiet && { opacity: 0 }]}
         onLayout={(e) => {
