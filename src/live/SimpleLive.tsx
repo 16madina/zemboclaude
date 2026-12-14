@@ -979,7 +979,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
             }}
           />
         )}
-        <ScrollView style={{ maxHeight: H * (audio ? 0.4 : 0.26) }}>
+        <ScrollView style={{ maxHeight: H * (audio ? 0.5 : 0.36) }}>
           {stage.requests.map((r) => (
             <View key={r.uid} style={L.rowCard}>
               <Avatar uid={r.uid} name={r.pseudo || 'Invité'} size={38} />
@@ -1024,8 +1024,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
                 : 'Personne n’a encore demandé à monter. Les spectateurs touchent une case vide pour demander.'}
             </Text>
           )}
-        </ScrollView>
-        <ScrollView style={{ maxHeight: H * 0.2 }}>
           <Watchers room={room} on={sheet === 'guests' && !duo} up={{ called: calls.called, toggle: (uid, name) => (calls.called.has(uid) ? calls.endCall(uid) : callUp(uid, name)) }} skip={[...stage.stage, ...stage.requests.map((r) => r.uid)]} />
         </ScrollView>
         <Pressable

@@ -10,11 +10,11 @@ import { CROWD, TROLL, fakeOf, isFake } from './people';
 type Ask = { action: string; room?: string; uid?: string; id?: string; perms?: string[]; scope?: string; minutes?: number; reason?: string; secs?: number; word?: string; off?: boolean; on?: boolean; mode?: string };
 type LiveDoc = { stage?: string[]; names?: Record<string, string>; muted?: string[]; queue?: { uid: string }[]; open?: boolean; seating?: { friends?: boolean } };
 
-const LINES = ['Bonsoir tout le monde 👋', 'Trop contente d’être là 💛', 'On parle de quoi ce soir ?', 'Grave d’accord 👏🏾', 'Ça fait du bien de t’entendre', 'J’adore ce live 🔥', 'Tu es rayonnante ✨', 'Je partage à mes amis', 'Bien dit !', 'Merci pour ce moment 🙏🏾'];
+const LINES = ['Bonsoir tout le monde 👋', 'Trop bien d’être là 💛', 'On parle de quoi ce soir ?', 'Grave d’accord 👏🏾', 'Ça fait du bien de t’entendre', 'J’adore ce live 🔥', 'Quelle ambiance ✨', 'Je partage à mes amis', 'Bien dit !', 'Merci pour ce moment 🙏🏾'];
 const GAME = ['Allez allez 🔥', 'Il est fort celui-là 😮', 'Moi aussi je veux jouer !', 'C’est quoi la réponse ?', 'Trop bien ce jeu', 'J’avais trouvé 😂', 'On veut une revanche !'];
 const TROLLING = ['C’est nul ton live 😒', 'Abonnez-vous tous à mon compte !!', 'Pffff on s’ennuie ici', 'N’importe quoi…'];
 const REPLIES = ['Oui, exactement 👏🏾', 'Merci de me répondre 💛', 'Ah d’accord, je comprends mieux', 'Haha 😂'];
-const LYRICS = 'Je suis venue sans faire de bruit\nAvec mes mots au fond du cœur\nCe soir je pose ce qui me suit\nEt je repars un peu meilleure';
+const LYRICS = 'J’arrive ici sans faire de bruit\nAvec mes mots au fond du cœur\nCe soir je pose ce qui me suit\nEt je repars un peu meilleur';
 const GAMES = ['lettres', 'motdor', 'champions', 'karaoke'];
 const HANDS = ['table', 'openmic'];
 const MOD_PERMS = ['delete', 'mute', 'ban', 'pin', 'guests', 'filter'];
@@ -62,7 +62,7 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
     mem.set(`lives/${room}/requests/${uid}`, {
       pseudo: fakeOf(uid)?.pseudo ?? '',
       createdAt: now(),
-      ...(format() === 'slam' ? { slot: { title: 'Un peu meilleure', mood: 'aucune', sound: null, duration: 1, lyrics: LYRICS, kind: 'slam' } } : {}),
+      ...(format() === 'slam' ? { slot: { title: 'Un peu meilleur', mood: 'aucune', sound: null, duration: 1, lyrics: LYRICS, kind: 'slam' } } : {}),
     });
 
   /** Une seconde de la vie du public */
