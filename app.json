@@ -57,8 +57,8 @@
       [
         "@config-plugins/react-native-webrtc",
         {
-          "cameraPermission": "Zembo utilise ta caméra pour te montrer en direct quand tu montes sur scène.",
-          "microphonePermission": "Zembo utilise ton micro pour que tu parles en direct pendant les lives."
+          "cameraPermission": "Zembo utilise ta caméra pour filmer tes vidéos, tes Duos et pour te montrer en direct.",
+          "microphonePermission": "Zembo utilise ton micro pour enregistrer le son de tes vidéos et parler en direct."
         }
       ],
       [
