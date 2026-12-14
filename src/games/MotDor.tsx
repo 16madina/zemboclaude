@@ -1416,7 +1416,9 @@ function Game({
   // la grille prend toute la largeur du cadre ; les cases grandissent aussi en hauteur sur les grands écrans
   const gridW = boardInner;
   const tileW = Math.floor((gridW - (len - 1) * 5) / len);
-  const maxTileH = Math.max(34, Math.min(46, Math.floor((height - 590) / 6.2)));
+  // en live, quand je joue : le clavier, les joueurs et la barre du bas doivent tenir ensemble à l'écran
+  const tight = !training && !quiet && meOnStage;
+  const maxTileH = tight ? Math.max(28, Math.min(44, Math.floor((height - 664) / 6))) : Math.max(34, Math.min(46, Math.floor((height - 590) / 6.2)));
   const tileH = Math.min(maxTileH, Math.max(30, tileW));
   const camW = (width - 24 - 3 * 8) / 4;
   const chatRows = Math.max(1, Math.ceil(chatH / 46)); // pendant ton tour, pas de ligne coupée sous le clavier
@@ -1664,10 +1666,10 @@ function Game({
             {KEYS.map((row, r) => (
               <View key={r} style={styles.kbRow}>
                 {row.split('').map((k) => (
-                  <Key key={k} label={k} onPress={() => press(k)} />
+                  <Key low={tight} key={k} label={k} onPress={() => press(k)} />
                 ))}
-                {r === 2 && <Key label="⌫" wide onPress={() => press('⌫')} />}
-                {r === 2 && <Key label="Valider" ok onPress={() => press('OK')} />}
+                {r === 2 && <Key low={tight} label="⌫" wide onPress={() => press('⌫')} />}
+                {r === 2 && <Key low={tight} label="Valider" ok onPress={() => press('OK')} />}
               </View>
             ))}
           </View>
@@ -1679,9 +1681,10 @@ function Game({
         </>
       ) : (
         <>
-          <Progress levelIdx={levelIdx} started={phase !== 'lobby'} />
-          {!training && dock.mod.notice}
-          <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
+          {phase !== 'room' && <Progress levelIdx={levelIdx} started={phase !== 'lobby'} />}
+          {/* salle d'attente : les commentaires passent au-dessus du voile, on doit pouvoir lire et répondre */}
+          <View style={[{ marginTop: 8 }, phase === 'room' && { zIndex: 40, marginTop: 'auto' }]} pointerEvents="box-none">{!training && dock.mod.notice}</View>
+          <View pointerEvents="box-none" style={[styles.chatWrap, phase === 'room' && { zIndex: 40, flex: 0, height: 108 }]} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
             <View style={styles.chat}>
               {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
             </View>
@@ -1835,7 +1838,7 @@ function Game({
             >
               {stage.length < 2 ? (
                 <View style={[styles.cta, styles.ctaWait]}>
-                  <Text style={[styles.ctaText, { color: GOLD }]}>{`Il faut encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
+                  <Text style={[styles.ctaText, { color: GOLD }]}>{`Encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
                 </View>
               ) : (
                 <LinearGradient colors={goldGradient} style={styles.cta}>
@@ -1891,7 +1894,7 @@ function Game({
         top={T}
         requestsOpen={requestsOpen}
         meOnStage={meOnStage}
-        playing={phase !== 'champion' && phase !== 'lobby'}
+        playing={phase !== 'champion' && phase !== 'lobby' && phase !== 'room'}
         onToggleRequests={() => {
           tap();
           setRequestsOpen((o) => !o);
@@ -2110,7 +2113,7 @@ function Legend({ color, text }: { color: string; text: string }) {
   );
 }
 
-function Key({ label, mark, wide, ok, onPress }: { label: string; mark?: Mark; wide?: boolean; ok?: boolean; onPress: () => void }) {
+function Key({ label, mark, wide, ok, low, onPress }: { /** touche moins haute (en live) */ low?: boolean; label: string; mark?: Mark; wide?: boolean; ok?: boolean; onPress: () => void }) {
   const bg = ok ? undefined : mark === 'ok' ? GREEN : mark === 'near' ? YELLOW : mark === 'no' ? '#2A2836' : 'rgba(255,255,255,0.12)';
   const inner =
     label === '⌫' ? (
@@ -2130,11 +2133,11 @@ function Key({ label, mark, wide, ok, onPress }: { label: string; mark?: Mark; w
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [{ flex: wide ? 1.7 : ok ? 2.3 : 1 }, pressed && { opacity: 0.6, transform: [{ scale: 0.94 }] }]}>
       {ok ? (
-        <LinearGradient colors={goldGradient} style={styles.key}>
+        <LinearGradient colors={goldGradient} style={[styles.key, low && { height: 46 }]}>
           {inner}
         </LinearGradient>
       ) : (
-        <View style={[styles.key, { backgroundColor: bg }]}>{inner}</View>
+        <View style={[styles.key, low && { height: 46 }, { backgroundColor: bg }]}>{inner}</View>
       )}
     </Pressable>
   );
@@ -2286,7 +2289,7 @@ function Lobby({
           </Text>
         </>
       ) : mode === 'live' ? (
-        <Text style={styles.formHint}>Tournoi ouvert à tous : les spectateurs s’inscrivent avec 🙋 et montent dans l’ordre d’arrivée. Le champion reste sur scène. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes.</Text>
+        <Text style={styles.formHint}>Tournoi ouvert à tous : les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Le champion reste sur scène. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes.</Text>
       ) : (
         <>
           <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>

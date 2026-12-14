@@ -150,7 +150,7 @@ export function useLiveDock(o: DockOptions) {
     if (!o.isHost || !room) return o.onClose();
     // pas de bilan après une répétition : il n'y avait personne
     if (essai)
-      return Alert.alert('Terminer la répétition ?', 'Personne ne t’a vue, et rien n’est gardé.', [
+      return Alert.alert('Terminer la répétition ?', 'Personne n’a regardé, et rien n’est gardé.', [
         { text: 'Continuer', style: 'cancel' },
         { text: 'Terminer', style: 'destructive', onPress: o.onClose },
       ]);

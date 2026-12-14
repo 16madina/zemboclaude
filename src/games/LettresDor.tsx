@@ -2512,7 +2512,7 @@ function Game({
             >
               {stage.length < 2 ? (
                 <View style={[styles.lobbyGo, styles.lobbyWait]}>
-                  <Text style={[styles.lobbyGoText, { color: GOLD }]}>{`Il faut encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
+                  <Text style={[styles.lobbyGoText, { color: GOLD }]}>{`Encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
                 </View>
               ) : (
                 <LinearGradient colors={goldGradient} style={styles.lobbyGo}>
@@ -3029,7 +3029,7 @@ function StartForm({
         </>
       ) : format === 'tournoi' ? (
         <Text style={[styles.formHint, { marginTop: 2 }]}>
-          Les spectateurs s’inscrivent avec 🙋 et montent dans l’ordre d’arrivée. Il manque des joueurs ? Tu ajoutes des joueurs IA dans les demandes.
+          Les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Il manque des joueurs ? Tu ajoutes des joueurs IA dans les demandes.
         </Text>
       ) : (
         <>
