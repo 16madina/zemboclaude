@@ -1832,7 +1832,7 @@ function Game({
                       ? 'Touche une place libre pour jouer.'
                       : asked
                         ? 'Ta demande est envoyée ✓ Tu montes dès qu’une place se libère.'
-                        : 'Toutes les places sont prises. Touche « Demander à jouer » pour être le prochain à monter.'}
+                        : 'Toutes les places sont prises. Touche le petit bonhomme + en bas pour entrer dans la file d’attente.'}
           </Text>
           {follower && meOnStage && (
             <Pressable onPress={quitGame} style={{ alignSelf: 'center', marginTop: 4, padding: 6 }}>

@@ -200,10 +200,19 @@ function Waiting({ uid }: { uid: string }) {
     </View>
   );
 }
-function Hourglass() {
+/** Le sablier se retourne toutes les deux secondes : on attend une réponse */
+function Hourglass({ corner }: { corner?: boolean }) {
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const a = Animated.loop(Animated.sequence([Animated.delay(1500), Animated.timing(v, { toValue: 1, duration: 500, easing: Easing.inOut(Easing.cubic), useNativeDriver: true })]));
+    a.start();
+    return () => a.stop();
+  }, [v]);
   return (
-    <View style={styles.glass}>
-      <MaterialCommunityIcons name="timer-sand" size={15} color={M.ink} />
+    <View style={[styles.glass, corner && { right: 8 }]}>
+      <Animated.View style={{ transform: [{ rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
+        <MaterialCommunityIcons name="timer-sand" size={15} color={M.ink} />
+      </Animated.View>
     </View>
   );
 }
@@ -219,7 +228,7 @@ function Mirror({ open }: { open: boolean }) {
     <View style={{ alignItems: 'center', gap: 6 }}>
       <View style={styles.mirror}>
         <CameraPreview active={open} style={StyleSheet.absoluteFill as object} />
-        <Hourglass />
+        <Hourglass corner />
       </View>
       <Text style={styles.small}>Toi seul(e) te vois pour l’instant</Text>
     </View>
