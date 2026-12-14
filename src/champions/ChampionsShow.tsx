@@ -1007,7 +1007,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
                 ? 'Touche une place libre pour monter sur scène et jouer.'
                 : 'L’hôte choisit les joueurs.'
           }
-          action={isHost ? 'Lancer la partie' : undefined}
+          action={!isHost ? undefined : demo || cands.length >= 4 ? 'Lancer la partie' : `Encore ${4 - cands.length} joueur${cands.length < 3 ? 's' : ''}`}
           onAction={startGame}
           secondary={isHost && !demo ? `Régie${st.requests.length ? ` (${st.requests.length})` : ''}` : undefined}
           onSecondary={() => setDeck(true)}
