@@ -13,7 +13,7 @@ import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import type { LiveOver } from './LiveReport';
 import { LiveShareSheet } from './LiveShareSheet';
-import { useModeration, type Extra, type Target } from './mod/Moderation';
+import { useModeration, type AskUp, type Extra, type Target } from './mod/Moderation';
 import { Glass, M, Row } from './mod/ui';
 import { Scroll } from './mod/forms';
 import { useOnAirLive, type LiveChatMsg, type LiveReply, type OnAirLive } from './onair';
@@ -43,6 +43,8 @@ export type DockOptions = {
   start?: OnAirLive | null;
   media?: Media | null;
   onSend: (text: string, reply?: LiveReply) => void;
+  /** spectateur qui peut monter : le bouton « Demander à… », en toutes lettres au-dessus des commentaires */
+  ask?: AskUp | null;
   /** les boutons propres au format, avant la rose */
   tools?: ReactNode;
   /** les lignes propres au format, en haut des trois points */
@@ -109,6 +111,7 @@ export function useLiveDock(o: DockOptions) {
   const mod = useModeration(room, o.isHost, {
     off: o.ended,
     essai,
+    ask: o.ended ? null : o.ask,
     extra: o.extra,
     onReply: access.canChat
       ? (t) => {

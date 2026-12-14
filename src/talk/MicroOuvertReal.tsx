@@ -223,6 +223,18 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
     more,
     inviteText: 'à ton Micro Ouvert',
     extra: (t) => (isHost ? inviteRow(up, t, stage.stage.includes(t.uid), 'Inviter à monter') : []),
+    ask:
+      role === 'viewer'
+        ? {
+            label: 'Demander à monter',
+            asked: riseAsked,
+            onPress: () => {
+              if (!riseAsked) return askRise();
+              run(stage.cancelRequest());
+              toast.show('Demande annulée');
+            },
+          }
+        : null,
     // l'hôte voit qui veut monter ; un spectateur demande à monter
     tools:
       role === 'host' ? (

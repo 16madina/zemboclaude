@@ -650,6 +650,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     onClose,
     onEnd,
     extra: extras,
+    ask: role === 'viewer' && stage.canRequest && !duo ? { label: audio ? 'Demander la parole' : 'Demander à monter', asked, onPress: askRise } : null,
     // à droite du champ (maquette) : le micro, les invités, puis la rose, les cadeaux, le partage et les trois points
     tools: (
       <>

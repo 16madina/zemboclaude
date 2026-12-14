@@ -1490,7 +1490,7 @@ function Game({
         // entre amis : il reste à l'écran avec une croix, et rejoue à la manche suivante
         setBenched((b) => [...b.filter((p) => p.id !== out.id), out]);
         if (out.me) toast.show('Tu es éliminé de cette manche ❌ Tu rejoues à la suivante !');
-      } else if (out.me) toast.show('Tu descends de la scène… Tu peux redemander à monter avec le petit bonhomme en bas.');
+      } else if (out.me) toast.show('Tu descends de la scène… Tu peux redemander à jouer.');
       // les points continuent jusqu'à la finale (ils repartent de zéro seulement à la manche suivante)
       setStage((ps) => ps.filter((p) => p.id !== out.id));
       setStageIdx((s) => s + 1);
@@ -1721,6 +1721,7 @@ function Game({
       onAir.send(t, reply);
       if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t, reply).catch(() => {});
     },
+    ask: follower && !meOnStage && !meBenched && !group ? { label: 'Demander à jouer', asked, onPress: askToPlay } : null,
     tools: (
       <>
         {follower && !meOnStage && !group ? (
@@ -2072,7 +2073,7 @@ function Game({
                     : canAsk
                       ? asked
                         ? 'Ta demande est envoyée ✓ Tu montes quand une place se libère.'
-                        : 'Tu regardes. Touche le petit bonhomme + en bas pour demander à jouer.'
+                        : 'Tu regardes. Touche « Demander à jouer » pour monter sur scène.'
                       : 'Partie entre amis : regarde et commente !'}
                 </Text>
               )}
@@ -2513,7 +2514,7 @@ function Game({
                       ? 'Touche une place libre pour jouer.'
                       : asked
                         ? 'Ta demande est envoyée ✓ Tu montes dès qu’une place se libère.'
-                        : 'Toutes les places sont prises. Touche le petit bonhomme + en bas pour t’inscrire.'}
+                        : 'Toutes les places sont prises. Touche « Demander à jouer » pour être le prochain à monter.'}
           </Text>
           {!follower && stage.length < size && (
             <Pressable

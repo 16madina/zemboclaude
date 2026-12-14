@@ -138,6 +138,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
     inviteText: 'à s’asseoir à ta Zembo Table',
     onInvited: live.addInvited,
     extra: (t) => inviteRow(live.up, t, live.seats.some((s) => s.uid === t.uid), 'Inviter à s’asseoir'),
+    ask: (live.role === 'viewer' && live.canRequest !== false) || live.role === 'requested' ? { label: 'Demander une place', asked: live.role === 'requested', onPress: onHand } : null,
     // l'hôte voit qui veut s'asseoir ; un spectateur demande une place ; une personne assise lève la main
     tools: host ? (
       <BarButton icon="people-outline" label="Demandes et invitations" badge={live.queue.length} onPress={onHand} />

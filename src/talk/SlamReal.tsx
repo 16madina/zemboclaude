@@ -213,6 +213,7 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
     onClose,
     onEnd,
     inviteText: 'à ton Mic d’Or Thérapie',
+    ask: !isHost && !imOnStage ? { label: 'Demander le mic', asked: waiting, onPress: () => askMic() } : null,
     tools: !isHost && !imOnStage && (
       <BarButton icon={waiting ? 'time-outline' : 'person-add-outline'} label={waiting ? 'Ma demande' : 'Demander le mic'} on={waiting} onPress={() => askMic()} />
     ),

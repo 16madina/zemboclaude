@@ -44,6 +44,8 @@ export function useModeration(
     off?: boolean;
     /** répétition : le public est fictif */
     essai?: boolean;
+    /** spectateur : le bouton écrit en toutes lettres pour demander à monter ou à jouer */
+    ask?: AskUp | null;
   } = {},
 ) {
   const live = opts.off ? null : (room ?? null);
@@ -213,11 +215,12 @@ export function useModeration(
   const can = !!live && perms.size > 0;
   /** au-dessus des commentaires : le bouton Modération (créateur et modérateurs), le commentaire épinglé, le mode lent */
   const notice =
-    can || opts.essai || control.pin || control.slow ? (
+    can || opts.ask || opts.essai || control.pin || control.slow ? (
       <Notice
         pin={control.pin}
         slow={isHost ? 0 : control.slow}
         essai={opts.essai}
+        ask={opts.ask}
         onPanel={can ? () => (tap(), openPanel()) : undefined}
         onPin={(p) => open({ uid: p.uid, name: p.pseudo, said: { id: p.id, text: p.text } })}
       />
@@ -226,12 +229,20 @@ export function useModeration(
 }
 export type Moderation = ReturnType<typeof useModeration>;
 
+/** Demander à monter (ou à jouer) ; `asked` : ma demande est partie */
+export type AskUp = { label: string; asked: boolean; onPress: () => void };
 type PinInfo = { id: string; uid: string; pseudo: string; text: string };
-function Notice({ pin, slow, essai, onPanel, onPin, style }: { pin: PinInfo | null; slow: number; essai?: boolean; onPanel?: () => void; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
+function Notice({ pin, slow, essai, ask, onPanel, onPin, style }: { pin: PinInfo | null; slow: number; essai?: boolean; ask?: AskUp | null; onPanel?: () => void; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[styles.notice, style]} pointerEvents="box-none">
-      {(essai || !!onPanel) && (
+      {(essai || !!onPanel || !!ask) && (
         <View style={styles.chips} pointerEvents="box-none">
+          {!!ask && (
+            <Pressable onPress={() => (tap(), ask.onPress())} hitSlop={6} style={[styles.ask, ask.asked && styles.asked]} accessibilityRole="button">
+              <MaterialCommunityIcons name={ask.asked ? 'timer-sand' : 'account-plus'} size={17} color={ask.asked ? M.goldLight : M.ink} />
+              <Text style={[styles.askText, ask.asked && { color: M.goldLight }]}>{ask.asked ? 'Demande envoyée' : ask.label}</Text>
+            </Pressable>
+          )}
           {!!onPanel && (
             <Pressable onPress={onPanel} hitSlop={8} style={styles.chip} accessibilityRole="button" accessibilityLabel="Modération du live">
               <MaterialCommunityIcons name="shield-check-outline" size={15} color={M.gold} />
@@ -239,8 +250,8 @@ function Notice({ pin, slow, essai, onPanel, onPin, style }: { pin: PinInfo | nu
             </Pressable>
           )}
           {essai && (
-            <View style={[styles.chip, { backgroundColor: M.gold }]}>
-              <Text style={[styles.chipText, { color: M.ink }]}>Répétition · public fictif</Text>
+            <View style={[styles.chip, !ask && { backgroundColor: M.gold }]}>
+              <Text style={[styles.chipText, !ask && { color: M.ink }]}>{ask ? 'Répétition' : 'Répétition · public fictif'}</Text>
             </View>
           )}
         </View>
@@ -288,7 +299,10 @@ const styles = StyleSheet.create({
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: M.line },
   said: { color: M.dim, fontSize: 13.5, fontStyle: 'italic' },
   notice: { gap: 6, marginBottom: 6, paddingHorizontal: 12, maxWidth: 420 },
-  chips: { flexDirection: 'row', gap: 7 },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  ask: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 15, borderRadius: 19, backgroundColor: M.gold, borderWidth: 1, borderColor: M.gold },
+  asked: { backgroundColor: 'rgba(13,13,15,0.78)', borderColor: M.goldLine },
+  askText: { color: M.ink, fontSize: 14.5, fontWeight: '900' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
   chipText: { color: M.goldLight, fontSize: 12, fontWeight: '800' },
   pin: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 12, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
