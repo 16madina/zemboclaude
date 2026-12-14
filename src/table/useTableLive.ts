@@ -6,7 +6,7 @@ import type { InviteUp } from '../live/inviteUp';
 import type { LiveReply } from '../live/onair';
 import type { TrackRef } from '../live/media';
 
-export type QueueItem = { id: string; name: string; real?: boolean };
+export type QueueItem = { id: string; name: string; real?: boolean; /** heure de la demande */ at?: number };
 
 /** Ce que l'écran de la table utilise, que le live soit réel ou de démonstration */
 export type TableLive = {
@@ -44,7 +44,7 @@ export type TableLive = {
   /** spectateurs à afficher (null : seulement le nombre) */
   spectators: string[] | null;
   camera?: (s: Seat) => TrackRef | null;
-  request?: () => void;
+  request?: () => Promise<void>;
   /** l'hôte m'a acceptée : je me vois d'abord (moi seule), puis je m'assois en direct */
   prepare?: { open: boolean; host: string; name: string; cam: boolean; onCam: () => void; onMic: () => void; onGo: () => void; onLeave: (late: boolean) => void };
   cancelRequest?: () => void;

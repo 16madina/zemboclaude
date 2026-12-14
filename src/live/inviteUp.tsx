@@ -11,6 +11,7 @@ import { CallSheet } from './CallSheet';
 import { useHostCalls, useMyCall } from './calls';
 import { collection, limit, onSnapshot, orderBy, query } from './db';
 import type { Extra, Target } from './mod/Moderation';
+import { hourText } from './mod/words';
 import type { Stage } from './stage';
 
 // « Qui prend cette place ? » : l'hôte touche une place libre et choisit. Trois façons, toujours les mêmes :
@@ -125,6 +126,25 @@ function Act({ label, dim, off, onPress }: { label: string; dim?: boolean; off?:
   );
 }
 
+/** Une demande, dans la liste de l'hôte : photo, pseudo, heure, Refuser, Accepter. La même dans tous les formats */
+export function AskRow({ uid, name, at, what = 'demande à monter', yes = 'Accepter', off, onAccept, onDecline }: { uid: string; name: string; at?: number; what?: string; yes?: string; /** plus de place */ off?: boolean; onAccept: () => void; onDecline: () => void }) {
+  return (
+    <View style={styles.row}>
+      <Avatar uid={uid} name={name} size={42} />
+      <View style={{ flex: 1 }}>
+        <Text style={L.name} numberOfLines={1}>
+          {name}
+        </Text>
+        <Text style={L.sub} numberOfLines={1}>
+          {at ? `${what} · ${hourText(at)}` : what}
+        </Text>
+      </View>
+      <Act label="Refuser" dim onPress={onDecline} />
+      <Act label={yes} off={off} onPress={onAccept} />
+    </View>
+  );
+}
+
 export function SeatSheet({
   open,
   onClose,
@@ -142,7 +162,7 @@ export function SeatSheet({
   room: string | null;
   /** places libres */
   free: number;
-  asks: { id: string; name: string }[];
+  asks: { id: string; name: string; at?: number }[];
   /** déjà installés : pas besoin de les proposer */
   seated: string[];
   up?: InviteUp;
@@ -155,14 +175,7 @@ export function SeatSheet({
       <ScrollView style={{ maxHeight: 400 }}>
         <Text style={styles.head}>{`ILS DEMANDENT UNE PLACE${asks.length ? ` · ${asks.length}` : ''}`}</Text>
         {asks.map((a) => (
-          <View key={a.id} style={styles.row}>
-            <Avatar uid={a.id} name={a.name} size={40} />
-            <Text style={[L.name, { flex: 1 }]} numberOfLines={1}>
-              {a.name}
-            </Text>
-            <Act label="Refuser" dim onPress={() => onDecline(a.id)} />
-            <Act label="Accepter" off={!free} onPress={() => onAccept(a.id, a.name)} />
-          </View>
+          <AskRow key={a.id} uid={a.id} name={a.name} at={a.at} what="veut une place" off={!free} onAccept={() => onAccept(a.id, a.name)} onDecline={() => onDecline(a.id)} />
         ))}
         {!asks.length && <Text style={styles.empty}>Aucune demande pour le moment.</Text>}
         {up && <Watchers room={room} on={open} up={up} skip={[...seated, ...asks.map((a) => a.id)]} />}

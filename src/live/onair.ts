@@ -285,6 +285,9 @@ export async function setLiveComments(room: string, comments: CommentsMode) {
   await updateDoc(doc(db, 'onAir', room), { comments });
 }
 
+/** Le live que je regarde en ce moment (le bandeau « tu es accepté » ne s'affiche pas dans ce live même) */
+export const watchingNow = { room: '' };
+
 /** Je regarde ce live : je compte parmi les spectateurs tant que l'écran est ouvert */
 export function useWatching(room: string | null) {
   useEffect(() => {
@@ -295,11 +298,13 @@ export function useWatching(room: string | null) {
     // (le serveur retire ceux qui ont disparu de la salle vidéo)
     const here = () => void setDoc(ref, { createdAt: serverTimestamp() }).catch(() => {});
     here();
+    watchingNow.room = room;
     const app = AppState.addEventListener('change', (s) => s === 'active' && here());
     const back = onMediaBack(here);
     return () => {
       app.remove();
       back();
+      if (watchingNow.room === room) watchingNow.room = '';
       void deleteDoc(ref).catch(() => {});
     };
   }, [room]);

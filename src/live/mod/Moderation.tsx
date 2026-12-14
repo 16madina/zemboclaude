@@ -42,10 +42,6 @@ export function useModeration(
     onGift?: (t: Target, gift: string) => void;
     /** le live est fini, ou démonstration : rien à modérer */
     off?: boolean;
-    /** répétition : le public est fictif */
-    essai?: boolean;
-    /** spectateur : le bouton écrit en toutes lettres pour demander à monter ou à jouer */
-    ask?: AskUp | null;
   } = {},
 ) {
   const live = opts.off ? null : (room ?? null);
@@ -213,57 +209,16 @@ export function useModeration(
   );
   /** j'ai au moins une chose à modérer ici */
   const can = !!live && perms.size > 0;
-  /** au-dessus des commentaires : le bouton Modération (créateur et modérateurs), le commentaire épinglé, le mode lent */
-  const notice =
-    can || opts.ask || opts.essai || control.pin || control.slow ? (
-      <Notice
-        pin={control.pin}
-        slow={isHost ? 0 : control.slow}
-        essai={opts.essai}
-        ask={opts.ask}
-        onPanel={can ? () => (tap(), openPanel()) : undefined}
-        onPin={(p) => open({ uid: p.uid, name: p.pseudo, said: { id: p.id, text: p.text } })}
-      />
-    ) : null;
-  return { layer, notice, open, openMsg, openPanel, askBan, mods: control.mods, can };
+  /** au-dessus des commentaires, seulement quand l'hôte les a mis : le commentaire épinglé, le mode lent */
+  const notice = control.pin || (control.slow && !isHost) ? <Notice pin={control.pin} slow={isHost ? 0 : control.slow} onPin={(p) => open({ uid: p.uid, name: p.pseudo, said: { id: p.id, text: p.text } })} /> : null;
+  return { layer, notice, open, openMsg, openPanel, askBan, mods: control.mods, can, /** les demandes pour monter, dans l'ordre (tenues par le serveur) */ asks: control.asks, say: toast.show };
 }
 export type Moderation = ReturnType<typeof useModeration>;
 
-/** Demander à monter (ou à jouer) ; `asked` : ma demande est partie */
-export type AskUp = { label: string; asked: boolean; onPress: () => void; /** une fois la demande partie, toucher le bouton la retire : on confirme d'abord */ cancels?: boolean };
-const pressAsk = (ask: AskUp) => {
-  tap();
-  if (!ask.asked || !ask.cancels) return ask.onPress();
-  Alert.alert('Ta demande est envoyée', 'L’hôte va te répondre. Tu veux la retirer ?', [
-    { text: 'Attendre', style: 'cancel' },
-    { text: 'Retirer ma demande', style: 'destructive', onPress: ask.onPress },
-  ]);
-};
 type PinInfo = { id: string; uid: string; pseudo: string; text: string };
-function Notice({ pin, slow, essai, ask, onPanel, onPin, style }: { pin: PinInfo | null; slow: number; essai?: boolean; ask?: AskUp | null; onPanel?: () => void; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
+function Notice({ pin, slow, onPin, style }: { pin: PinInfo | null; slow: number; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[styles.notice, style]} pointerEvents="box-none">
-      {(essai || !!onPanel || !!ask) && (
-        <View style={styles.chips} pointerEvents="box-none">
-          {!!ask && (
-            <Pressable onPress={() => pressAsk(ask)} hitSlop={6} style={[styles.ask, ask.asked && styles.asked]} accessibilityRole="button">
-              <MaterialCommunityIcons name={ask.asked ? 'timer-sand' : 'account-plus'} size={17} color={ask.asked ? M.goldLight : M.ink} />
-              <Text style={[styles.askText, ask.asked && { color: M.goldLight }]}>{ask.asked ? 'Demande envoyée' : ask.label}</Text>
-            </Pressable>
-          )}
-          {!!onPanel && (
-            <Pressable onPress={onPanel} hitSlop={8} style={styles.chip} accessibilityRole="button" accessibilityLabel="Modération du live">
-              <MaterialCommunityIcons name="shield-check-outline" size={15} color={M.gold} />
-              <Text style={styles.chipText}>Modération</Text>
-            </Pressable>
-          )}
-          {essai && (
-            <View style={[styles.chip, !ask && { backgroundColor: M.gold }]}>
-              <Text style={[styles.chipText, !ask && { color: M.ink }]}>{ask ? 'Répétition' : 'Répétition · public fictif'}</Text>
-            </View>
-          )}
-        </View>
-      )}
       {!!pin && (
         <Pressable onPress={() => onPin(pin)} style={styles.pin} accessibilityLabel={`Commentaire épinglé de ${pin.pseudo} : ${pin.text}`}>
           <MaterialCommunityIcons name="pin" size={15} color={M.gold} />
@@ -307,12 +262,6 @@ const styles = StyleSheet.create({
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: M.line },
   said: { color: M.dim, fontSize: 13.5, fontStyle: 'italic' },
   notice: { gap: 6, marginBottom: 6, paddingHorizontal: 12, maxWidth: 420 },
-  chips: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  ask: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 15, borderRadius: 19, backgroundColor: M.gold, borderWidth: 1, borderColor: M.gold },
-  asked: { backgroundColor: 'rgba(13,13,15,0.78)', borderColor: M.goldLine },
-  askText: { color: M.ink, fontSize: 14.5, fontWeight: '900' },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
-  chipText: { color: M.goldLight, fontSize: 12, fontWeight: '800' },
   pin: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 12, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
   pinText: { flexShrink: 1, color: M.text, fontSize: 13, lineHeight: 17 },
 });

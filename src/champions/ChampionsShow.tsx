@@ -29,8 +29,8 @@ import { useFriendList } from '../games/GameSetup';
 import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
 import { sendMove, useGameState } from '../games/gameSync';
-import { JoinSheet } from '../games/JoinSheet';
 import { useGhost } from '../live/essai/ghost';
+import { AskRow } from '../live/inviteUp';
 import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
@@ -149,6 +149,9 @@ export function ChampionsStage({ start, onClose }: { start: ChampStart; onClose:
 export function ChampionsGhost() {
   return <Stage start={{ ...DEFAULT_CONFIG, demo: false, play: 'tournoi', visibility: 'public', queue: true, hostPlays: false, seatPlan: [], autoBots: 0 }} follow={null} onClose={() => {}} onEnd={() => {}} />;
 }
+
+/** Un candidat virtuel (pas une personne du public fictif) : il complète, et cède sa place à une vraie personne */
+const virtual = (uid: string) => !isFake(uid) && !!botOf(uid);
 
 /** Une horloge qui avance (chronomètres, lecture mot à mot) */
 function useNow(active: boolean, every = 200) {
@@ -411,20 +414,11 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   /** Monter sur scène : une place libre si l'hôte les a ouvertes (avant la partie), sinon une demande à l'hôte.
    *  Dans les deux cas, je me vois d'abord : ma caméra s'allumera quand je monterai. */
   const freeSeat = !m && st.open && st.stage.some((x) => !x) && st.canRequest;
-  const [join, setJoin] = useState<{ slot?: number } | null>(null);
+  const wanted = useRef<number | undefined>(undefined);
   const joinStage = (slot?: number) => {
     if (isHost || onStageMe) return;
-    if (!freeSeat && st.role === 'requested') return void st.cancelRequest().catch(() => {});
-    setJoin({ slot });
-  };
-  const confirmJoin = () => {
-    const slot = join?.slot;
-    setJoin(null);
-    if (!freeSeat) return void st.request(pseudo).catch(() => Alert.alert('Demande non envoyée', 'Réessaie dans un instant.'));
-    void st
-      .sit(pseudo, slot)
-      .then((ok) => !ok && Alert.alert('Place prise', 'Quelqu’un a été plus rapide. Essaie une autre place libre.'))
-      .catch(() => Alert.alert('Impossible de monter', 'Réessaie dans un instant.'));
+    wanted.current = slot;
+    dock.openAsk();
   };
   const [myAnswer, setMyAnswer] = useState('');
   const turnKey = m ? answerKey(m) : '';
@@ -472,11 +466,14 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     const t = setTimeout(() => again.current(), 9000);
     return () => clearTimeout(t);
   }, [ghost, over]);
+  // avant la partie, places ouvertes à tous : ceux qui attendent montent d'eux-mêmes, dans l'ordre ; un candidat virtuel leur cède sa place
   const firstAsk = st.requests[0];
   useEffect(() => {
-    if (ghost && !m && firstAsk && st.stage.includes('')) void st.accept(firstAsk.uid, firstAsk.pseudo).catch(() => {});
+    if (!isHost || demo || m || !firstAsk || !seatsOpen) return;
+    const instead = st.stage.includes('') ? undefined : st.stage.find(virtual);
+    if (st.stage.includes('') || instead) void st.accept(firstAsk.uid, firstAsk.pseudo, { instead }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ghost, !m, firstAsk?.uid, stageKey]);
+  }, [isHost, demo, !m, firstAsk?.uid, stageKey, seatsOpen]);
   const endGame = () =>
     Alert.alert('Terminer la partie ?', 'Le mieux placé de la manche en cours est déclaré champion. Le live continue.', [
       { text: 'Annuler', style: 'cancel' },
@@ -662,21 +659,31 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     // Grand Buzz et départages : le gros bouton BUZZ du candidat prend la place des cadeaux
     tight: buzzing,
     noGifts: !gifts,
-    ask: !isHost && queueOn && !onStageMe ? { label: freeSeat ? 'Prendre une place' : 'Demander à jouer', asked: st.role === 'requested', cancels: true, onPress: () => joinStage() } : null,
+    ask:
+      !isHost && !onStageMe
+        ? {
+            title: 'Demander à jouer au Défi des Champions',
+            cta: freeSeat ? 'Monter sur scène' : 'Demander à jouer',
+            free: m ? 0 : st.stage.filter((x) => !x || virtual(x)).length,
+            when: m ? 'Tu montes à la prochaine partie, si l’hôte t’accepte.' : 'Tu montes dès que l’hôte t’accepte.',
+            asked: st.role === 'requested',
+            closed: queueOn || st.role === 'requested' ? null : 'L’hôte a fermé les places pour le moment.',
+            camera: true,
+            send: async () => {
+              if (!freeSeat) return st.request(pseudo);
+              // quelqu'un a été plus rapide : je rejoins la file
+              if (!(await st.sit(pseudo, wanted.current))) await st.request(pseudo);
+            },
+            cancel: st.cancelRequest,
+          }
+        : null,
     tools: buzzing ? (
       p.floor === me ? null : (
         <BuzzButton state={canBuzz ? 'open' : lockedList.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'} onPress={() => void pressBuzz()} />
       )
     ) : (
       <>
-        {!isHost && queueOn && !onStageMe && (
-          <BarButton
-            icon={st.role === 'requested' ? 'time-outline' : 'person-add-outline'}
-            label={st.role === 'requested' ? 'Annuler ma demande' : 'Participer'}
-            on={st.role === 'requested'}
-            onPress={() => joinStage()}
-          />
-        )}
+        {isHost && !demo && <BarButton icon="people-outline" label="Demandes et places" badge={st.requests.length} onPress={() => setDeck(true)} />}
         {gifts && <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />}
       </>
     ),
@@ -1147,7 +1154,6 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         onThrow={(uid, kind) => throws.throwAt(uid, kind)}
       />
       {dock.layer}
-      <JoinSheet open={!!join} seat={freeSeat} onClose={() => setJoin(null)} onJoin={confirmJoin} />
       {isHost && (
         <Deck
           open={deck}
@@ -1158,10 +1164,10 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
           requests={st.requests}
           stage={st.stage.filter(Boolean) as string[]}
           muted={st.muted}
-          seatsFree={st.stage.filter((x) => !x).length}
+          seatsFree={st.stage.filter((x) => !x || (!m && virtual(x))).length}
           hostMuted={hostMuted}
           hostMic={hostMic}
-          onAccept={(uid, ps) => void st.accept(uid, ps)}
+          onAccept={(uid, ps) => void st.accept(uid, ps, { instead: !m && !botOf(uid) && !st.stage.includes('') ? st.stage.find(virtual) : undefined })}
           onDecline={(uid) => void st.decline(uid)}
           onMute={(uid) => void st.toggleMute(uid)}
           onKick={(uid) => void st.remove(uid)}
@@ -1468,24 +1474,8 @@ function Deck(p: {
 
                 <Text style={styles.deckSection}>DEMANDES POUR MONTER ({reqs.length})</Text>
                 {reqs.length === 0 && <Text style={styles.deckEmpty}>Aucune demande. Partage ton live pour attirer des candidats !</Text>}
-                {reqs.map((r, i) => (
-                  <View key={r.uid} style={styles.person}>
-                    <Text style={styles.order}>{i + 1}</Text>
-                    <Avatar uid={r.uid} name={r.pseudo} size={36} />
-                    <Text style={styles.personName} numberOfLines={1}>
-                      @{r.pseudo}
-                    </Text>
-                    <Pressable onPress={() => p.onDecline(r.uid)} style={styles.small}>
-                      <Ionicons name="close" size={16} color="#fff" />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => p.onAccept(r.uid, r.pseudo)}
-                      disabled={p.seatsFree === 0}
-                      style={[styles.accept, p.seatsFree === 0 && { opacity: 0.4 }]}
-                    >
-                      <Text style={styles.acceptText}>Accepter</Text>
-                    </Pressable>
-                  </View>
+                {reqs.map((r) => (
+                  <AskRow key={r.uid} uid={r.uid} name={r.pseudo || 'Invité'} at={r.at} what="veut jouer" off={p.seatsFree === 0} onAccept={() => p.onAccept(r.uid, r.pseudo)} onDecline={() => p.onDecline(r.uid)} />
                 ))}
               </>
             )}

@@ -37,11 +37,12 @@ import { useStage } from '../live/stage';
 import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop } from './LettresDor';
-import { JoinSheet } from './JoinSheet';
 import { useGhost } from '../live/essai/ghost';
 import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
+import { fillSeats, realFirst } from './seats';
+import { hourText } from '../live/mod/words';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
 import { LiveReport, type LiveOver } from '../live/LiveReport';
@@ -109,6 +110,8 @@ const person = (id: string, name: string, skill: number, face = name): P => {
 const viewer = (name: string, k: number): P => ({ id: `q${k}-${name}`, name, photo: faceOf(name, 300), skill: 0.82 + (k % 4) * 0.04 });
 /** à une place du live : une vraie personne, ou quelqu'un du public fictif d'une répétition */
 const seated = (p: P) => !!p.real || isFake(p.id);
+/** un joueur virtuel : il complète, et cède sa place à une vraie personne entre deux parties */
+const isIA = (p: P) => !!p.bot && !isFake(p.id);
 const nameOf = (p?: P) => (p ? (p.me ? 'Toi' : p.bot && !isFake(p.id) ? `${p.name} · IA` : p.name) : '');
 /** Entraînement : 3 adversaires tirés parmi les 4 du niveau */
 const pickTrio = (level: Level): P[] =>
@@ -359,7 +362,6 @@ function Game({
   // vrai live : pas de faux spectateurs dans la liste d'attente
   const [queue, setQueue] = useState<QItem[]>(() => (realHost || follower ? [] : QUEUE0.map((n) => ({ p: viewer(n, qSeq.current++), status: 'waiting' as const }))));
   const [requestsOpen, setRequestsOpen] = useState(true);
-  const [joinOpen, setJoinOpen] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [joined, setJoined] = useState<number | null>(null); // fenêtre « tu es à la Xe place »
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -394,8 +396,6 @@ function Game({
   const openFree = Math.max(0, openTotal - openUsed);
   const reservedFree = seatPlan.map((x, i) => ({ x, i })).filter((r) => !!r.x && !seatedUids.includes(r.x.uid));
   const reservedForMe = reservedUids.includes(myUid);
-  /** je peux demander à jouer : il y a des places ouvertes, ou une place m'est réservée */
-  const canAsk = true;
   const playersOf = (ids: string[]) => ids.map((id) => stage.find((p) => p.id === id)).filter((p): p is P => !!p);
 
   // ── caméras (LiveKit) : pendant un tour, seul le joueur actif a le micro ouvert ; entre les tours, tout le monde parle ──
@@ -857,38 +857,14 @@ function Game({
     tap();
     if (meOnStage) return toast.show('Tu es déjà sur scène 🎤');
     if (follower) {
-      if (!canAsk) return toast.show('Les places sont réservées aux amis de l’hôte. Regarde et commente !');
-      // demande déjà partie : j'ouvre la liste (ma position, quitter)
-      if (asked) return setDrawer(true);
-      if (!requestsOpen && !reservedForMe) return toast.show('L’hôte a fermé les demandes pour le moment');
-      // je me vois d'abord, puis j'envoie ma demande
-      const wait = drawer ? 250 : 0;
       setDrawer(false);
-      setTimeout(() => setJoinOpen(true), wait);
+      setTimeout(dock.openAsk, drawer ? 250 : 0);
       return;
     }
     if (meQueued) return;
     setQueue((q) => [...q, { p: ME, status: 'waiting' }]);
     setDrawer(false);
     setJoined(queue.length + 1);
-  };
-
-  /** Spectateur : ma demande part à l'hôte, qui me fera monter */
-  const sendRequest = () => {
-    setJoinOpen(false);
-    st.request(profile?.pseudo ?? 'Invité').then(
-      () =>
-        toast.show(
-          seatNow
-            ? 'C’est noté ✓ Tu t’assois dans un instant'
-            : reservedForMe
-              ? 'C’est noté 💛 Tu montes à la prochaine partie'
-              : autoSeat
-                ? 'Demande envoyée ✓ Tu montes à ton tour'
-                : 'Demande envoyée ✓ L’hôte choisit qui monte',
-        ),
-      () => toast.show('Ta demande n’est pas partie. Réessaie dans un instant.'),
-    );
   };
 
   /** Vrai live : qui monte à côté du champion (jamais un spectateur sans l'accord de l'hôte) */
@@ -899,13 +875,12 @@ function Game({
     if (hostPlays && !quitRef.current.has('me')) add(ME);
     if (mode === 'live') {
       // tournoi : l'ordinateur fait monter les inscrits dans l'ordre d'arrivée (vrais joueurs et IA choisis par l'hôte)
-      queue.filter((x) => x.status !== 'declined' && !x.p.me).forEach((x) => add(x.p));
+      realFirst(queue.filter((x) => x.status !== 'declined' && !x.p.me).map((x) => x.p), isIA).forEach(add);
       return up;
     }
     if (amis) {
       // entre amis : le même groupe rejoue, puis ceux que l'hôte a acceptés prennent les places libres
-      stage.forEach((p) => !quitRef.current.has(p.id) && add(p));
-      accepted.forEach((x) => add(x.p));
+      realFirst([...stage.filter((p) => !quitRef.current.has(p.id)), ...accepted.map((x) => x.p)], isIA).forEach(add);
       return up;
     }
     // duo : l'adversaire choisi par l'hôte (demande acceptée ou IA), sinon le même
@@ -954,19 +929,16 @@ function Game({
     const waiting = queue.filter(
       (x) => (x.p.real || x.p.bot) && !x.p.me && x.status !== 'declined' && !stage.some((p) => p.id === x.p.id) && (autoSeat || x.status === 'accepted' || reservedUids.includes(x.p.id)),
     );
-    if (!waiting.length || stage.length >= size) return;
-    let free = openFree;
-    const add: P[] = [];
-    for (const x of waiting) {
-      if (stage.length + add.length >= size) break;
-      if (reservedUids.includes(x.p.id) || x.status === 'accepted') add.push(x.p);
-      else if (autoSeat && free > 0) {
-        free -= 1;
-        add.push(x.p);
-      }
-    }
+    if (!waiting.length) return;
+    // plus de place libre : une vraie personne prend celle d'un joueur virtuel
+    const ok = new Set(waiting.filter((x) => x.status === 'accepted').map((x) => x.p.id));
+    const { seats: next, up: add, out: gone } = fillSeats(
+      stage,
+      waiting.map((x) => x.p),
+      { size, free: openFree, isBot: isIA, may: () => autoSeat, kept: (p) => ok.has(p.id) || reservedUids.includes(p.id) },
+    );
     if (!add.length) return;
-    const next = [...stage, ...add];
+    gone.forEach((b) => chat.push('Zembo', `🤖 ${b.name} (IA) laisse sa place`));
     setStage(next);
     setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.p.id)));
     if (liveRoom) st.setStageList(next.filter((p) => seated(p)).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
@@ -1416,12 +1388,23 @@ function Game({
       onAir.send(t, reply);
       if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t, reply).catch(() => {});
     },
-    ask: follower && !meOnStage && (requestsOpen || reservedForMe) ? { label: 'Demander à jouer', asked, onPress: askToPlay } : null,
+    ask:
+      follower && !meOnStage
+        ? {
+            title: 'Demander à jouer à Mot d’Or',
+            cta: 'Demander à jouer',
+            free: phase === 'room' ? Math.max(openFree + stage.filter(isIA).length, reservedForMe ? 1 : 0) : 0,
+            when: seatNow ? 'Tu t’assois dans un instant.' : autoSeat ? 'Tu montes à la prochaine partie, dans l’ordre d’arrivée.' : 'Si l’hôte t’accepte, tu montes à la prochaine partie.',
+            asked,
+            closed: requestsOpen || reservedForMe ? null : 'L’hôte a fermé les demandes pour le moment.',
+            camera: true,
+            send: () => st.request(profile?.pseudo ?? 'Invité'),
+            cancel: st.cancelRequest,
+          }
+        : null,
     tools: (
       <>
-        {follower && !meOnStage ? (
-          <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Ma demande' : 'Demander à jouer'} on={asked} onPress={askToPlay} />
-        ) : (
+        {follower && !meOnStage ? null : (
           <BarButton icon="people-outline" label="Liste d’attente" badge={realHost ? queue.filter((x) => x.status === 'waiting').length : 0} onPress={() => setDrawer(true)} />
         )}
         <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
@@ -1931,6 +1914,7 @@ function Game({
         onRemove={(id) => removeFromQueue(id, 'a été retiré de la liste')}
         onRefuse={(id) => removeFromQueue(id, ': demande refusée')}
         onAsk={askToPlay}
+        askedAt={realHost ? (id) => st.requests.find((r) => r.uid === id)?.at : undefined}
         asked={asked}
         viewer={follower}
         auto={mode === 'live'}
@@ -1955,8 +1939,6 @@ function Game({
         }}
       />
 
-
-      <JoinSheet open={joinOpen} seat={seatNow} onClose={() => setJoinOpen(false)} onJoin={sendRequest} />
 
       <Sheet open={rulesOpen} onClose={() => setRulesOpen(false)} title="Règles de Mot d’Or" subtitle="Trouve ton mot en 6 essais">
         <Text style={styles.rules}>
@@ -2595,6 +2577,7 @@ function QueueDrawer({
   onRemove,
   onRefuse,
   onAsk,
+  askedAt,
   asked,
   onLeave,
   viewer,
@@ -2627,6 +2610,8 @@ function QueueDrawer({
   onRemove: (id: string) => void;
   onRefuse: (id: string) => void;
   onAsk: () => void;
+  /** heure de la demande (côté hôte) */
+  askedAt?: (id: string) => number | undefined;
   /** ma demande est partie (même si elle n'est pas encore dans la liste) */
   asked: boolean;
   onLeave: () => void;
@@ -2722,7 +2707,7 @@ function QueueDrawer({
                     q.status === 'declined' && { color: RED },
                   ]}
                 >
-                  {q.status === 'waiting' ? 'En attente' : q.status === 'invited' ? 'Invité…' : q.status === 'accepted' ? 'A accepté ✓' : 'A refusé'}
+                  {q.status === 'waiting' ? (askedAt?.(q.p.id) ? `Demande à ${hourText(askedAt(q.p.id)!)}` : 'En attente') : q.status === 'invited' ? 'Invité…' : q.status === 'accepted' ? 'A accepté ✓' : 'A refusé'}
                 </Text>
               </View>
               {!viewer && !q.p.me && q.status === 'waiting' && !auto && (

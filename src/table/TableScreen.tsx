@@ -111,16 +111,13 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
   const onEmptySeat = (n: number) => {
     setWanted(n);
     if (host) return setSheet('queue');
-    if (live.role === 'viewer') live.request?.();
-    else if (live.role === 'requested') live.post({ name: 'Zembo', text: 'Ta demande est en attente de l’hôte…', system: true });
+    dock.openAsk();
   };
   // bouton main levée
   const onHand = () => {
     setWanted(undefined);
     if (host) return setSheet('queue');
-    if (live.role === 'viewer') live.request?.();
-    else if (live.role === 'requested') live.cancelRequest?.();
-    else if (live.raiseHand) live.raiseHand(); // assis : je lève (ou baisse) la main pour demander la parole
+    live.raiseHand?.(); // assis : je lève (ou baisse) la main pour demander la parole
   };
   const hostSeat = live.seats.find((x) => x.host);
   const dock = useLiveDock({
@@ -138,15 +135,25 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
     inviteText: 'à s’asseoir à ta Zembo Table',
     onInvited: live.addInvited,
     extra: (t) => inviteRow(live.up, t, live.seats.some((s) => s.uid === t.uid), 'Inviter à s’asseoir'),
-    ask: (live.role === 'viewer' && live.canRequest !== false) || live.role === 'requested' ? { label: 'Demander une place', asked: live.role === 'requested', cancels: true, onPress: onHand } : null,
+    ask:
+      live.role === 'viewer' || live.role === 'requested'
+        ? {
+            title: 'Demander à s’asseoir à la table',
+            cta: 'Demander une place',
+            free: live.freeSeats,
+            when: 'Tu t’assois dès que l’hôte t’accepte.',
+            asked: live.role === 'requested',
+            closed: live.canRequest === false ? 'Table entre amis : seuls les invités de l’hôte s’assoient.' : null,
+            send: () => live.request?.(),
+            cancel: async () => live.cancelRequest?.(),
+          }
+        : null,
     // l'hôte voit qui veut s'asseoir ; un spectateur demande une place ; une personne assise lève la main
     tools: host ? (
       <BarButton icon="people-outline" label="Demandes et invitations" badge={live.queue.length} onPress={onHand} />
     ) : live.role === 'stage' ? (
       <BarButton icon={live.myHand ? 'hand-left' : 'hand-left-outline'} label={live.myHand ? 'Baisser la main' : 'Demander la parole'} on={live.myHand} onPress={onHand} />
-    ) : (
-      <BarButton icon={live.role === 'requested' ? 'time-outline' : 'person-add-outline'} label={live.role === 'requested' ? 'Annuler ma demande' : 'Demander une place'} on={live.role === 'requested'} onPress={onHand} />
-    ),
+    ) : null,
   });
 
   return (

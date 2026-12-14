@@ -284,3 +284,16 @@ test('photo de couverture : seulement un fichier à moi dans Zembo', async () =>
   assert.equal(await code(go(HOST, { cover: 3 })), NO);
   assert.equal(await code(go(HOST, { cover: at(HOST) })), 'ok');
 });
+
+test('demander à participer : pendant le live seulement, une seule fois, et seulement pour soi', async () => {
+  const ask = (uid, to = uid, pseudo = 'viewbbbb2222') => setDoc(doc(phone(uid), 'lives', ROOM, 'requests', to), { pseudo, createdAt: serverTimestamp() });
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: ['', ''] });
+  assert.equal(await code(ask(VIEW)), NO);
+  await go();
+  assert.equal(await code(ask(VIEW)), 'ok');
+  assert.equal(await code(ask(VIEW)), NO); // pas de doublon
+  assert.equal(await code(ask(VIEW, HOST)), NO);
+  assert.equal(await code(deleteDoc(doc(phone(VIEW), 'lives', ROOM, 'requests', VIEW))), 'ok');
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
+  assert.equal(await code(ask(VIEW)), NO);
+});

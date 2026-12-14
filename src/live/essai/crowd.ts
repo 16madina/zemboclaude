@@ -159,6 +159,10 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
   };
   mem.onWrite = (path, data) => {
     const p = path.split('/');
+    if (p[0] === 'lives' && p[2] === 'requests' && p[1] === room) {
+      const asks = mem.list(`lives/${room}/requests`).sort((a, b) => time(a.data.createdAt) - time(b.data.createdAt)).map((a) => a.id);
+      return mem.set(`lives/${room}/control/state`, { asks }, true);
+    }
     if (p[0] !== 'onAir') return;
     if (p.length === 2) {
       if (!data) return void (p[1] === room && stop());

@@ -98,7 +98,7 @@ exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KE
 
 // Scène d'un live modifiée (lives/{salle}.stage) : les personnes qu'on fait monter reçoivent tout de suite
 // le droit d'envoyer caméra et micro ; celles qui descendent le perdent (sans avoir à se reconnecter).
-const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { RoomServiceClient } = require('livekit-server-sdk');
 
 exports.liveStageChanged = onDocumentUpdated(
@@ -145,6 +145,7 @@ exports.liveStageChanged = onDocumentUpdated(
       ...down.map((x) => set(x, false)),
       ...changed.map((x) => (strict ? set(x, true) : muted.has(x) ? silence(x) : null)),
       up.length ? noteGuests(room, up) : null,
+      ...up.map((x) => tellAccepted(room, x, cur).catch((err) => console.warn('acceptée', err.message))),
     ]);
   },
 );
@@ -504,7 +505,11 @@ exports.viewerJoined = onDocumentCreated(on('onAir/{room}/viewers/{uid}'), async
   if (sid) await getFirestore().doc(`liveSessions/${sid}/seen/${uid}`).set({ at: FieldValue.serverTimestamp() });
   await recountViewers(room);
 });
-exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), (e) => recountViewers(e.params.room));
+exports.viewerLeft = onDocumentDeleted(on('onAir/{room}/viewers/{uid}'), async (e) => {
+  // parti du live : il n'attend plus de monter
+  await getFirestore().doc(`lives/${e.params.room}/requests/${e.params.uid}`).delete().catch(() => {});
+  await recountViewers(e.params.room);
+});
 
 /** Les personnes montées dans le live pendant cette séance */
 async function noteGuests(room, uids) {
@@ -646,12 +651,42 @@ exports.liveStarted = onDocumentCreated({ ...on('onAir/{room}'), timeoutSeconds:
   }
 });
 
+/** Une demande sans réponse est retirée au bout de ce temps (l'app le dit à la personne : src/live/AskPanel.tsx) */
+const ASK_MIN = 45;
+/** Les demandes en attente, dans l'ordre d'arrivée : tout le live voit combien, et chacun connaît sa position */
+async function listAsks(room) {
+  const db = getFirestore();
+  const control = db.doc(`lives/${room}/control/state`);
+  await db.runTransaction(async (tx) => {
+    const [air, now] = await tx.getAll(db.doc(`onAir/${room}`), control);
+    const list = await tx.get(db.collection(`lives/${room}/requests`).orderBy('createdAt', 'asc').limit(200));
+    if (!air.exists) return; // live terminé : cette fiche est effacée (liveEnded)
+    const asks = list.docs.map((d) => d.id);
+    if (JSON.stringify(now.data()?.asks || []) !== JSON.stringify(asks)) tx.set(control, { asks }, { merge: true });
+  });
+}
+exports.asksChanged = onDocumentWritten(on('lives/{room}/requests/{uid}'), (e) => listAsks(e.params.room));
+
+/** L'hôte a fait monter cette personne : elle est prévenue, même si elle a quitté l'écran du live */
+async function tellAccepted(room, uid, live) {
+  const { owner, format } = parseRoom(room) || {};
+  // elle s'est assise elle-même (Défi des Champions, places ouvertes), ou c'est l'hôte
+  if (!owner || uid === owner || (format === 'champions' && live.open === true)) return;
+  if (!(await withinRate(`${uid}_accepted_${room}`, 3, 600))) return;
+  const host = live.names?.[owner] || 'L’hôte';
+  const what = { lettres: 'C’est à toi de jouer à Lettres d’Or', motdor: 'C’est à toi de jouer à Mot d’Or', champions: 'Ta place t’attend au Défi des Champions', table: 'Ta place t’attend à la table', slam: 'C’est ton tour au micro' }[format];
+  await notify([uid], { title: `@${host} t’a accepté(e)`, body: what || 'Prépare ton micro et ta caméra pour monter en direct', data: { kind: 'accepted', room, from: owner } });
+}
+
 /** Quelqu'un demande à monter sur scène : l'hôte est prévenu (la salle se termine par son identifiant) */
 exports.stageRequest = onDocumentCreated(on('lives/{room}/requests/{uid}'), async (e) => {
   const room = e.params.room;
   const host = room.slice(room.indexOf('-') + 1);
   if (!host || host === e.params.uid) return;
   const r = e.data?.data() || {};
+  // déjà exclue, déjà sur scène, ou live terminé entre-temps : cette demande n'a pas lieu d'être
+  const [air, live, ban] = await getFirestore().getAll(getFirestore().doc(`onAir/${room}`), getFirestore().doc(`lives/${room}`), getFirestore().doc(`lives/${room}/bans/${e.params.uid}`));
+  if (!air.exists || ban.exists || (live.data()?.stage || []).includes(e.params.uid)) return void (await e.data.ref.delete());
   // l'hôte l'a invitée lui-même, ou a déjà répondu : pas besoin de le prévenir
   const [call, still] = await getFirestore().getAll(getFirestore().doc(`lives/${room}/calls/${e.params.uid}`), getFirestore().doc(`lives/${room}/requests/${e.params.uid}`));
   if (call.exists || !still.exists) return;
@@ -879,8 +914,8 @@ exports.liveEnded = onDocumentDeleted({ ...on('onAir/{room}'), timeoutSeconds: 3
   if (room.startsWith('live-')) await duo.liveOver(room.slice(5), e.data?.data() || {}).catch((err) => console.error('live à deux', room, err));
   await closeSession(room, e.data?.data() || {}, e.data?.createTime?.toMillis() || endedMs, endedMs).catch((err) => console.error('séance', room, err));
   await publishLives();
-  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `onAir/${room}/reacts`, `lives/${room}/bans`, `lives/${room}/silenced`]) {
-    // les exclusions et les sourdines ne valent que pour ce live
+  for (const path of [`onAir/${room}/chat`, `onAir/${room}/viewers`, `onAir/${room}/reacts`, `lives/${room}/bans`, `lives/${room}/silenced`, `lives/${room}/requests`, `lives/${room}/hands`, `lives/${room}/calls`]) {
+    // les demandes, les exclusions et les sourdines ne valent que pour ce live
     if (!again) await db.recursiveDelete(db.collection(path));
     else await deleteBefore(db.collection(path), endedMs);
   }
@@ -1402,7 +1437,6 @@ exports.blockRemoved = onDocumentDeleted(on('users/{uid}/blocked/{bid}'), (e) =>
 // → chacun décide → connexion (state 'connected') → conversation (worldMatches/{paire}/messages).
 // Les téléphones ne peuvent pas créer de Hello mutuel ni changer l'état d'une connexion : c'est le serveur.
 
-const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const pairOf = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
 const meetName = async (uid) => {
   const d = await getFirestore().doc(`worldProfiles/${uid}`).get();
@@ -1581,11 +1615,16 @@ exports.cleanStaleLives = onSchedule(
 async function tidyRoom(room, people, svc) {
   const db = getFirestore();
   const here = new Set(people.map((p) => p.identity));
-  const [viewers, bans] = await Promise.all([db.collection(`onAir/${room}/viewers`).get(), db.collection(`lives/${room}/bans`).get()]);
+  const [viewers, bans, asks] = await Promise.all([
+    db.collection(`onAir/${room}/viewers`).get(),
+    db.collection(`lives/${room}/bans`).get(),
+    db.collection(`lives/${room}/requests`).where('createdAt', '<=', Timestamp.fromMillis(Date.now() - ASK_MIN * 60_000)).limit(200).get(),
+  ]);
   const old = Date.now() - 90_000;
   const ghosts = viewers.docs.filter((v) => !here.has(v.id) && (v.get('createdAt')?.toMillis() || 0) < old);
   await Promise.all([
     ...ghosts.map((v) => v.ref.delete().catch(() => {})),
+    ...asks.docs.map((a) => a.ref.delete().catch(() => {})), // sans réponse depuis trop longtemps
     ...bans.docs.filter((b) => here.has(b.id)).map((b) => kickFromRoom(room, b.id, svc)),
   ]);
   await recountViewers(room, 0);

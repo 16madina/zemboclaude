@@ -459,6 +459,8 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time
           && !blockedBy(hostOf(room))
           && !bannedFrom(room)
+          // le live est bien en cours
+          && exists(/databases/$(database)/documents/onAir/$(room))
           && friendsOk(uid);
         allow delete: if isMe(uid) || (signedIn() && get(/databases/$(database)/documents/lives/$(room)).data.host == request.auth.uid);
         allow update: if false;

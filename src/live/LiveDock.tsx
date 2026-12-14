@@ -13,7 +13,8 @@ import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import type { LiveOver } from './LiveReport';
 import { LiveShareSheet } from './LiveShareSheet';
-import { useModeration, type AskUp, type Extra, type Target } from './mod/Moderation';
+import { AskPanel, useAskEnd, type AskUp } from './AskPanel';
+import { useModeration, type Extra, type Target } from './mod/Moderation';
 import { Glass, M, Row } from './mod/ui';
 import { Scroll } from './mod/forms';
 import { useOnAirLive, type LiveChatMsg, type LiveReply, type OnAirLive } from './onair';
@@ -43,7 +44,7 @@ export type DockOptions = {
   start?: OnAirLive | null;
   media?: Media | null;
   onSend: (text: string, reply?: LiveReply) => void;
-  /** spectateur qui peut monter : le bouton « Demander à… », en toutes lettres au-dessus des commentaires */
+  /** spectateur : le petit bonhomme « + » ouvre le panneau pour demander à participer ; null quand je suis déjà monté */
   ask?: AskUp | null;
   /** les boutons propres au format, avant la rose */
   tools?: ReactNode;
@@ -110,8 +111,6 @@ export function useLiveDock(o: DockOptions) {
 
   const mod = useModeration(room, o.isHost, {
     off: o.ended,
-    essai,
-    ask: o.ended ? null : o.ask,
     extra: o.extra,
     onReply: access.canChat
       ? (t) => {
@@ -125,6 +124,24 @@ export function useLiveDock(o: DockOptions) {
       setSheet('gifts');
     },
   });
+
+  // ── demander à participer : un seul panneau pour tous les formats ──
+  const ask = o.ended ? null : (o.ask ?? null);
+  const [asking, setAsking] = useState(false);
+  const asked = !!ask?.asked;
+  const fate = useAskEnd(asked, !ask);
+  const openAsk = () => {
+    if (ask) setAsking(true);
+  };
+  // l'hôte a répondu non pendant que le panneau était fermé
+  const told = useRef(mod.say);
+  useEffect(() => {
+    told.current = mod.say;
+  });
+  useEffect(() => {
+    if (fate.end && !asking) told.current(fate.end === 'refused' ? 'L’hôte n’a pas accepté ta demande cette fois' : 'Ta demande a expiré : tu peux redemander');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fate.end]);
 
   // ── rose : elle s'envole chez tout le monde ──
   const add = useRef(fly.add);
@@ -170,8 +187,11 @@ export function useLiveDock(o: DockOptions) {
 
   const buttons = (
     <View style={styles.buttons}>
+      {ask && <BarButton icon="person-add-outline" label={asked ? 'Ma demande est en attente' : ask.title} on={asked} dot={asked} onPress={openAsk} />}
       {o.tools}
-      {!o.noRose && !o.noGifts && !o.tight && <BarButton emoji="🌹" label="Envoyer une rose" onPress={rose} />}
+      {/* l'hôte ne s'envoie pas de rose : il a la modération à la place */}
+      {mod.can && o.isHost && !o.tight && <BarButton icon="shield-checkmark-outline" label="Modération" onPress={() => mod.openPanel()} />}
+      {!o.isHost && !o.noRose && !o.noGifts && !o.tight && <BarButton emoji="🌹" label="Envoyer une rose" onPress={rose} />}
       {!o.noGifts && !o.tight && <BarButton emoji="🎁" label="Cadeaux" onPress={openGifts} />}
       {!o.tight && <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />}
       <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
@@ -264,6 +284,24 @@ export function useLiveDock(o: DockOptions) {
           </View>
         </Scroll>
       </Sheet>
+      <AskPanel
+        open={asking}
+        onClose={() => {
+          setAsking(false);
+          fate.clear();
+        }}
+        ask={ask}
+        order={mod.asks}
+        host={{ uid: o.hostUid, name: o.hostName }}
+        end={fate.end}
+        onCancel={fate.cancelled}
+      />
+      {/* répétition : rappelé tout en haut, sans rien prendre sur les commentaires */}
+      {essai && (
+        <Text style={[styles.essai, { top: insets.top - 13 }]} pointerEvents="none">
+          RÉPÉTITION · TOUT EST FICTIF
+        </Text>
+      )}
       {mod.layer}
       {o.ended && <LiveEndedScreen host={o.hostName} onClose={o.onClose} />}
     </>
@@ -286,6 +324,9 @@ export function useLiveDock(o: DockOptions) {
     openShare,
     openGifts,
     openMore: () => setSheet('more'),
+    /** ouvre le panneau « demander à participer » (place vide touchée, par exemple) */
+    openAsk,
+    closeAsk: () => setAsking(false),
     /** à donner à LiveChat : toucher un commentaire ouvre la fiche, bouclier des modérateurs */
     chat: { stacked: true as const, onPress: mod.openMsg, onLongPress: mod.openMsg, mods: mod.mods },
   };
@@ -318,6 +359,7 @@ export function BarButton({
   on,
   off,
   badge,
+  dot,
 }: {
   icon?: keyof typeof Ionicons.glyphMap;
   emoji?: string;
@@ -328,6 +370,8 @@ export function BarButton({
   on?: boolean;
   /** coupé : en rouge */ off?: boolean;
   badge?: number;
+  /** quelque chose est en cours (ma demande attend) */
+  dot?: boolean;
 }) {
   return (
     <Pressable
@@ -343,6 +387,7 @@ export function BarButton({
           <Text style={styles.badgeText}>{badge}</Text>
         </View>
       )}
+      {dot && <View style={styles.dot} />}
     </Pressable>
   );
 }
@@ -353,6 +398,8 @@ const styles = StyleSheet.create({
   barIcon: { textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
   barEmoji: { fontSize: 24 },
   badge: { position: 'absolute', top: 0, right: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#FF2D55', alignItems: 'center', justifyContent: 'center' },
+  dot: { position: 'absolute', top: 5, right: 1, width: 11, height: 11, borderRadius: 6, backgroundColor: colors.gold, borderWidth: 2, borderColor: '#120D06' },
+  essai: { position: 'absolute', left: 0, right: 0, textAlign: 'center', color: colors.goldLight, fontSize: 9, fontWeight: '800', letterSpacing: 1.2, zIndex: 70 },
   badgeText: { color: '#fff', fontSize: 10.5, fontWeight: '900' },
   reply: {
     flexDirection: 'row',

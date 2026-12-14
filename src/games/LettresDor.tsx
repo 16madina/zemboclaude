@@ -26,11 +26,12 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useStage } from '../live/stage';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
-import { JoinSheet } from './JoinSheet';
 import { useGhost } from '../live/essai/ghost';
 import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
+import { fillSeats, realFirst } from './seats';
+import { hourText } from '../live/mod/words';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
 import { LiveReport, type LiveOver } from '../live/LiveReport';
@@ -212,6 +213,8 @@ const chunk4 = <T,>(a: T[]) => Array.from({ length: Math.ceil(a.length / 4) }, (
 const sortStandings = (st: Record<string, Standing>) => Object.values(st).sort((a, b) => b.pts - a.pts || b.game - a.game || b.wins - a.wins);
 /** à une place du live : une vraie personne, ou quelqu'un du public fictif d'une répétition */
 const seated = (p: Player) => !!p.real || isFake(p.id);
+/** un joueur virtuel : il complète, et cède sa place à une vraie personne entre deux manches */
+const isIA = (p: Player) => !!p.bot && !isFake(p.id);
 const nameOf = (p: Player) => (p.me ? 'Toi' : p.bot && !isFake(p.id) ? `${p.name} · IA` : p.name);
 
 /** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
@@ -350,8 +353,6 @@ function Game({
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 3800);
   const floaters = useFloaters();
   const [queueOpen, setQueueOpen] = useState(false);
-  // rejoindre une place libre : d'abord la caméra (aperçu), puis on s'assoit
-  const [joinOpen, setJoinOpen] = useState(false);
   const chatY = useRef(600);
   const [chatH, setChatH] = useState(160);
   const [answersTop, setAnswersTop] = useState(480); // l'appel « Prépare-toi » se pose sur les réponses, pas sur le chat // hauteur du chat : autant de messages que la place le permet
@@ -1466,13 +1467,13 @@ function Game({
     if (hostPlays) add(ME);
     if (format === 'tournoi') {
       // tournoi : l'ordinateur fait monter les inscrits dans l'ordre d'arrivée (vrais joueurs et IA choisis par l'hôte)
-      for (const p of queue) add(p);
+      for (const p of realFirst(queue, isIA)) add(p);
       return up;
     }
     if (amis) {
       // entre amis : le même groupe rejoue, puis ceux que l'hôte a acceptés prennent les places libres
-      for (const p of mancheStart.current) add(p);
-      for (const id of accepted) add(queue.find((x) => x.id === id));
+      const next = accepted.map((id) => queue.find((x) => x.id === id)).filter((x): x is Player => !!x);
+      for (const p of realFirst([...mancheStart.current, ...next], isIA)) add(p);
       return up;
     }
     // duo : l'adversaire choisi par l'hôte (demande acceptée ou IA), sinon le même
@@ -1560,20 +1561,12 @@ function Game({
   useEffect(() => {
     if (phase !== 'lobby' || follower) return;
     const waiting = queue.filter((p) => (p.real || (autoSeat && p.bot)) && !stage.some((x) => x.id === p.id));
-    if (!waiting.length || stage.length >= size) return;
-    // un ami prend la place qui lui est réservée ; les autres, une place ouverte s'il en reste
-    let free = openFree;
-    const add: Player[] = [];
-    for (const p of waiting) {
-      if (stage.length + add.length >= size) break;
-      if (reservedUids.includes(p.id)) add.push(fresh(p));
-      else if (autoSeat && free > 0) {
-        free -= 1;
-        add.push(fresh(p));
-      }
-    }
+    if (!waiting.length) return;
+    // un ami prend la place qui lui est réservée ; les autres, une place ouverte ; s'il n'y en a plus, celle d'un joueur virtuel
+    const { seats, up: add, out } = fillSeats(stage, waiting, { size, free: openFree, isBot: isIA, may: () => autoSeat, kept: (p) => reservedUids.includes(p.id) });
     if (!add.length) return;
-    const next = [...stage, ...add];
+    const next = seats.map((p) => (add.includes(p) ? fresh(p) : p));
+    out.forEach((b) => chat.push('Zembo', `🤖 ${b.name} (IA) laisse sa place`));
     setStage(next);
     setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.id)));
     if (liveRoom) st.setStageList(next.filter((x) => seated(x)).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
@@ -1617,19 +1610,7 @@ function Game({
   const requestStage = () => {
     tap();
     if (meOnStage) return toast.show('Tu es déjà sur scène 🎤');
-    if (follower) {
-      // je demande à l'hôte : il me fera monter quand une place se libère
-      if (!canAsk && !meQueued && st.role !== 'requested') return toast.show('Les places sont réservées aux amis de l’hôte. Regarde et commente !');
-      if (meQueued || st.role === 'requested') {
-        st.cancelRequest().catch(() => {});
-        return toast.show('Tu as quitté la file');
-      }
-      st.request(profile?.pseudo ?? 'Invité').then(
-        () => toast.show(reservedForMe ? 'C’est noté 💛 Tu montes à la prochaine place' : autoSeat ? 'Demande envoyée 🙋 Tu montes à ton tour' : 'Demande envoyée 🙋 L’hôte choisit qui monte'),
-        () => toast.show('Ta demande n’est pas partie. Réessaie dans un instant.'),
-      );
-      return;
-    }
+    if (follower) return dock.openAsk();
     if (meQueued) {
       setQueue((q) => q.filter((p) => !p.me));
       return toast.show('Tu as quitté la file');
@@ -1638,13 +1619,9 @@ function Game({
     toast.show(`Demande envoyée : tu es n°${queue.length + 1} dans la file 🙋`);
   };
 
-  /** Le bouton « Demander à jouer » : je me vois d'abord ; si ma demande est déjà partie, j'ouvre la file (ma place, quitter) */
   const asked = meQueued || st.role === 'requested';
-  const askToPlay = () => {
-    tap();
-    if (asked) setQueueOpen(true);
-    else setJoinOpen(true);
-  };
+  /** heure de la demande (côté hôte) */
+  const askedAt = (id: string) => st.requests.find((r) => r.uid === id)?.at;
 
   // ── saisie ──
   const canPlay = phase === 'play' && meOnStage && !mine;
@@ -1721,13 +1698,23 @@ function Game({
       onAir.send(t, reply);
       if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t, reply).catch(() => {});
     },
-    ask: follower && !meOnStage && !meBenched && !group ? { label: 'Demander à jouer', asked, onPress: askToPlay } : null,
+    ask:
+      follower && !meOnStage && !meBenched && !group
+        ? {
+            title: 'Demander à jouer à Lettres d’Or',
+            cta: 'Demander à jouer',
+            free: phase === 'lobby' ? Math.max(openFree + stage.filter(isIA).length, reservedForMe ? 1 : 0) : 0,
+            when: seatNow ? 'Tu montes dans un instant.' : autoSeat ? 'Tu montes à la prochaine manche, dans l’ordre d’arrivée.' : 'Si l’hôte t’accepte, tu montes à la prochaine manche.',
+            asked,
+            camera: true,
+            send: () => st.request(profile?.pseudo ?? 'Invité'),
+            cancel: st.cancelRequest,
+          }
+        : null,
     tools: (
       <>
-        {follower && !meOnStage && !group ? (
-          <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Ma demande' : 'Demander à jouer'} on={asked} onPress={askToPlay} />
-        ) : (
-          <BarButton icon={group ? 'stats-chart-outline' : 'people-outline'} label={group ? 'Classement des tables' : 'Liste d’attente'} badge={group ? 0 : queue.length} onPress={() => setQueueOpen(true)} />
+        {follower && !meOnStage && !group ? null : (
+          <BarButton icon={group ? 'stats-chart-outline' : 'people-outline'} label={group ? 'Classement des tables' : 'Liste d’attente'} badge={group ? 0 : queue.filter((p) => !isIA(p)).length} onPress={() => setQueueOpen(true)} />
         )}
         <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
       </>
@@ -2308,9 +2295,8 @@ function Game({
                   }
                   if (!mine) return toast.show(`Place réservée à @${x!.pseudo}`);
                   if (meOnStage || quiet) return;
-                  if (st.role === 'requested') return toast.show('Tu montes dans un instant…');
                   tap();
-                  setJoinOpen(true);
+                  dock.openAsk();
                 }}
               >
                 <View style={[styles.cam, styles.camFree, styles.camFriend, { height: card4 * 1.6 }]}>
@@ -2332,9 +2318,8 @@ function Game({
                 // l'hôte : une place libre ouvre les demandes (vrais joueurs et joueurs IA)
                 if (!follower) return setQueueOpen(true);
                 if (meOnStage || quiet) return;
-                if (st.role === 'requested') return toast.show('Tu montes dans un instant…');
                 tap();
-                setJoinOpen(true);
+                dock.openAsk();
               }}
             >
               <View style={[styles.cam, styles.camFree, { height: card4 * 1.6 }]}>
@@ -2614,15 +2599,6 @@ function Game({
         </ScrollView>
       </Sheet>
 
-      <JoinSheet
-        open={joinOpen}
-        seat={seatNow}
-        onClose={() => setJoinOpen(false)}
-        onJoin={() => {
-          setJoinOpen(false);
-          requestStage();
-        }}
-      />
       <Sheet
         open={queueOpen && !group}
         onClose={() => setQueueOpen(false)}
@@ -2647,9 +2623,12 @@ function Game({
               <View key={p.id} style={styles.queueRow}>
                 <Text style={styles.queuePos}>{i + 1}</Text>
                 <Face p={p} style={styles.rankAv} />
-                <Text style={styles.queueName} numberOfLines={1}>
-                  {nameOf(p)}
-                </Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.queueName} numberOfLines={1}>
+                    {nameOf(p)}
+                  </Text>
+                  {realHost && !!askedAt(p.id) && <Text style={styles.queueTime}>{`demande à ${hourText(askedAt(p.id)!)}`}</Text>}
+                </View>
                 {realHost && format === 'tournoi' ? (
                   <Pressable
                     onPress={() => {
@@ -2672,9 +2651,10 @@ function Game({
                         onPress={() => {
                           tap();
                           setAccepted((x) => (x.includes(p.id) ? x : [...x, p.id]));
-                          if (phase === 'lobby' && stage.length < size) {
-                            // salle d'attente : la personne s'assoit tout de suite
-                            const next = [...stage, fresh(p)];
+                          const bot = stage.length < size ? -1 : isIA(p) ? -1 : stage.findIndex(isIA);
+                          if (phase === 'lobby' && (stage.length < size || bot >= 0)) {
+                            // salle d'attente : la personne s'assoit tout de suite, au besoin à la place d'un joueur virtuel
+                            const next = bot >= 0 ? stage.map((y, k) => (k === bot ? fresh(p) : y)) : [...stage, fresh(p)];
                             setStage(next);
                             setQueue((q) => q.filter((y) => y.id !== p.id));
                             st.setStageList(next.filter((y) => seated(y) && !y.me).map((y) => ({ uid: y.id, pseudo: y.name }))).catch(() => {});
@@ -2742,7 +2722,7 @@ function Game({
           <Pressable
             onPress={() => {
               setQueueOpen(false);
-              if (follower && !asked) setTimeout(() => setJoinOpen(true), 250);
+              if (follower) setTimeout(dock.openAsk, 250);
               else requestStage();
             }}
             disabled={meOnStage}
@@ -4072,6 +4052,7 @@ const styles = StyleSheet.create({
   queueEmpty: { color: 'rgba(255,255,255,0.6)', fontSize: 13, textAlign: 'center', marginVertical: 14 },
   queueRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
   queuePos: { width: 22, textAlign: 'center', color: GOLD, fontSize: 14, fontWeight: '900' },
+  queueTime: { color: 'rgba(255,255,255,0.6)', fontSize: 11.5, marginTop: 1 },
   queueName: { flex: 1, color: '#fff', fontSize: 14, fontWeight: '800' },
   queueNext: { color: GREEN, fontSize: 11, fontWeight: '900' },
   modeRow: {

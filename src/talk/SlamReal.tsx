@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,7 +25,7 @@ import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
-import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { useChatMsgs, useLiveDock } from '../live/LiveDock';
 import type { LiveOver } from '../live/LiveReport';
 import { LiveChat } from './LiveKit';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
@@ -198,8 +198,6 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
   const say = (t: string, reply?: LiveReply) => {
     if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => showToast('Message non envoyé'));
   };
-  /** ma demande est partie, ou j'ai déjà ma place dans la file */
-  const waiting = stage.role === 'requested' || stage.queue.some((q) => q.uid === me);
   const dock = useLiveDock({
     room,
     isHost,
@@ -213,10 +211,22 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
     onClose,
     onEnd,
     inviteText: 'à ton Mic d’Or Thérapie',
-    ask: !isHost && !imOnStage ? { label: 'Demander le mic', asked: waiting, onPress: () => askMic() } : null,
-    tools: !isHost && !imOnStage && (
-      <BarButton icon={waiting ? 'time-outline' : 'person-add-outline'} label={waiting ? 'Ma demande' : 'Demander le mic'} on={waiting} onPress={() => askMic()} />
-    ),
+    ask:
+      !isHost && !imOnStage && !stage.queue.some((q) => q.uid === me)
+        ? {
+            title: 'Demander le mic',
+            cta: 'Choisir mon passage',
+            free: null,
+            when: 'Tu passes à ton tour, dès que l’hôte t’accepte.',
+            asked: stage.role === 'requested',
+            // d'abord le titre, la musique et la durée de mon passage ; la demande part avec
+            send: () => {
+              dock.closeAsk();
+              setTimeout(() => setFlow('request'), 260);
+            },
+            cancel: stage.cancelRequest,
+          }
+        : null,
   });
 
   // ── lancers (œuf, âne, couronne…) sur la personne au mic ou l'hôte, comme à la Table ──
@@ -305,16 +315,12 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
     setMusicOn(true);
     showToast('🎵 Nouvelle musique lancée');
   };
-  /** Demander le mic : mon passage (titre, musique, durée) part à l'hôte ; déjà demandé, je peux le retirer */
+  /** Demander le mic : le panneau commun ; déjà dans la file, ma place */
   function askMic() {
     tap();
     if (imOnStage) return showToast('Tu es sur scène 🎤');
     if (mine) return setFlow('confirm');
-    if (!requested) return setFlow('request');
-    Alert.alert('Demande en attente', 'L’hôte n’a pas encore répondu.', [
-      { text: 'Attendre', style: 'cancel' },
-      { text: 'Retirer ma demande', style: 'destructive', onPress: () => run(stage.cancelRequest()) },
-    ]);
+    dock.openAsk();
   }
   const submitRequest = (r: SlamRequest) => {
     setFlow(null);

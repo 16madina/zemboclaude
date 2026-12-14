@@ -184,7 +184,8 @@ function Main() {
         .then((snap) => snap.exists() && setPostOpen(toPost(snap.id, snap.data())))
         .catch(() => setTab('inbox'));
     } else if (d.kind === 'like' || d.kind === 'comment' || d.kind === 'follow') setTab('inbox');
-    else if (d.kind === 'live') {
+    // un live, ou ma demande acceptée dans un live : on y va
+    else if (d.kind === 'live' || d.kind === 'accepted') {
       setTab('home');
       if (d.room) setLiveToOpen({ room: d.room, n: Date.now() });
     }

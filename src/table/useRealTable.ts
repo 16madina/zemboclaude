@@ -241,7 +241,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     } : undefined,
     callSheet: up.sheet,
     seats,
-    queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true })),
+    queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true, at: r.at })),
     speaking: speakingIdx >= 0 ? speakingIdx : null,
     chat,
     viewers: isHost ? hostAir.viewers : (onAirNow?.viewers ?? 0),
@@ -277,22 +277,9 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     real: true,
     spectators: null,
     camera: (s) => (!s.uid ? null : s.you ? media.cameraOf('me') : media.cameraOf(s.uid)),
-    request: () => {
+    request: async () => {
       tick();
-      if (!stage.canRequest) {
-        post({ name: 'Zembo', text: 'Table entre amis : seuls les invités de l’hôte s’assoient. Tu peux regarder et commenter.', system: true });
-        return;
-      }
-      stage
-        .request(pseudo)
-        .then(() =>
-          post({
-            name: 'Zembo',
-            text: seats.length > occupied ? 'Ta demande est envoyée. L’hôte va te répondre.' : 'Ta demande est envoyée. La table est complète : l’hôte pourra te faire monter dès qu’une place se libère.',
-            system: true,
-          }),
-        )
-        .catch(() => {});
+      await stage.request(pseudo);
     },
     prepare: {
       open: stage.role === 'stage' && !ready && !ended,

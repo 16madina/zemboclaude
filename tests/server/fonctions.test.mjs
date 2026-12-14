@@ -695,6 +695,7 @@ test('live à deux : bloquer ou exclure l’autre créateur l’arrête tout de 
 
 test('demande de monter : l’hôte est prévenu, sauf s’il a invité la personne ou déjà répondu', async () => {
   await db.doc(`users/${HOST}`).update({ pushTokens: ['ExponentPushToken[x]'] });
+  await start();
   const ref = db.doc(`lives/${ROOM}/requests/${VIEW}`);
   const activity = async () => (await db.collection(`users/${HOST}/activity`).get()).size;
   const ask = async () => fire('stageRequest', { room: ROOM, uid: VIEW }, await ref.get());
@@ -710,4 +711,61 @@ test('demande de monter : l’hôte est prévenu, sauf s’il a invité la perso
   await ref.set({ pseudo: 'view' });
   await ask();
   assert.equal(await activity(), 1);
+});
+
+// ── demander à participer ──
+const asksOf = async (room = ROOM) => (await db.doc(`lives/${room}/control/state`).get()).data()?.asks;
+const askAt = (uid, ms) => db.doc(`lives/${ROOM}/requests/${uid}`).set({ pseudo: uid.slice(0, 4), createdAt: Timestamp.fromMillis(ms) });
+
+test('file d’attente : dans l’ordre d’arrivée, tenue par le serveur, et partir du live la quitte', async () => {
+  await start();
+  const t = Date.now();
+  await askAt(VIEW, t - 2000);
+  await askAt(GUEST, t - 5000);
+  await fire('asksChanged', { room: ROOM, uid: VIEW });
+  assert.deepEqual(await asksOf(), [GUEST, VIEW]);
+  await fire('viewerLeft', { room: ROOM, uid: GUEST });
+  assert.equal((await db.doc(`lives/${ROOM}/requests/${GUEST}`).get()).exists, false);
+  await fire('asksChanged', { room: ROOM, uid: GUEST });
+  assert.deepEqual(await asksOf(), [VIEW]);
+});
+
+test('demande sans objet : live terminé, déjà sur scène ou exclu, elle est retirée', async () => {
+  const ref = db.doc(`lives/${ROOM}/requests/${VIEW}`);
+  const ask = async () => {
+    await askAt(VIEW, Date.now());
+    await fire('stageRequest', { room: ROOM, uid: VIEW }, await ref.get());
+    return (await ref.get()).exists;
+  };
+  assert.equal(await ask(), false);
+  await start();
+  assert.equal(await ask(), true);
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: [VIEW, ''] });
+  assert.equal(await ask(), false);
+  await db.doc(`lives/${ROOM}`).set({ host: HOST, stage: ['', ''] });
+  await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
+  assert.equal(await ask(), false);
+});
+
+test('fin du live : les demandes sont effacées, la file aussi', async () => {
+  const { snap } = await start();
+  await askAt(VIEW, Date.now() - 1000);
+  await fire('asksChanged', { room: ROOM, uid: VIEW });
+  await end(snap);
+  assert.equal((await db.collection(`lives/${ROOM}/requests`).get()).size, 0);
+  // la dernière mise à jour de la file arrive après la fin : elle ne la recrée pas
+  await fire('asksChanged', { room: ROOM, uid: VIEW });
+  assert.equal(await asksOf(), undefined);
+});
+
+test('acceptée : la personne est prévenue, pas l’hôte ni celle qui s’est assise elle-même', async () => {
+  const inbox = async (uid) => (await db.collection(`users/${uid}/inbox`).get()).docs.map((d) => d.data());
+  const up = (room, stage, more = {}) => fire('liveStageChanged', { room }, { before: { data: () => ({ host: HOST, stage: ['', ''] }) }, after: { data: () => ({ host: HOST, names: { [HOST]: 'hote' }, stage, ...more }) } });
+  await up(ROOM, [VIEW, '']);
+  const [n] = await inbox(VIEW);
+  assert.equal(n.data.kind, 'accepted');
+  assert.match(n.title, /@hote/);
+  await up(`champions-${HOST}`, [GUEST, ''], { open: true });
+  await up(`champions-${HOST}`, [HOST, '']);
+  assert.deepEqual([(await inbox(GUEST)).length, (await inbox(HOST)).length], [0, 0]);
 });

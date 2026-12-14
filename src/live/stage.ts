@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -208,20 +209,29 @@ export function useStage(
     await deleteDoc(doc(db, 'lives', room, 'requests', me));
   };
 
-  /** L'hôte fait monter quelqu'un (à la place donnée, sinon à la première place libre) */
-  const accept = async (uid: string, pseudo: string, opt: { slot?: number; muted?: boolean } = {}) => {
+  /**
+   * L'hôte fait monter quelqu'un (à la place donnée, sinon à la première place libre). Les places sont relues sur le serveur au
+   * moment d'écrire : deux personnes n'ont jamais la même place. Faux : plus de place, ou demande retirée entre-temps.
+   * `instead` : à la place de ce joueur virtuel.
+   */
+  const accept = async (uid: string, pseudo: string, opt: { slot?: number; muted?: boolean; instead?: string } = {}) => {
     if (!room) return false;
-    const i = opt.slot !== undefined && stage[opt.slot] === '' ? opt.slot : stage.indexOf('');
-    if (i < 0) return false;
-    const next = [...stage];
-    next[i] = uid;
-    await updateDoc(ref(), {
-      stage: next,
-      [`names.${uid}`]: pseudo.slice(0, 40),
-      ...(opt.muted ? { muted: arrayUnion(uid) } : {}),
+    const ask = doc(db, 'lives', room, 'requests', uid);
+    const asking = requests.some((r) => r.uid === uid);
+    return runTransaction(db, async (tx) => {
+      const [now, mine] = [await tx.get(ref()), await tx.get(ask)];
+      const cur = ((now.data() as LiveDoc | undefined)?.stage ?? []) as string[];
+      if (cur.includes(uid)) return true;
+      if (asking && !mine.exists()) return false;
+      const bot = opt.instead ? cur.indexOf(opt.instead) : -1;
+      const i = bot >= 0 ? bot : opt.slot !== undefined && cur[opt.slot] === '' ? opt.slot : cur.indexOf('');
+      if (i < 0) return false;
+      const next = [...cur];
+      next[i] = uid;
+      tx.update(ref(), { stage: next, [`names.${uid}`]: pseudo.slice(0, 40), ...(opt.muted ? { muted: arrayUnion(uid) } : {}) });
+      if (mine.exists()) tx.delete(ask);
+      return true;
     });
-    await deleteDoc(doc(db, 'lives', room, 'requests', uid)).catch(() => {});
-    return true;
   };
   const decline = async (uid: string) => {
     if (!room) return;

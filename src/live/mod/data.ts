@@ -10,8 +10,8 @@ const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/P
 const hostOf = (room: string) => room.slice(room.indexOf('-') + 1);
 
 export type Pin = { id: string; uid: string; pseudo: string; text: string };
-export type Control = { mods: ReadonlySet<string>; slow: number; pin: Pin | null };
-const NONE: Control = { mods: new Set(), slow: 0, pin: null };
+export type Control = { mods: ReadonlySet<string>; slow: number; pin: Pin | null; /** demandes pour monter en attente, dans l'ordre (uid) */ asks: string[] };
+const NONE: Control = { mods: new Set(), slow: 0, pin: null, asks: [] };
 
 // le mode lent, pour l'envoi d'un commentaire depuis n'importe quel format (voir onair.ts)
 const slowIn = new Map<string, number>();
@@ -31,7 +31,7 @@ export function useControl(room: string | null): Control {
         const me = auth.currentUser?.uid ?? '';
         const slow = Number(d.slow) || 0;
         slowIn.set(room, me === hostOf(room) || mods.has(me) ? 0 : slow);
-        setState({ room, c: { mods, slow, pin: d.pin ? { id: String(d.pin.id), uid: String(d.pin.uid), pseudo: String(d.pin.pseudo ?? ''), text: String(d.pin.text ?? '') } : null } });
+        setState({ room, c: { mods, slow, asks: Array.isArray(d.asks) ? (d.asks as string[]) : [], pin: d.pin ? { id: String(d.pin.id), uid: String(d.pin.uid), pseudo: String(d.pin.pseudo ?? ''), text: String(d.pin.text ?? '') } : null } });
       },
       () => {},
     );

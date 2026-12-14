@@ -40,7 +40,7 @@ import {
 } from './guestAsk';
 import { useHostCalls, useMyCall } from './calls';
 import { useEssai } from './essai/mode';
-import { Watchers } from './inviteUp';
+import { AskRow, Watchers } from './inviteUp';
 import { CallSheet } from './CallSheet';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
@@ -524,14 +524,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mutedByHost]);
 
-  const askRise = () => {
-    if (asked) {
-      run(stage.cancelRequest());
-      return toast.show(audio ? 'Main baissée' : 'Demande annulée');
-    }
-    run(stage.request(pseudo));
-    toast.show(audio ? 'Main levée : l’hôte peut te donner la parole' : 'Demande envoyée : l’hôte doit accepter');
-  };
   const leaveStage = () => {
     if (handUp) run(stage.raiseHand(false));
     run(stage.leave());
@@ -582,12 +574,12 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           : null;
 
   /** une place vide touchée : l'hôte invite (ou voit les demandes), un spectateur demande à monter */
-  const touchEmpty = (first: boolean) => {
+  const touchEmpty = () => {
     tap();
     if (role === 'guest') return;
-    if (isHost) return stage.requests.length ? setSheet('guests') : openInvite();
-    if ((asked && first) || (!asked && stage.canRequest)) return askRise();
-    toast.show(asked ? 'Ta demande est déjà envoyée' : 'L’hôte n’accepte pas de demande pour le moment');
+    // l'hôte : qui demande, qui regarde, ses amis ; un spectateur : le panneau pour demander
+    if (isHost) return setSheet('guests');
+    dock.openAsk();
   };
   const duoSide = (p: Person, cam: DuoSide['cam']): DuoSide => ({
     uid: p.uid,
@@ -651,7 +643,19 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     onClose,
     onEnd,
     extra: extras,
-    ask: role === 'viewer' && stage.canRequest && !duo ? { label: audio ? 'Demander la parole' : 'Demander à monter', asked, cancels: true, onPress: askRise } : null,
+    ask:
+      role === 'viewer' && !duo
+        ? {
+            title: audio ? 'Demander à prendre la parole' : 'Demander à rejoindre en tant qu’invité(e)',
+            cta: audio ? 'Demander à monter' : 'Envoyer une demande',
+            free,
+            when: audio ? 'L’hôte te donnera la parole.' : 'Tu montes dès que l’hôte t’accepte.',
+            asked,
+            closed: stage.canRequest ? null : 'L’hôte n’accepte pas de demande pour le moment.',
+            send: () => stage.request(pseudo),
+            cancel: stage.cancelRequest,
+          }
+        : null,
     // à droite du champ (maquette) : le micro, les invités, puis la rose, les cadeaux, le partage et les trois points
     tools: (
       <>
@@ -665,14 +669,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           />
         )}
         {role === 'host' && <BarButton icon="people-outline" label="Invités" badge={audio ? raised.length : stage.requests.length} onPress={() => setSheet('guests')} />}
-        {role === 'viewer' && stage.canRequest && !duo && (
-          <BarButton
-            icon={audio ? (asked ? 'hand-left' : 'hand-left-outline') : asked ? 'time-outline' : 'person-add-outline'}
-            label={audio ? (asked ? 'Baisser la main' : 'Lever la main pour parler') : asked ? 'Annuler ma demande' : 'Demander à monter'}
-            on={asked}
-            onPress={askRise}
-          />
-        )}
         {role === 'guest' && !audio && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
         {role === 'guest' && audio && (
           <BarButton icon={handUp ? 'hand-left' : 'hand-left-outline'} label={handUp ? 'Baisser la main' : 'Lever la main'} on={handUp} onPress={() => run(stage.raiseHand(!handUp))} />
@@ -883,7 +879,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
               <Pressable
                 key={`vide-${i}`}
                 disabled={role === 'guest'}
-                onPress={() => touchEmpty(i === 0)}
+                onPress={touchEmpty}
                 style={[styles.tile, styles.inviteTile, cells ? cells[1 + others.length + i] : { width: tileW, height: tileH }]}
                 accessibilityRole="button"
                 accessibilityLabel={isHost ? 'Case vide : inviter quelqu’un' : waiting ? 'Demande envoyée, toucher pour annuler' : 'Case vide : demander à monter'}
@@ -983,21 +979,17 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
         )}
         <ScrollView style={{ maxHeight: H * (audio ? 0.5 : 0.36) }}>
           {stage.requests.map((r) => (
-            <View key={r.uid} style={L.rowCard}>
-              <Avatar uid={r.uid} name={r.pseudo || 'Invité'} size={38} />
-              <View style={{ flex: 1 }}>
-                <Text style={L.name}>{r.pseudo || 'Invité'}</Text>
-                <Text style={L.sub}>{audio ? 'lève la main pour parler' : 'veut monter'}</Text>
-              </View>
-              <Pressable onPress={() => (tap(), run(stage.decline(r.uid)))} style={[L.smallBtn, styles.refuse]}>
-                <Text style={L.smallDimText}>Refuser</Text>
-              </Pressable>
-              <Pressable onPress={() => (tap(), promote(r.uid, r.pseudo || 'Invité'))}>
-                <LinearGradient colors={goldGradient} style={L.smallBtn}>
-                  <Text style={L.smallGoldText}>{audio ? 'Donner la parole' : 'Accepter'}</Text>
-                </LinearGradient>
-              </Pressable>
-            </View>
+            <AskRow
+              key={r.uid}
+              uid={r.uid}
+              name={r.pseudo || 'Invité'}
+              at={r.at}
+              what={audio ? 'veut prendre la parole' : 'veut monter'}
+              yes={audio ? 'Donner la parole' : 'Accepter'}
+              off={!free}
+              onAccept={() => promote(r.uid, r.pseudo || 'Invité')}
+              onDecline={() => run(stage.decline(r.uid))}
+            />
           ))}
           {guests.map((g) => (
             <View key={g.uid} style={L.rowCard}>

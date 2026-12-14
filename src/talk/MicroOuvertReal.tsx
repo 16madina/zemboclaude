@@ -187,10 +187,6 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
     run(stage.lowerHand(uid));
     toast.show(`${name} est redescendu·e`);
   };
-  const askRise = () => {
-    run(stage.request(pseudo));
-    toast.show("Demande envoyée ⏳ En attente de l'hôte");
-  };
   const promote = (uid: string, name: string) => {
     if (!freeSlots) return toast.show("Scène pleine — libère une place d'abord");
     // les invités arrivent micro coupé : ils lèvent la main pour parler
@@ -227,31 +223,20 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
     ask:
       role === 'viewer'
         ? {
-            label: 'Demander à monter',
+            title: 'Demander à monter au Micro Ouvert',
+            cta: 'Demander à monter',
+            free: freeSlots,
+            when: 'Tu montes dès que l’hôte t’accepte.',
             asked: riseAsked,
-            cancels: true,
-            onPress: () => {
-              if (!riseAsked) return askRise();
-              run(stage.cancelRequest());
-              toast.show('Demande annulée');
-            },
+            closed: stage.canRequest ? null : 'L’hôte n’accepte pas de demande pour le moment.',
+            send: () => stage.request(pseudo),
+            cancel: stage.cancelRequest,
           }
         : null,
     // l'hôte voit qui veut monter ; un spectateur demande à monter
     tools:
       role === 'host' ? (
         <BarButton icon="people-outline" label="Demandes et invitations" badge={stage.requests.length} onPress={() => setSheet('rise')} />
-      ) : role === 'viewer' ? (
-        <BarButton
-          icon={riseAsked ? 'time-outline' : 'person-add-outline'}
-          label={riseAsked ? 'Annuler ma demande' : 'Demander à monter'}
-          on={riseAsked}
-          onPress={() => {
-            if (!riseAsked) return askRise();
-            run(stage.cancelRequest());
-            toast.show('Demande annulée');
-          }}
-        />
       ) : null,
   });
 
@@ -345,7 +330,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
                 key={g.slot}
                 onPress={() => {
                   tap();
-                  if (role === 'viewer' && !riseAsked) askRise();
+                  if (role === 'viewer') dock.openAsk();
                   else if (role === 'host') setSheet('rise');
                 }}
                 style={[styles.tile, styles.tileEmpty, { width: tileW }]}
@@ -562,7 +547,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
         onClose={close}
         room={room}
         free={freeSlots}
-        asks={stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité' }))}
+        asks={stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', at: r.at }))}
         seated={stage.stage.filter(Boolean)}
         up={up}
         onAccept={promote}

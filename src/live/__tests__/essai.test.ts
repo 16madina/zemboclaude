@@ -181,3 +181,13 @@ test('spectateur : si je ne demande rien, l’hôte m’invite une fois', () => 
   go(60);
   assert.equal(mem.read(`lives/${room}/calls/moi`), undefined);
 });
+
+test('la file d’attente suit les demandes, dans l’ordre', () => {
+  const { mem, go, room } = watching('table');
+  go(3);
+  mem.set(`lives/${room}/requests/moi`, { pseudo: 'Madina', createdAt: new Mark('time') });
+  const asks = () => mem.read(`lives/${room}/control/state`)?.asks;
+  assert.deepEqual(asks(), ['moi']);
+  mem.remove(`lives/${room}/requests/moi`);
+  assert.deepEqual(asks(), []);
+});

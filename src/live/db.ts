@@ -74,3 +74,18 @@ export const serverTimestamp = mark('time', fs.serverTimestamp) as typeof fs.ser
 export const increment = mark('inc', fs.increment) as typeof fs.increment;
 export const arrayUnion = mark('union', fs.arrayUnion) as typeof fs.arrayUnion;
 export const arrayRemove = mark('remove', fs.arrayRemove) as typeof fs.arrayRemove;
+
+/** Lire puis écrire d'un bloc : si quelqu'un a changé ces documents entre-temps, tout est relu et recommencé */
+export const runTransaction = (async (base: any, work: (tx: any) => Promise<unknown>) => {
+  if (!essaiOn() || !essai.room()) return fs.runTransaction(base, work as any);
+  const writes: (() => void)[] = [];
+  const tx = {
+    get: async (r: MemRef) => mem.snap(r.path),
+    update: (r: MemRef, d: Data) => void writes.push(() => mem.update(r.path, d)),
+    set: (r: MemRef, d: Data) => void writes.push(() => mem.set(r.path, d)),
+    delete: (r: MemRef) => void writes.push(() => mem.remove(r.path)),
+  };
+  const out = await work(tx);
+  writes.forEach((f) => f());
+  return out;
+}) as typeof fs.runTransaction;
