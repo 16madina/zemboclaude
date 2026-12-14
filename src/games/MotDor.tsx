@@ -1691,7 +1691,10 @@ function Game({
           <Text style={styles.trainBarText}>🎯 Entraînement contre l’ordinateur · niveau {LEVEL_LABEL[level]}</Text>
         </View>
       ) : (
-        <KeyboardAvoidingView behavior="position">{dock.bar}</KeyboardAvoidingView>
+        // au-dessus du voile des cartes (salle d'attente, résultats) : on peut toujours commenter, offrir, demander à jouer
+        <KeyboardAvoidingView behavior="position" style={phase !== 'lobby' && { zIndex: 40 }}>
+          {dock.bar}
+        </KeyboardAvoidingView>
       )}
 
       {floaters.layer}
@@ -2162,7 +2165,7 @@ function Progress({ levelIdx, started }: { levelIdx: number; started: boolean })
 function Cover({ top, children }: { top: number; children: React.ReactNode }) {
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(5,4,20,0.72)', zIndex: 30 }]}>
-      <ScrollView contentContainerStyle={{ paddingTop: top, paddingHorizontal: 16, paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ paddingTop: top, paddingHorizontal: 16, paddingBottom: 110 }}>
         <FadeIn style={styles.card}>{children}</FadeIn>
       </ScrollView>
     </View>

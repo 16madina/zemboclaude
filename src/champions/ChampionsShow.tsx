@@ -1581,7 +1581,7 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   emptyText: { color: 'rgba(243,210,122,0.7)', fontSize: 11, fontWeight: '800' },
-  emptySub: { color: 'rgba(255,255,255,0.55)', fontSize: 9.5, fontWeight: '700', marginTop: 1 },
+  emptySub: { color: 'rgba(255,255,255,0.55)', fontSize: 9.5, fontWeight: '700', marginTop: 1, textAlign: 'center' },
   chatHidden: { color: 'rgba(255,255,255,0.6)', fontSize: 12.5, fontWeight: '800', fontStyle: 'italic' },
   chatClosed: { flex: 1, color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
   caption: { position: 'absolute', left: 12, zIndex: 31 },
