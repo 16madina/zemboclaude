@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -26,6 +26,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useStage } from '../live/stage';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
+import { JoinSheet } from './JoinSheet';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -336,7 +337,6 @@ function Game({
   const [queueOpen, setQueueOpen] = useState(false);
   // rejoindre une place libre : d'abord la caméra (aperçu), puis on s'assoit
   const [joinOpen, setJoinOpen] = useState(false);
-  const [camOk, setCamOk] = useState<'ask' | 'ok' | 'denied'>('ask');
   const chatY = useRef(600);
   const [chatH, setChatH] = useState(160);
   const [answersTop, setAnswersTop] = useState(480); // l'appel « Prépare-toi » se pose sur les réponses, pas sur le chat // hauteur du chat : autant de messages que la place le permet
@@ -474,6 +474,8 @@ function Game({
   /** je peux demander à jouer : il y a des places ouvertes, ou une place m'est réservée */
   const canAsk = true;
   const iAmAccepted = accepted.some((u) => toUid(u) === myUid);
+  /** une place m'attend tout de suite : la mienne, ou une place ouverte dans la salle d'attente */
+  const seatNow = phase === 'lobby' && (reservedForMe || (autoSeat && openFree > 0));
 
   // ── caméras et micros (LiveKit) : ta caméra est diffusée quand tu es sur scène,
   // les micros se coupent pendant le chrono pour ne pas gâcher les réponses cachées ──
@@ -1036,7 +1038,7 @@ function Game({
         setAccepted((a) => (a.includes(r.uid) ? a : [...a, r.uid]));
         if (phase !== 'lobby') toast.show(`💛 ${r.pseudo || 'Ton ami'} est arrivé : il monte à la prochaine manche`);
       } else if (phase !== 'lobby' || !autoSeat)
-        toast.show(autoSeat ? `🙋 ${r.pseudo || 'Quelqu’un'} s’inscrit : il montera à son tour` : `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer · touche 🙋 pour choisir`);
+        toast.show(autoSeat ? `🙋 ${r.pseudo || 'Quelqu’un'} s’inscrit : il montera à son tour` : `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer · touche les petits bonshommes en bas pour choisir`);
     }
     setQueue((q) => {
       const ids = new Set(allowed.map((r) => r.uid));
@@ -1471,7 +1473,7 @@ function Game({
         // entre amis : il reste à l'écran avec une croix, et rejoue à la manche suivante
         setBenched((b) => [...b.filter((p) => p.id !== out.id), out]);
         if (out.me) toast.show('Tu es éliminé de cette manche ❌ Tu rejoues à la suivante !');
-      } else if (out.me) toast.show('Tu descends de la scène… Touche 🙋 pour redemander à monter.');
+      } else if (out.me) toast.show('Tu descends de la scène… Tu peux redemander à monter avec le petit bonhomme en bas.');
       // les points continuent jusqu'à la finale (ils repartent de zéro seulement à la manche suivante)
       setStage((ps) => ps.filter((p) => p.id !== out.id));
       setStageIdx((s) => s + 1);
@@ -1605,8 +1607,11 @@ function Game({
         st.cancelRequest().catch(() => {});
         return toast.show('Tu as quitté la file');
       }
-      st.request(profile?.pseudo ?? 'Invité').catch(() => {});
-      return toast.show(reservedForMe ? 'C’est noté 💛 Tu montes à la prochaine place' : 'Demande envoyée 🙋 L’hôte choisit qui monte');
+      st.request(profile?.pseudo ?? 'Invité').then(
+        () => toast.show(reservedForMe ? 'C’est noté 💛 Tu montes à la prochaine place' : autoSeat ? 'Demande envoyée 🙋 Tu montes à ton tour' : 'Demande envoyée 🙋 L’hôte choisit qui monte'),
+        () => toast.show('Ta demande n’est pas partie. Réessaie dans un instant.'),
+      );
+      return;
     }
     if (meQueued) {
       setQueue((q) => q.filter((p) => !p.me));
@@ -1614,6 +1619,14 @@ function Game({
     }
     setQueue((q) => [...q, fresh(ME)]);
     toast.show(`Demande envoyée : tu es n°${queue.length + 1} dans la file 🙋`);
+  };
+
+  /** Le bouton « Demander à jouer » : je me vois d'abord ; si ma demande est déjà partie, j'ouvre la file (ma place, quitter) */
+  const asked = meQueued || st.role === 'requested';
+  const askToPlay = () => {
+    tap();
+    if (asked) setQueueOpen(true);
+    else setJoinOpen(true);
   };
 
   // ── saisie ──
@@ -1693,7 +1706,11 @@ function Game({
     },
     tools: (
       <>
-        <BarButton icon={group ? 'stats-chart-outline' : 'people-outline'} label={group ? 'Classement des tables' : 'Liste d’attente'} badge={group ? 0 : queue.length} onPress={() => setQueueOpen(true)} />
+        {follower && !meOnStage && !group ? (
+          <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Ma demande' : 'Demander à jouer'} on={asked} onPress={askToPlay} />
+        ) : (
+          <BarButton icon={group ? 'stats-chart-outline' : 'people-outline'} label={group ? 'Classement des tables' : 'Liste d’attente'} badge={group ? 0 : queue.length} onPress={() => setQueueOpen(true)} />
+        )}
         <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
       </>
     ),
@@ -2036,7 +2053,9 @@ function Game({
                   {meBenched
                     ? 'Tu es éliminé de cette manche ❌ Tu rejoues à la suivante.'
                     : canAsk
-                      ? 'Tu regardes. Touche 🙋 en bas pour demander à monter sur scène.'
+                      ? asked
+                        ? 'Ta demande est envoyée ✓ Tu montes quand une place se libère.'
+                        : 'Tu regardes. Touche le petit bonhomme + en bas pour demander à jouer.'
                       : 'Partie entre amis : regarde et commente !'}
                 </Text>
               )}
@@ -2464,8 +2483,8 @@ function Game({
             {!follower
               ? stage.length < size
                 ? format === 'tournoi' || duo
-                  ? 'Les inscrits s’assoient dans l’ordre. Il manque des joueurs ? Ajoute des joueurs IA dans 🙋 Demandes. Il faut au moins 2 joueurs.'
-                  : 'Tes amis invités s’assoient. Pour les autres, c’est toi qui choisis dans 🙋 Demandes (joueurs IA compris).'
+                  ? 'Les inscrits s’assoient dans l’ordre. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes. Il faut au moins 2 joueurs.'
+                  : 'Tes amis invités s’assoient. Pour les autres, c’est toi qui choisis dans les demandes (joueurs IA compris).'
                 : 'Tout le monde est là, ça commence !'
               : meOnStage
                 ? 'Tu es sur scène 🎤 La partie commence quand l’hôte est prêt.'
@@ -2475,7 +2494,9 @@ function Game({
                     ? 'Touche une place libre pour demander à jouer : l’hôte choisit qui monte.'
                     : openFree > 0
                       ? 'Touche une place libre pour jouer.'
-                      : 'Toutes les places sont prises. Regarde et commente !'}
+                      : asked
+                        ? 'Ta demande est envoyée ✓ Tu montes dès qu’une place se libère.'
+                        : 'Toutes les places sont prises. Touche le petit bonhomme + en bas pour t’inscrire.'}
           </Text>
           {!follower && stage.length < size && (
             <Pressable
@@ -2569,71 +2590,15 @@ function Game({
         </ScrollView>
       </Sheet>
 
-      <Sheet
+      <JoinSheet
         open={joinOpen}
+        seat={seatNow}
         onClose={() => setJoinOpen(false)}
-        title="Rejoindre la partie"
-        subtitle="Tu joues en direct : ta caméra est visible par tout le live pendant la partie."
-      >
-        <View style={styles.joinPreview}>
-          {camOk === 'ok' && mediaAvailable ? (
-            <CameraPreview active={joinOpen} style={StyleSheet.absoluteFill} />
-          ) : (
-            <View style={styles.joinPreviewOff}>
-              <Ionicons name={camOk === 'denied' ? 'videocam-off' : 'videocam'} size={34} color={GOLD} />
-              <Text style={styles.joinPreviewText}>
-                {camOk === 'denied'
-                  ? 'Zembo n’a pas accès à ta caméra. Autorise-la dans les réglages du téléphone pour jouer.'
-                  : !mediaAvailable
-                    ? 'La caméra marche dans l’app installée depuis l’App Store ou Google Play.'
-                    : 'Active ta caméra pour te voir avant de monter.'}
-              </Text>
-            </View>
-          )}
-        </View>
-        {camOk === 'ok' ? (
-          <Pressable
-            onPress={() => {
-              setJoinOpen(false);
-              requestStage();
-            }}
-            style={{ marginTop: 14 }}
-          >
-            <LinearGradient colors={goldGradient} style={styles.replay}>
-              <Text style={styles.replayText}>🎮 Je prends la place</Text>
-            </LinearGradient>
-          </Pressable>
-        ) : camOk === 'denied' ? (
-          <Pressable onPress={() => void Linking.openSettings()} style={{ marginTop: 14 }}>
-            <LinearGradient colors={goldGradient} style={styles.replay}>
-              <Text style={styles.replayText}>Ouvrir les réglages</Text>
-            </LinearGradient>
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={async () => {
-              tap();
-              try {
-                // eslint-disable-next-line @typescript-eslint/no-require-imports -- chargé seulement au moment de jouer
-                const { Camera } = require('expo-camera') as typeof import('expo-camera');
-                const c = await Camera.requestCameraPermissionsAsync();
-                const m = await Camera.requestMicrophonePermissionsAsync();
-                setCamOk(c.granted && m.granted ? 'ok' : 'denied');
-              } catch {
-                setCamOk('denied');
-              }
-            }}
-            style={{ marginTop: 14 }}
-          >
-            <LinearGradient colors={goldGradient} style={styles.replay}>
-              <Text style={styles.replayText}>📷 Activer ma caméra</Text>
-            </LinearGradient>
-          </Pressable>
-        )}
-        <Pressable onPress={() => setJoinOpen(false)} style={{ alignSelf: 'center', marginTop: 10, padding: 6 }}>
-          <Text style={styles.quitText}>Annuler</Text>
-        </Pressable>
-      </Sheet>
+        onJoin={() => {
+          setJoinOpen(false);
+          requestStage();
+        }}
+      />
       <Sheet
         open={queueOpen && !group}
         onClose={() => setQueueOpen(false)}
@@ -2740,8 +2705,9 @@ function Game({
         {!realHost && (
           <Pressable
             onPress={() => {
-              requestStage();
               setQueueOpen(false);
+              if (follower && !asked) setTimeout(() => setJoinOpen(true), 250);
+              else requestStage();
             }}
             disabled={meOnStage}
           >
@@ -4229,9 +4195,6 @@ const styles = StyleSheet.create({
   upTitle: { color: GREEN, fontSize: 13.5, fontWeight: '900' },
   upAv: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: GREEN },
   upName: { color: '#fff', fontSize: 12.5, fontWeight: '800', marginTop: 4 },
-  joinPreview: { height: 230, borderRadius: 18, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.35)' },
-  joinPreviewOff: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 10 },
-  joinPreviewText: { color: 'rgba(255,255,255,0.85)', fontSize: 13, textAlign: 'center', lineHeight: 18 },
   camFree: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
   camFreePlus: { color: GOLD, fontSize: 34, fontWeight: '700', lineHeight: 38 },
   camFreeText: { color: '#fff', fontSize: 13, fontWeight: '900', marginTop: 2 },

@@ -37,6 +37,7 @@ import { useStage } from '../live/stage';
 import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop } from './LettresDor';
+import { JoinSheet } from './JoinSheet';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -176,6 +177,8 @@ type MotSnap = {
   /** Duo, Entre amis ou Tournoi (pour reprendre la partie après une coupure) */
   mode?: Mode;
   level?: Level;
+  /** l'hôte a fermé les demandes */
+  closed?: boolean;
 };
 
 /** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
@@ -343,6 +346,7 @@ function Game({
   // vrai live : pas de faux spectateurs dans la liste d'attente
   const [queue, setQueue] = useState<QItem[]>(() => (realHost || follower ? [] : QUEUE0.map((n) => ({ p: viewer(n, qSeq.current++), status: 'waiting' as const }))));
   const [requestsOpen, setRequestsOpen] = useState(true);
+  const [joinOpen, setJoinOpen] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [joined, setJoined] = useState<number | null>(null); // fenêtre « tu es à la Xe place »
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -832,23 +836,45 @@ function Game({
     if (item) toast.show(`${nameOf(item.p)} ${why}`);
   };
   const meQueued = queue.find((x) => x.p.me);
+  const asked = !!meQueued || st.role === 'requested';
+  /** une place m'attend tout de suite : la mienne, ou une place ouverte dans la salle d'attente */
+  const seatNow = phase === 'room' && (reservedForMe || (autoSeat && openFree > 0));
   const askToPlay = () => {
     tap();
     if (meOnStage) return toast.show('Tu es déjà sur scène 🎤');
-    if (meQueued) return;
     if (follower) {
       if (!canAsk) return toast.show('Les places sont réservées aux amis de l’hôte. Regarde et commente !');
-      if (st.role === 'requested') return toast.show('Ta demande est déjà envoyée ✓');
-      // je demande à l'hôte : il me fera monter à la prochaine partie
-      st.request(profile?.pseudo ?? 'Invité').catch(() => {});
+      // demande déjà partie : j'ouvre la liste (ma position, quitter)
+      if (asked) return setDrawer(true);
+      if (!requestsOpen && !reservedForMe) return toast.show('L’hôte a fermé les demandes pour le moment');
+      // je me vois d'abord, puis j'envoie ma demande
+      const wait = drawer ? 250 : 0;
       setDrawer(false);
-      return toast.show(
-        phase === 'room' ? 'C’est noté ✓ Tu t’assois dans un instant' : reservedForMe ? 'C’est noté 💛 Tu montes à la prochaine partie' : 'Demande envoyée ✓ L’hôte choisit qui monte',
-      );
+      setTimeout(() => setJoinOpen(true), wait);
+      return;
     }
+    if (meQueued) return;
     setQueue((q) => [...q, { p: ME, status: 'waiting' }]);
     setDrawer(false);
     setJoined(queue.length + 1);
+  };
+
+  /** Spectateur : ma demande part à l'hôte, qui me fera monter */
+  const sendRequest = () => {
+    setJoinOpen(false);
+    st.request(profile?.pseudo ?? 'Invité').then(
+      () =>
+        toast.show(
+          seatNow
+            ? 'C’est noté ✓ Tu t’assois dans un instant'
+            : reservedForMe
+              ? 'C’est noté 💛 Tu montes à la prochaine partie'
+              : autoSeat
+                ? 'Demande envoyée ✓ Tu montes à ton tour'
+                : 'Demande envoyée ✓ L’hôte choisit qui monte',
+        ),
+      () => toast.show('Ta demande n’est pas partie. Réessaie dans un instant.'),
+    );
   };
 
   /** Vrai live : qui monte à côté du champion (jamais un spectateur sans l'accord de l'hôte) */
@@ -1107,10 +1133,11 @@ function Game({
       plan: seatPlan,
       mode,
       level,
+      closed: !requestsOpen,
     };
     publishGame(liveRoom, state).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan, mode, level, awayKey]);
+  }, [liveRoom, phase, stage, out, levelIdx, retry, tiebreak, order, turnPos, results, totals, rows, typed, revealRow, knownHere, turnEnd, summary, champion, streaks, queue, seatPlan, mode, level, awayKey, requestsOpen]);
 
   // ── hôte : la saisie et les propositions du vrai joueur dont c'est le tour ──
   useMoves(liveRoom, (m) => {
@@ -1138,6 +1165,8 @@ function Game({
       for (const r of allowed) {
         if (next.some((x) => x.p.id === r.uid) || stage.some((p) => p.id === r.uid)) continue;
         const friend = reservedUids.includes(r.uid);
+        // demandes fermées : seuls les amis invités entrent
+        if (!requestsOpen && !friend) continue;
         next = [...next, { p: { id: r.uid, name: r.pseudo || 'Invité', photo: '', real: true, skill: 0 }, status: friend ? 'accepted' : 'waiting' }];
         chat.push(r.pseudo || 'Invité', friend ? '💛 est arrivé' : '🙋 demande à jouer');
         if (phaseRef.current !== 'room') toast.show(friend ? `💛 ${r.pseudo || 'Ton ami'} est arrivé : il monte à la prochaine partie` : `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer`);
@@ -1145,7 +1174,7 @@ function Game({
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRoom, st.requests]);
+  }, [liveRoom, st.requests, requestsOpen]);
 
   // ── reprise après une coupure : l'hôte retrouve sa partie (mêmes joueurs, mêmes scores) ;
   // le niveau en cours recommence avec de nouveaux mots ──
@@ -1253,6 +1282,7 @@ function Game({
     setChampion(snap.champion ? lo(snap.champion) : null);
     setStreaks(mapKeys(snap.streaks, lo));
     setSeatPlan(snap.plan ?? []);
+    setRequestsOpen(!snap.closed);
     setQueue(
       (snap.queue ?? []).map((x) => ({
         p: { id: lo(x.id), name: x.name, photo: x.photo ?? faceOf(x.name, 300), real: x.real, me: x.id === myUid, skill: 0 },
@@ -1363,7 +1393,11 @@ function Game({
     },
     tools: (
       <>
-        <BarButton icon="people-outline" label="Liste d’attente" onPress={() => setDrawer(true)} />
+        {follower && !meOnStage ? (
+          <BarButton icon={asked ? 'time-outline' : 'person-add-outline'} label={asked ? 'Ma demande' : 'Demander à jouer'} on={asked} onPress={askToPlay} />
+        ) : (
+          <BarButton icon="people-outline" label="Liste d’attente" badge={realHost ? queue.filter((x) => x.status === 'waiting').length : 0} onPress={() => setDrawer(true)} />
+        )}
         <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
       </>
     ),
@@ -1760,7 +1794,7 @@ function Game({
                 <Text style={{ color: GOLD, fontSize: 22, fontWeight: '800' }}>+</Text>
               </View>
               <Text style={[styles.resName, { flex: 1 }]}>Place libre</Text>
-              <Text style={styles.resTotal}>{follower && !meOnStage ? (st.role === 'requested' ? 'Tu t’assois…' : 'Jouer') : ''}</Text>
+              <Text style={styles.resTotal}>{follower && !meOnStage ? (asked ? (autoSeat ? 'Tu t’assois…' : 'Demande envoyée') : autoSeat ? 'Jouer' : 'Demander') : ''}</Text>
             </Pressable>
           ))}
           <Text style={[styles.formHint, { marginTop: 6 }]}>
@@ -1776,7 +1810,9 @@ function Game({
                     ? 'Touche une place libre pour demander à jouer : l’hôte choisit qui monte.'
                     : openFree > 0
                       ? 'Touche une place libre pour jouer.'
-                      : 'Toutes les places sont prises. Regarde et commente !'}
+                      : asked
+                        ? 'Ta demande est envoyée ✓ Tu montes dès qu’une place se libère.'
+                        : 'Toutes les places sont prises. Touche le petit bonhomme + en bas pour t’inscrire.'}
           </Text>
           {follower && meOnStage && (
             <Pressable onPress={quitGame} style={{ alignSelf: 'center', marginTop: 4, padding: 6 }}>
@@ -1852,6 +1888,7 @@ function Game({
         onRemove={(id) => removeFromQueue(id, 'a été retiré de la liste')}
         onRefuse={(id) => removeFromQueue(id, ': demande refusée')}
         onAsk={askToPlay}
+        asked={asked}
         viewer={follower}
         auto={mode === 'live'}
         ia={realHost ? IA_POOL.filter((b) => !stage.some((x) => x.id === b.id) && !queue.some((x) => x.p.id === b.id)) : []}
@@ -1866,6 +1903,8 @@ function Game({
         }}
       />
 
+
+      <JoinSheet open={joinOpen} seat={seatNow} onClose={() => setJoinOpen(false)} onJoin={sendRequest} />
 
       <Sheet open={rulesOpen} onClose={() => setRulesOpen(false)} title="Règles de Mot d’Or" subtitle="Trouve ton mot en 6 essais">
         <Text style={styles.rules}>
@@ -2503,6 +2542,7 @@ function QueueDrawer({
   onRemove,
   onRefuse,
   onAsk,
+  asked,
   onLeave,
   viewer,
   auto,
@@ -2531,6 +2571,8 @@ function QueueDrawer({
   onRemove: (id: string) => void;
   onRefuse: (id: string) => void;
   onAsk: () => void;
+  /** ma demande est partie (même si elle n'est pas encore dans la liste) */
+  asked: boolean;
   onLeave: () => void;
 }) {
   const { width } = useWindowDimensions();
@@ -2661,9 +2703,9 @@ function QueueDrawer({
         <View style={{ paddingHorizontal: 16 }}>
           {meOnStage ? (
             <Text style={styles.drawerMe}>🎤 Tu es sur scène</Text>
-          ) : mine >= 0 ? (
+          ) : mine >= 0 || asked ? (
             <>
-              <Text style={[styles.drawerMe, { color: GREEN }]}>✓ Tu es dans la liste — Position {mine + 1}</Text>
+              <Text style={[styles.drawerMe, { color: GREEN }]}>{mine >= 0 ? `✓ Tu es dans la liste — Position ${mine + 1}` : '✓ Ta demande est envoyée'}</Text>
               <Pressable onPress={onLeave} style={{ alignSelf: 'center', padding: 6 }}>
                 <Text style={styles.quit}>Quitter la liste</Text>
               </Pressable>

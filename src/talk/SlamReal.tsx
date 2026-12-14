@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,7 +25,7 @@ import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
-import { useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
 import type { LiveOver } from '../live/LiveReport';
 import { LiveChat } from './LiveKit';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
@@ -198,6 +198,8 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
   const say = (t: string, reply?: LiveReply) => {
     if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => showToast('Message non envoyé'));
   };
+  /** ma demande est partie, ou j'ai déjà ma place dans la file */
+  const waiting = stage.role === 'requested' || stage.queue.some((q) => q.uid === me);
   const dock = useLiveDock({
     room,
     isHost,
@@ -211,6 +213,9 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
     onClose,
     onEnd,
     inviteText: 'à ton Mic d’Or Thérapie',
+    tools: !isHost && !imOnStage && (
+      <BarButton icon={waiting ? 'time-outline' : 'person-add-outline'} label={waiting ? 'Ma demande' : 'Demander le mic'} on={waiting} onPress={() => askMic()} />
+    ),
   });
 
   // ── lancers (œuf, âne, couronne…) sur la personne au mic ou l'hôte, comme à la Table ──
@@ -299,10 +304,23 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
     setMusicOn(true);
     showToast('🎵 Nouvelle musique lancée');
   };
+  /** Demander le mic : mon passage (titre, musique, durée) part à l'hôte ; déjà demandé, je peux le retirer */
+  function askMic() {
+    tap();
+    if (imOnStage) return showToast('Tu es sur scène 🎤');
+    if (mine) return setFlow('confirm');
+    if (!requested) return setFlow('request');
+    Alert.alert('Demande en attente', 'L’hôte n’a pas encore répondu.', [
+      { text: 'Attendre', style: 'cancel' },
+      { text: 'Retirer ma demande', style: 'destructive', onPress: () => run(stage.cancelRequest()) },
+    ]);
+  }
   const submitRequest = (r: SlamRequest) => {
     setFlow(null);
-    run(stage.request(pseudo, { title: r.title, mood: r.mood ?? 'aucune', sound: r.sound?.name ?? null, duration: r.duration ?? 3, lyrics: r.lyrics || null, kind: r.kind }));
-    showToast("Demande envoyée à l'hôte…");
+    stage.request(pseudo, { title: r.title, mood: r.mood ?? 'aucune', sound: r.sound?.name ?? null, duration: r.duration ?? 3, lyrics: r.lyrics || null, kind: r.kind }).then(
+      () => showToast("Demande envoyée à l'hôte…"),
+      () => showToast('Ta demande n’est pas partie. Réessaie dans un instant.'),
+    );
   };
   const startNow = (s: Slot) => {
     const q = byId(s);
@@ -570,12 +588,7 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
             icon="mic"
             accent
             label={imOnStage ? 'Sur scène' : mine ? `#${myPos} file` : requested ? 'En attente' : 'Le mic'}
-            onPress={() => {
-              if (imOnStage) showToast('Tu es sur scène 🎤');
-              else if (mine) setFlow('confirm');
-              else if (requested) showToast("Ta demande est en attente de l'hôte…");
-              else setFlow('request');
-            }}
+            onPress={askMic}
           />
         )}
         {(isHost || imOnStage) && (

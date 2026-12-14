@@ -29,6 +29,7 @@ import { useFriendList } from '../games/GameSetup';
 import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
 import { sendMove, useGameState } from '../games/gameSync';
+import { JoinSheet } from '../games/JoinSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -394,22 +395,23 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
       { text: 'Annuler', style: 'cancel' },
     ]);
   };
-  /** Monter sur scène : une place libre si l'hôte les a ouvertes (avant la partie), sinon une demande à l'hôte */
+  /** Monter sur scène : une place libre si l'hôte les a ouvertes (avant la partie), sinon une demande à l'hôte.
+   *  Dans les deux cas, je me vois d'abord : ma caméra s'allumera quand je monterai. */
+  const freeSeat = !m && st.open && st.stage.some((x) => !x) && st.canRequest;
+  const [join, setJoin] = useState<{ slot?: number } | null>(null);
   const joinStage = (slot?: number) => {
     if (isHost || onStageMe) return;
-    const free = !m && st.open && st.stage.some((x) => !x) && st.canRequest;
-    if (!free) return void (st.role === 'requested' ? st.cancelRequest() : st.request(pseudo)).catch(() => {});
-    Alert.alert('Monter sur scène ?', 'Tu joues la prochaine partie. Ta caméra et ton micro seront visibles par tout le live.', [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Monter',
-        onPress: () =>
-          void st
-            .sit(pseudo, slot)
-            .then((ok) => !ok && Alert.alert('Place prise', 'Quelqu’un a été plus rapide. Essaie une autre place libre.'))
-            .catch(() => Alert.alert('Impossible de monter', 'Réessaie dans un instant.')),
-      },
-    ]);
+    if (!freeSeat && st.role === 'requested') return void st.cancelRequest().catch(() => {});
+    setJoin({ slot });
+  };
+  const confirmJoin = () => {
+    const slot = join?.slot;
+    setJoin(null);
+    if (!freeSeat) return void st.request(pseudo).catch(() => Alert.alert('Demande non envoyée', 'Réessaie dans un instant.'));
+    void st
+      .sit(pseudo, slot)
+      .then((ok) => !ok && Alert.alert('Place prise', 'Quelqu’un a été plus rapide. Essaie une autre place libre.'))
+      .catch(() => Alert.alert('Impossible de monter', 'Réessaie dans un instant.'));
   };
   const [myAnswer, setMyAnswer] = useState('');
   const turnKey = m ? answerKey(m) : '';
@@ -1115,6 +1117,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         onThrow={(uid, kind) => throws.throwAt(uid, kind)}
       />
       {dock.layer}
+      <JoinSheet open={!!join} seat={freeSeat} onClose={() => setJoin(null)} onJoin={confirmJoin} />
       {isHost && (
         <Deck
           open={deck}
