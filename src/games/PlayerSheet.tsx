@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
   av: { width: 56, height: 56, borderRadius: 28, borderWidth: 2, borderColor: GOLD },
   stat: { color: '#fff', fontSize: 14, fontWeight: '800', marginVertical: 1 },
-  row: { flexDirection: 'row', gap: 10 },
+  row: { flexDirection: 'row', gap: 10, marginTop: 12 },
   action: {
     flex: 1,
     alignItems: 'center',
