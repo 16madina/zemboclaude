@@ -7,11 +7,13 @@ import { colors, goldGradient } from '../theme';
 import { CAPACITIES, DEFAULT_TITLE, type TableConfig } from './data';
 import { FriendMultiPicker } from '../games/GameSetup';
 import { Avatar } from '../lib/profiles';
+import { useEssai } from '../live/essai/mode';
 
 type Props = { visible: boolean; onClose: () => void; onStart: (c: TableConfig) => void };
 
 // Avant de lancer : titre du jour + nombre de places autour de la table
 export function TableSetupSheet({ visible, onClose, onStart }: Props) {
+  const essai = useEssai();
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState(DEFAULT_TITLE);
   const [capacity, setCapacity] = useState<TableConfig['capacity']>(6);
@@ -105,7 +107,7 @@ export function TableSetupSheet({ visible, onClose, onStart }: Props) {
           >
             <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
               <Ionicons name="radio" size={18} color={colors.bg} />
-              <Text style={styles.ctaText}>Lancer le live</Text>
+              <Text style={styles.ctaText}>{essai ? 'Commencer la répétition' : 'Lancer le live'}</Text>
             </LinearGradient>
           </Pressable>
         </View>

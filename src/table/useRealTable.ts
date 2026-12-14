@@ -245,11 +245,11 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     viewers: isHost ? hostAir.viewers : (onAirNow?.viewers ?? 0),
     occupied,
     freeSeats: seats.length - occupied,
-    accept: (id) => {
+    accept: (id, n) => {
       const r = stage.requests.find((x) => x.uid === id);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       // on s'assoit micro coupé : on lève la main, l'hôte donne la parole chacun son tour
-      stage.accept(id, r?.pseudo ?? 'Invité', { muted: true }).catch(() => {});
+      stage.accept(id, r?.pseudo ?? 'Invité', { muted: true, ...(n ? { slot: n - 2 } : {}) }).catch(() => {});
     },
     decline: (id) => {
       tick();

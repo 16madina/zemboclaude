@@ -10,6 +10,7 @@ import { filterText } from '../lib/moderation';
 import { EMPTY_PASSAGE, PassageFields, musicOf, passageReady, tap, type Passage } from './SlamSheets';
 import { kindOf, moodOf } from './slamData';
 import type { TalkFormat } from './TalkShowPicker';
+import { useEssai } from '../live/essai/mode';
 
 // Avant de lancer un Talk Show (repris de zembolounge : TalkShowConfig + TalkShowPreview)
 // 1/2 « Configurer ton live » : titre, description, qui peut commenter, règles
@@ -53,6 +54,7 @@ export function TalkSetup({ format, onClose, onStart }: { format: TalkFormat | n
 }
 
 function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () => void; onStart: (f: TalkFormat, c: TalkConfig) => void }) {
+  const essai = useEssai();
   const insets = useSafeAreaInsets();
   const meta = META[format];
   const [step, setStep] = useState<1 | 2>(1);
@@ -288,7 +290,7 @@ function Body({ format, onClose, onStart }: { format: TalkFormat; onClose: () =>
             <Pressable onPress={launch}>
               <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
                 <Ionicons name="radio" size={18} color="#1D1405" />
-                <Text style={styles.ctaText}>Lancer mon {meta.name}</Text>
+                <Text style={styles.ctaText}>{essai ? 'Commencer la répétition' : `Lancer mon ${meta.name}`}</Text>
               </LinearGradient>
             </Pressable>
             <Pressable

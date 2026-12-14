@@ -30,7 +30,8 @@ export type TableLive = {
   viewers: number;
   occupied: number;
   freeSeats: number;
-  accept: (id: string) => void;
+  /** `n` : la place à donner (sinon la première libre) */
+  accept: (id: string, n?: number) => void;
   decline: (id: string) => void;
   removeFromTable: (n: number) => void;
   toggleMute: (n: number) => void;

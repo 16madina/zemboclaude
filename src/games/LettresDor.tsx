@@ -28,6 +28,7 @@ import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { JoinSheet } from './JoinSheet';
 import { fakePhoto, isFake } from '../live/essai/people';
+import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -2951,6 +2952,7 @@ function StartForm({
   onStart: () => void;
   onClose: () => void;
 }) {
+  const essai = useEssai();
   const training = format === 'training';
   const withCam = !training && hostPlays;
   return (
@@ -3049,7 +3051,7 @@ function StartForm({
         <LinearGradient colors={goldGradient} style={styles.replay}>
           <Ionicons name={withCam ? 'videocam' : 'play'} size={18} color={INK} />
           <Text style={styles.replayText}>
-            {training ? 'Commencer l’entraînement' : realHost ? 'Ouvrir la partie en live' : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
+            {training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
           </Text>
         </LinearGradient>
       </Pressable>

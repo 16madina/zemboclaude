@@ -30,6 +30,7 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
   let askAt = 0;
   let said = 0;
   let talker = '';
+  let lastWho = '';
   let answer: { at: number; uid: string; reply: Data } | null = null;
 
   const pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)] as T | undefined;
@@ -41,6 +42,7 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
   const onStage = () => (live().stage ?? []).filter(isFake);
   const quiet = (uid: string) => time(mem.read(`lives/${room}/silenced/${uid}`)?.until) > clock();
   const write = (uid: string, text: string, reply?: Data) => {
+    lastWho = uid;
     // les mots interdits de l'hôte sont masqués, comme en vrai
     const words = ((mem.read(`liveMods/${me()}`)?.words as string[]) ?? []).filter(Boolean);
     const clean = words.reduce((s, w) => s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '•••'), text);
@@ -87,7 +89,7 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
       talkAt = t + 4;
     } else if (open && t >= talkAt) {
       said += 1;
-      const calm = inside.filter((u) => !quiet(u) && u !== TROLL);
+      const calm = inside.filter((u) => !quiet(u) && u !== TROLL && u !== lastWho);
       const who = said % 6 === 0 && inside.includes(TROLL) && !quiet(TROLL) ? TROLL : pick(calm);
       if (who) write(who, pick(who === TROLL ? TROLLING : game ? GAME : LINES)!);
       talkAt = t + 3 + Math.floor(rnd() * 3);

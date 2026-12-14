@@ -107,13 +107,16 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
   const host = live.role === 'host' || live.role === 'demo';
 
   // place libre : l'hôte ouvre les demandes ; un spectateur demande à s'asseoir
-  const onEmptySeat = () => {
+  const [wanted, setWanted] = useState<number | undefined>(undefined);
+  const onEmptySeat = (n: number) => {
+    setWanted(n);
     if (host) return setSheet('queue');
     if (live.role === 'viewer') live.request?.();
     else if (live.role === 'requested') live.post({ name: 'Zembo', text: 'Ta demande est en attente de l’hôte…', system: true });
   };
   // bouton main levée
   const onHand = () => {
+    setWanted(undefined);
     if (host) return setSheet('queue');
     if (live.role === 'viewer') live.request?.();
     else if (live.role === 'requested') live.cancelRequest?.();
@@ -180,7 +183,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
             hit={[...live.throws].reverse().find((e) => e.n === s.n)?.id}
             away={s.uid ? live.awayEnds?.[s.uid] : undefined}
             empty={live.role === 'viewer' && live.canRequest !== false ? 'Demander' : live.role === 'requested' ? 'En attente' : live.role === 'host' ? 'Inviter' : undefined}
-            onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat())}
+            onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat(s.n))}
             onMic={() => (host || s.you ? live.toggleMute(s.n) : setMenuSeat(s.n))}
           />
         );
@@ -245,7 +248,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
           asks={live.queue}
           seated={live.seats.flatMap((s) => s.uid ?? [])}
           up={live.up}
-          onAccept={live.accept}
+          onAccept={(uid) => live.accept(uid, wanted)}
           onDecline={live.decline}
           onFriends={dock.openInvite}
         />
@@ -351,7 +354,7 @@ const styles = StyleSheet.create({
   feltTitle: { color: 'rgba(247,236,205,0.95)', fontSize: 16, fontWeight: '800', textAlign: 'center', lineHeight: 21 },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   // les messages s'arrêtent net au-dessus du champ (rien ne passe dessous)
-  chatBox: { height: 150, width: '78%', paddingLeft: 10, marginBottom: 6, overflow: 'hidden', justifyContent: 'flex-end' },
+  chatBox: { height: 124, width: '78%', paddingLeft: 10, marginBottom: 6, overflow: 'hidden', justifyContent: 'flex-end' },
   line: {
     flexDirection: 'row',
     alignItems: 'flex-start',

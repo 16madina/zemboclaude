@@ -39,6 +39,7 @@ import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMov
 import { Backdrop } from './LettresDor';
 import { JoinSheet } from './JoinSheet';
 import { fakePhoto, isFake } from '../live/essai/people';
+import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -2220,6 +2221,7 @@ function Lobby({
   onStart: () => void;
   onClose: () => void;
 }) {
+  const essai = useEssai();
   const training = mode === 'training';
   const withCam = !training && hostPlays;
   return (
@@ -2303,7 +2305,7 @@ function Lobby({
       <Pressable onPress={onStart}>
         <LinearGradient colors={goldGradient} style={styles.cta}>
           <Ionicons name={withCam ? 'videocam' : 'play'} size={18} color={INK} />
-          <Text style={styles.ctaText}>{training ? 'Commencer l’entraînement' : realHost ? 'Ouvrir la partie en live' : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}</Text>
+          <Text style={styles.ctaText}>{training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}</Text>
         </LinearGradient>
       </Pressable>
       <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>

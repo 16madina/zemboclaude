@@ -18,7 +18,7 @@ import { useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 import { OptionRow, Sheet, Toast, tap, useToast } from '../talk/LiveKit';
 import { showLiveInfo } from './chatAccess';
-import { setEssai } from './essai/mode';
+import { setEssai, useEssai } from './essai/mode';
 import { screenShareAvailable } from '../../modules/zembo-face';
 import { CameraPreview, mediaAvailable } from './media';
 import { MyMods } from './mod/MyMods';
@@ -132,6 +132,8 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
     void pickCover();
   };
 
+  // répétition choisie dans le menu « + » : ce bouton ne doit surtout pas ouvrir un vrai live
+  const essai = useEssai();
   const [modsOpen, setModsOpen] = useState(false);
   const checking = useRef(false);
   const go = async (rehearsal: boolean) => {
@@ -254,10 +256,10 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
             )}
           </View>
 
-          <Pressable onPress={() => (tap(), void go(false))} accessibilityRole="button" style={({ pressed }) => pressed && { transform: [{ scale: 0.98 }] }}>
+          <Pressable onPress={() => (tap(), void go(essai))} accessibilityRole="button" style={({ pressed }) => pressed && { transform: [{ scale: 0.98 }] }}>
             <LinearGradient colors={goldGradient} style={styles.go}>
               <MaterialCommunityIcons name="broadcast" size={21} color={INK} />
-              <Text style={styles.goText}>Passer en DIRECT</Text>
+              <Text style={styles.goText}>{essai ? 'Commencer la répétition' : 'Passer en DIRECT'}</Text>
             </LinearGradient>
           </Pressable>
 

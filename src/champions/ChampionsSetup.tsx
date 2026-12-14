@@ -13,6 +13,7 @@ import { ROUND_NAMES } from './v2/match';
 import { SeatPlanner, type PlayMode, type SeatPick } from '../games/GameSetup';
 import { ChampionsStage } from './ChampionsShow';
 import { MATCH_RULES } from './v2/rules';
+import { useEssai } from '../live/essai/mode';
 
 // Avant la partie : le Grand Défi se joue en live, soit entre amis, soit ouvert à tous (pas de Solo ni de Duo).
 // Le choix de l'animateur (Yves ou Deena) est caché pour l'instant (pas d'avatar) : HostCard reste prêt pour plus tard.
@@ -68,6 +69,7 @@ const PLAYS: { id: ChampPlay; label: string; icon: keyof typeof Ionicons.glyphMa
 ];
 
 function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampStart) => void }) {
+  const essai = useEssai();
   const insets = useSafeAreaInsets();
   const [cfg, setCfg] = useState<ChampConfig>(DEFAULT_CONFIG);
   const set = <K extends keyof ChampConfig>(k: K, v: ChampConfig[K]) => setCfg((c) => ({ ...c, [k]: v }));
@@ -193,7 +195,7 @@ function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampSta
         <Pressable onPress={go} style={{ marginTop: 16 }}>
           <LinearGradient colors={goldGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
             <Ionicons name="radio" size={20} color="#1D1405" />
-            <Text style={styles.ctaText}>LANCER LE LIVE</Text>
+            <Text style={styles.ctaText}>{essai ? 'COMMENCER LA RÉPÉTITION' : 'LANCER LE LIVE'}</Text>
           </LinearGradient>
         </Pressable>
         <Pressable onPress={demo} style={styles.demoBtn} hitSlop={6}>
