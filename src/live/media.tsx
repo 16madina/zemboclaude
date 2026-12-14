@@ -7,6 +7,8 @@ import type { VideoTrackProps } from '@livekit/react-native';
 import { app, auth } from '../lib/firebase';
 import { reportError } from '../lib/errors';
 import { keepConnected } from './connection';
+import { essai } from './db';
+import { isFake } from './essai/people';
 
 // Caméras et micros des lives (LiveKit).
 // La vidéo en direct demande du code natif qu'Expo Go n'a pas : dans Expo Go, l'app marche
@@ -260,6 +262,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
 
   /** Le micro de cette personne est-il vraiment ouvert en ce moment ('me' pour toi) */
   const micOn = (id: string): boolean => {
+    if (isFake(id)) return true;
     const r = roomRef.current;
     if (!r || status !== 'on') return false;
     if (id === 'me') return r.localParticipant.isMicrophoneEnabled;
@@ -269,6 +272,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
 
   /** Cette personne est-elle dans la salle vidéo en ce moment (null : vidéo pas encore branchée) */
   const present = (id: string): boolean | null => {
+    if (isFake(id)) return true;
     const r = roomRef.current;
     if (!r || status !== 'on') return null;
     return r.remoteParticipants.has(id);
@@ -278,6 +282,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   const speakers = (): Set<string> => {
     const r = roomRef.current;
     const out = new Set<string>();
+    if (room && essai.room() === room && essai.talker()) out.add(essai.talker());
     if (!r || status !== 'on') return out;
     for (const p of r.activeSpeakers) out.add(p === r.localParticipant ? 'me' : p.identity);
     return out;

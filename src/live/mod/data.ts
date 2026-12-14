@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Timestamp, collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { Timestamp, collection, doc, limit, onSnapshot, orderBy, query } from '../db';
 import { auth, db } from '../../lib/firebase';
 import { PERMS, type LogEntry, type Mod, type Perm } from './api';
 

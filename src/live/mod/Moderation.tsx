@@ -40,8 +40,10 @@ export function useModeration(
     extra?: (t: Target) => Extra[];
     onReply?: (t: Target) => void;
     onGift?: (t: Target, gift: string) => void;
-    /** répétition ou démonstration : rien à modérer */
+    /** le live est fini, ou démonstration : rien à modérer */
     off?: boolean;
+    /** répétition : le public est fictif */
+    essai?: boolean;
   } = {},
 ) {
   const live = opts.off ? null : (room ?? null);
@@ -207,15 +209,42 @@ export function useModeration(
       <UserProfile target={profile} onClose={() => setProfile(null)} overLive />
     </>
   );
-  /** commentaire épinglé et mode lent, au-dessus des commentaires */
-  const notice = control.pin || (control.slow && !isHost) ? <Notice pin={control.pin} slow={isHost ? 0 : control.slow} onPin={(p) => open({ uid: p.uid, name: p.pseudo, said: { id: p.id, text: p.text } })} /> : null;
-  return { layer, notice, open, openMsg, openPanel, askBan, mods: control.mods, /** j'ai au moins une chose à modérer ici */ can: !!live && perms.size > 0 };
+  /** j'ai au moins une chose à modérer ici */
+  const can = !!live && perms.size > 0;
+  /** au-dessus des commentaires : le bouton Modération (créateur et modérateurs), le commentaire épinglé, le mode lent */
+  const notice =
+    can || control.pin || control.slow ? (
+      <Notice
+        pin={control.pin}
+        slow={isHost ? 0 : control.slow}
+        essai={opts.essai}
+        onPanel={can ? () => (tap(), openPanel()) : undefined}
+        onPin={(p) => open({ uid: p.uid, name: p.pseudo, said: { id: p.id, text: p.text } })}
+      />
+    ) : null;
+  return { layer, notice, open, openMsg, openPanel, askBan, mods: control.mods, can };
 }
 export type Moderation = ReturnType<typeof useModeration>;
 
-function Notice({ pin, slow, onPin, style }: { pin: { id: string; uid: string; pseudo: string; text: string } | null; slow: number; onPin: (p: { id: string; uid: string; pseudo: string; text: string }) => void; style?: StyleProp<ViewStyle> }) {
+type PinInfo = { id: string; uid: string; pseudo: string; text: string };
+function Notice({ pin, slow, essai, onPanel, onPin, style }: { pin: PinInfo | null; slow: number; essai?: boolean; onPanel?: () => void; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[styles.notice, style]}>
+    <View style={[styles.notice, style]} pointerEvents="box-none">
+      {(essai || !!onPanel) && (
+        <View style={styles.chips} pointerEvents="box-none">
+          {!!onPanel && (
+            <Pressable onPress={onPanel} hitSlop={8} style={styles.chip} accessibilityRole="button" accessibilityLabel="Modération du live">
+              <MaterialCommunityIcons name="shield-check-outline" size={15} color={M.gold} />
+              <Text style={styles.chipText}>Modération</Text>
+            </Pressable>
+          )}
+          {essai && (
+            <View style={[styles.chip, { backgroundColor: M.gold }]}>
+              <Text style={[styles.chipText, { color: M.ink }]}>Répétition · public fictif</Text>
+            </View>
+          )}
+        </View>
+      )}
       {!!pin && (
         <Pressable onPress={() => onPin(pin)} style={styles.pin} accessibilityLabel={`Commentaire épinglé de ${pin.pseudo} : ${pin.text}`}>
           <MaterialCommunityIcons name="pin" size={15} color={M.gold} />
@@ -259,6 +288,9 @@ const styles = StyleSheet.create({
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: M.line },
   said: { color: M.dim, fontSize: 13.5, fontStyle: 'italic' },
   notice: { gap: 6, marginBottom: 6, paddingHorizontal: 12, maxWidth: 420 },
+  chips: { flexDirection: 'row', gap: 7 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
+  chipText: { color: M.goldLight, fontSize: 12, fontWeight: '800' },
   pin: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 12, backgroundColor: 'rgba(13,13,15,0.78)', borderWidth: 1, borderColor: M.goldLine },
   pinText: { flexShrink: 1, color: M.text, fontSize: 13, lineHeight: 17 },
 });

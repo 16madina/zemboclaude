@@ -39,6 +39,7 @@ import {
   type RaisedHand,
 } from './guestAsk';
 import { useHostCalls, useMyCall } from './calls';
+import { useEssai } from './essai/mode';
 import { CallSheet } from './CallSheet';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
@@ -103,12 +104,12 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   const room = hostRoom ?? (me ? roomOf('live', me) : null);
 
   // ── à l'antenne, et la scène partagée ──
-  // répétition : la vidéo marche, mais rien n'est écrit dans les lives en cours (aucune notification, personne ne le voit)
-  const rehearsal = !!config?.rehearsal;
+  // répétition : la vidéo marche, mais personne ne voit le live ; le public est fictif (voir essai/)
+  const rehearsal = useEssai() && isHost;
   // l'hôte passe à l'antenne à la fin du décompte (3, 2, 1) : avant, personne n'est prévenu et le live n'apparaît nulle part
   const [live, setLive] = useState(!isHost);
   const hostAir = useHostOnAir('live', {
-    active: isHost && !rehearsal && live,
+    active: isHost && live,
     title: config?.title ?? '',
     pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
@@ -310,7 +311,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   const feed = useLiveChatFeed(room, 30);
   const msgs = useChatMsgs(feed);
   const send = (t: string, reply?: LiveReply) => {
-    if (rehearsal) return toast.show('Répétition : les commentaires sont coupés');
     if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => toast.show('Message non envoyé'));
   };
   // un invité qui perd le réseau ou prend un appel garde sa place 2 minutes
@@ -350,11 +350,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
 
   const [sheet, setSheet] = useState<'guests' | 'duo' | null>(null);
   const close = () => setSheet(null);
-  // en répétition, personne ne peut entrer : ni invitation, ni partage
-  const alone = () => {
-    if (rehearsal) toast.show('Répétition : tu es hors antenne, personne ne peut entrer');
-    return rehearsal;
-  };
   const run = (p: Promise<unknown>) => void p.catch(() => toast.show('Action impossible pour le moment'));
 
   const promote = (uid: string, name: string) => {
@@ -370,7 +365,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       { text: 'Arrêter', style: 'destructive', onPress: () => duoDo('stop') },
     ]);
   const openDuo = () => {
-    if (alone()) return;
+    if (rehearsal) return toast.show('Le live à deux demande un vrai live : il invite un autre créateur');
     if (sharing) return toast.show('Arrête d’abord le partage d’écran');
     if (config?.audience === 'followers') return toast.show('Ton live est réservé à tes abonnés : le live à deux demande un live ouvert à tous');
     setSheet('duo');
@@ -403,13 +398,12 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       .catch(() => toast.show('Action impossible pour le moment'));
   };
   // ── « Inviter à monter » : l'hôte appelle une personne du public ; elle accepte ou refuse ──
-  const calls = useHostCalls(room, isHost && !rehearsal, (name) => toast.show(`${name} préfère ne pas monter`));
+  const calls = useHostCalls(room, isHost, (name) => toast.show(`${name} préfère ne pas monter`));
   useEffect(() => {
     calledRef.current = calls.called;
   });
   const myCall = useMyCall(room, me, role === 'viewer' && !ended && !duo);
   const callUp = (uid: string, name: string) => {
-    if (alone()) return;
     if (!free) return toast.show(`Les ${SLOTS} places sont prises : fais descendre quelqu’un d’abord`);
     if (media.present(uid) === false) return toast.show(`${name} n’est plus dans le live`);
     toast.show(`Invitation envoyée à ${name}`);
@@ -651,8 +645,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     media,
     onSend: send,
     noRose: audio,
-    alone,
-    rehearsal,
     ended,
     onClose,
     onEnd,
@@ -1093,7 +1085,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           onLive={() => {
             setLive(true);
             // « Multi-invités » : le panneau des invités s'ouvre une fois en direct
-            if (config?.mode === 'multi' && !rehearsal) setTimeout(() => setSheet('guests'), 1500);
+            if (config?.mode === 'multi') setTimeout(() => setSheet('guests'), 1500);
           }}
         />
       )}

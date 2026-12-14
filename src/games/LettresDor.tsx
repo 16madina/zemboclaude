@@ -17,7 +17,7 @@ import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
 import { auth, db } from '../lib/firebase';
-import { doc as fsDoc, getDoc } from 'firebase/firestore';
+import { doc as fsDoc, getDoc } from '../live/db';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
@@ -27,6 +27,7 @@ import { useStage } from '../live/stage';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { JoinSheet } from './JoinSheet';
+import { fakePhoto, isFake } from '../live/essai/people';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -207,7 +208,9 @@ const shuffle = <T,>(a: T[]) => {
 const chunk4 = <T,>(a: T[]) => Array.from({ length: Math.ceil(a.length / 4) }, (_, i) => a.slice(i * 4, i * 4 + 4));
 // classement général : points, puis points de jeu, puis victoires
 const sortStandings = (st: Record<string, Standing>) => Object.values(st).sort((a, b) => b.pts - a.pts || b.game - a.game || b.wins - a.wins);
-const nameOf = (p: Player) => (p.me ? 'Toi' : p.bot ? `${p.name} · IA` : p.name);
+/** à une place du live : une vraie personne, ou quelqu'un du public fictif d'une répétition */
+const seated = (p: Player) => !!p.real || isFake(p.id);
+const nameOf = (p: Player) => (p.me ? 'Toi' : p.bot && !isFake(p.id) ? `${p.name} · IA` : p.name);
 
 /** Photo d'un joueur : sa vraie photo de profil, sinon son initiale (vraie personne) ou la photo du joueur IA */
 function Face({ p, style }: { p: Player; style: object | object[] }) {
@@ -1042,10 +1045,10 @@ function Game({
     }
     setQueue((q) => {
       const ids = new Set(allowed.map((r) => r.uid));
-      let next = q.filter((p) => !p.real || ids.has(p.id));
+      let next = q.filter((p) => !(p.real || isFake(p.id)) || ids.has(p.id));
       for (const r of allowed) {
         if (next.some((p) => p.id === r.uid) || stage.some((p) => p.id === r.uid)) continue;
-        next = [...next, { id: r.uid, name: r.pseudo || 'Invité', photo: '', level: LEVELS[0], score: 0, last: 0, real: true }];
+        next = [...next, isFake(r.uid) ? { id: r.uid, name: r.pseudo, photo: fakePhoto(r.uid), level: LEVELS[0], score: 0, last: 0, bot: true } : { id: r.uid, name: r.pseudo || 'Invité', photo: '', level: LEVELS[0], score: 0, last: 0, real: true }];
         chat.push(r.pseudo || 'Invité', '🙋 demande à monter sur scène');
       }
       return next;
@@ -1098,7 +1101,7 @@ function Game({
   useEffect(() => {
     if (!needStageSync.current || !st.ready || !liveRoom) return;
     needStageSync.current = false;
-    st.setStageList([...stage, ...benched].filter((p) => p.real && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    st.setStageList([...stage, ...benched].filter((p) => seated(p) && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.ready, liveRoom]);
 
@@ -1389,7 +1392,7 @@ function Game({
     chat.push('Zembo', why ?? `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
     const rest = stage.filter((x) => x.id !== id);
     setStage(rest);
-    if (liveRoom) st.setStageList([...rest, ...benched].filter((x) => x.real && x.id !== id).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
+    if (liveRoom) st.setStageList([...rest, ...benched].filter((x) => seated(x) && x.id !== id).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
     if (phase === 'lobby' || phase === 'mode' || phase === 'end' || phase === 'champion') return;
     if (rest.length === 1) {
       // plus qu'un joueur : il gagne la manche
@@ -1506,7 +1509,7 @@ function Game({
       mancheStart.current = [overlay.who, ...up];
       setQueue((q) => q.filter((p) => !ids.includes(p.id)));
       setAccepted((a) => a.filter((id) => !ids.includes(id)));
-      const reals = [overlay.who, ...up].filter((p) => p.real);
+      const reals = [overlay.who, ...up].filter((p) => seated(p));
       if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
       if (up.some((p) => p.me)) toast.show('À toi ! Tu montes sur scène 🎤');
       setManche((m) => m + 1);
@@ -1530,7 +1533,7 @@ function Game({
     }
     mancheStart.current = seats;
     setBenched([]);
-    const reals = seats.filter((p) => p.real);
+    const reals = seats.filter((p) => seated(p));
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     chat.push('Zembo', '🎮 La partie commence !');
     setStage(seats);
@@ -1559,7 +1562,7 @@ function Game({
     const next = [...stage, ...add];
     setStage(next);
     setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.id)));
-    if (liveRoom) st.setStageList(next.filter((x) => x.real).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
+    if (liveRoom) st.setStageList(next.filter((x) => seated(x)).map((x) => ({ uid: x.id, pseudo: x.name }))).catch(() => {});
     add.forEach((a) => chat.push('Zembo', `✅ ${a.name} prend une place`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, queue]);
@@ -1586,7 +1589,7 @@ function Game({
     mancheStart.current = [champ, ...up];
     setQueue((cur) => cur.filter((p) => !ids.includes(p.id)));
     setAccepted((a) => a.filter((id) => !ids.includes(id)));
-    const reals = [champ, ...up].filter((p) => p.real);
+    const reals = [champ, ...up].filter((p) => seated(p));
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     setCrowns({});
     setManche(1);
@@ -2631,7 +2634,7 @@ function Game({
                     onPress={() => {
                       tap();
                       setQueue((q) => q.filter((y) => y.id !== p.id));
-                      if (p.real) st.decline(p.id).catch(() => {});
+                      if (p.real || isFake(p.id)) st.decline(p.id).catch(() => {});
                     }}
                     style={[styles.qBtn, styles.qBtnOff]}
                   >
@@ -2653,7 +2656,7 @@ function Game({
                             const next = [...stage, fresh(p)];
                             setStage(next);
                             setQueue((q) => q.filter((y) => y.id !== p.id));
-                            st.setStageList(next.filter((y) => y.real && !y.me).map((y) => ({ uid: y.id, pseudo: y.name }))).catch(() => {});
+                            st.setStageList(next.filter((y) => seated(y) && !y.me).map((y) => ({ uid: y.id, pseudo: y.name }))).catch(() => {});
                           } else toast.show(`${p.name} montera à la prochaine manche ✅`);
                         }}
                       >
@@ -2665,7 +2668,7 @@ function Game({
                         onPress={() => {
                           tap();
                           setQueue((q) => q.filter((y) => y.id !== p.id));
-                          if (p.real) st.decline(p.id).catch(() => {});
+                          if (p.real || isFake(p.id)) st.decline(p.id).catch(() => {});
                         }}
                         style={[styles.qBtn, styles.qBtnOff]}
                       >

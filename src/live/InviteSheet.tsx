@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { addDoc, collection, limit, onSnapshot, query, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, limit, onSnapshot, query, serverTimestamp } from './db';
 import { colors, goldGradient } from '../theme';
 import { auth, db } from '../lib/firebase';
 import { useHidden } from '../lib/safety';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { Sheet } from '../talk/LiveKit';
 import { normSearch } from '../post/discover';
+import { useEssai } from './essai/mode';
 
 // « Inviter des amis » dans un live : la liste des personnes que je suis (mes amis d'abord : on s'est ajoutés
 // tous les deux). Inviter = invites/{id} ; le serveur prévient la personne (bandeau dans l'app + notification),
@@ -29,6 +30,7 @@ export function InviteSheet({
   onInvited?: (uid: string) => void;
 }) {
   const me = auth.currentUser?.uid ?? null;
+  const essai = useEssai() && !!room && room.endsWith(`-${me}`);
   const hidden = useHidden();
   const [following, setFollowing] = useState<string[] | null>(null);
   const [followers, setFollowers] = useState<Set<string>>(new Set());
@@ -68,7 +70,7 @@ export function InviteSheet({
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Inviter des amis" subtitle={`Ils reçoivent ton invitation ${what} et arrivent directement dans ton live.`}>
+    <Sheet open={open} onClose={onClose} title="Inviter des amis" subtitle={essai ? 'Répétition : tes amis ne reçoivent rien. Dans un vrai live, ils sont prévenus et arrivent directement.' : `Ils reçoivent ton invitation ${what} et arrivent directement dans ton live.`}>
       <View style={styles.search}>
         <Ionicons name="search" size={16} color={colors.textDim} />
         <TextInput value={q} onChangeText={setQ} placeholder="Rechercher un ami" placeholderTextColor={colors.textFaint} style={styles.searchInput} autoCapitalize="none" />

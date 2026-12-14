@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,6 +16,7 @@ import { showMenu, useHidden, useSafety } from '../lib/safety';
 import { FORMAT_LABEL, labelOf, useOnAirLives } from '../live/onair';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { ChatRoom, type ChatWith } from '../chat/ChatRoom';
+import { isFake } from '../live/essai/people';
 
 // Profil public d'un membre, ouvert en touchant sa photo sur une publication
 
@@ -29,7 +30,19 @@ function LiveFromProfile({ live, onClose }: { live: NonNullable<ReturnType<typeo
 }
 
 /** `overLive` : ouvert pendant un live ; le profil glisse par-dessus (on le referme en tirant vers le bas), le live continue */
-export function UserProfile({ target, onClose, overLive }: { target: ProfileTarget | null; onClose: () => void; overLive?: boolean }) {
+export function UserProfile({ target: asked, onClose, overLive }: { target: ProfileTarget | null; onClose: () => void; overLive?: boolean }) {
+  // public fictif d'une répétition : pas de vrai profil à ouvrir
+  const fake = isFake(asked?.uid);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!fake) return;
+    Alert.alert('Personne fictive', 'Dans un vrai live, son profil s’ouvrirait ici.');
+    close.current();
+  }, [fake]);
+  const target = fake ? null : asked;
   return (
     <Modal visible={!!target} animationType="slide" presentationStyle={overLive ? 'pageSheet' : 'fullScreen'} onRequestClose={onClose} onDismiss={overLive ? onClose : undefined}>
       <SafeAreaProvider>{target && <Body target={target} onClose={onClose} overLive={overLive} />}</SafeAreaProvider>

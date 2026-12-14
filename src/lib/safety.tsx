@@ -8,6 +8,7 @@ import { addDoc, collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc
 import { colors, goldGradient } from '../theme';
 import { db } from './firebase';
 import { useSession } from './session';
+import { isFake } from '../live/essai/people';
 
 // Sécurité de la communauté (exigé par l'App Store et Google Play) :
 // - Signaler un profil, une publication, un commentaire, un message ou un live → reports/{id}, lu par la modération ;
@@ -85,6 +86,9 @@ export function useHidden() {
   );
 }
 
+/** répétition : la personne n'existe pas, il n'y a rien à envoyer */
+const fakeNote = (what: string) => Alert.alert('Personne fictive', `Dans un vrai live, tu pourrais ${what} cette personne ici. En répétition, rien n’est envoyé.`);
+
 type Blocked = { uid: string; pseudo: string };
 type Ctx = {
   /** ouvre la fenêtre « Signaler » */
@@ -137,11 +141,13 @@ export function SafetyProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => setHidden(new Set([...blocked.map((x) => x.uid), ...blockedBy])), [blocked, blockedBy]);
 
-  const report = useCallback((t: ReportTarget) => requireAuth('Connecte-toi pour signaler un contenu.', () => setTarget(t)), [requireAuth]);
+  const report = useCallback((t: ReportTarget) => isFake(t.uid) ? fakeNote('signaler') : requireAuth('Connecte-toi pour signaler un contenu.', () => setTarget(t)), [requireAuth]);
 
   const block = useCallback(
     (uid: string, pseudo: string) =>
-      requireAuth('Connecte-toi pour bloquer un compte.', () => {
+      isFake(uid)
+        ? fakeNote('bloquer')
+        : requireAuth('Connecte-toi pour bloquer un compte.', () => {
         const u = me;
         if (!u || !uid || uid === u) return;
         Alert.alert(

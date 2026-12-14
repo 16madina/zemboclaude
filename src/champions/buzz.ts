@@ -10,7 +10,7 @@
 // (un téléphone ne peut pas prouver l'heure à laquelle il a buzzé sans pouvoir tricher).
 
 import { useEffect, useRef, useState } from 'react';
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, Timestamp } from '../live/db';
 import { db } from '../lib/firebase';
 
 export type BuzzResult = 'won' | 'late' | 'closed' | 'error';

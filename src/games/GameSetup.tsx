@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { addDoc, collection, limit, onSnapshot, query, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, limit, onSnapshot, query, serverTimestamp } from '../live/db';
 import { colors } from '../theme';
 import { auth, db } from '../lib/firebase';
 import { useHidden } from '../lib/safety';

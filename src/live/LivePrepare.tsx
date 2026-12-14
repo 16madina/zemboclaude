@@ -18,6 +18,7 @@ import { useSafety } from '../lib/safety';
 import { useSession } from '../lib/session';
 import { OptionRow, Sheet, Toast, tap, useToast } from '../talk/LiveKit';
 import { showLiveInfo } from './chatAccess';
+import { setEssai } from './essai/mode';
 import { screenShareAvailable } from '../../modules/zembo-face';
 import { CameraPreview, mediaAvailable } from './media';
 import { MyMods } from './mod/MyMods';
@@ -33,8 +34,6 @@ export type LiveConfig = {
   comments: CommentsMode;
   /** audio : salon audio (pas de caméra, huit places) ; multi : la liste des invités s'ouvre tout de suite ; screen : le partage d'écran aussi */
   mode: 'video' | 'audio' | 'multi' | 'screen';
-  /** répétition : la vidéo marche, mais le live n'est annoncé à personne */
-  rehearsal: boolean;
   /** lien de la photo de couverture */
   cover?: string;
 };
@@ -146,7 +145,8 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
     const t = filterText(title.current.trim()).slice(0, 80);
     // gardé sur ce téléphone pour le prochain live (titre effacé : on l'oublie aussi)
     if (titleKey) (t ? AsyncStorage.setItem(titleKey, t) : AsyncStorage.removeItem(titleKey)).catch(() => {});
-    onStart({ title: t || (rehearsal ? 'Répétition' : ''), category, audience, comments, mode, rehearsal, ...(cover ? { cover } : {}) });
+    setEssai(rehearsal);
+    onStart({ title: t || (rehearsal ? 'Répétition' : ''), category, audience, comments, mode, ...(cover ? { cover } : {}) });
   };
   const giftsSoon = () => toast.show('Les cadeaux et les Zems ne sont pas encore ouverts');
   const pickMode = (m: (typeof MODES)[number]['id']) => {
@@ -350,7 +350,7 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
         <OptionRow
           emoji="🎬"
           title="Mode répétition (privé)"
-          sub="Teste ta caméra et ton micro : personne n’est prévenu"
+          sub="Personne ne te voit : un public fictif commente, demande à monter, et tu t’entraînes à modérer"
           onPress={() => {
             setSheet(null);
             setTimeout(() => void go(true), 240);

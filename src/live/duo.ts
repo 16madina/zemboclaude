@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { collection, onSnapshot, query, Timestamp, where } from 'firebase/firestore';
+import { collection, onSnapshot, query, Timestamp, where } from './db';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app, auth, db } from '../lib/firebase';
 import { currentAsk, readDuoAsk, type DuoAsk } from './duoRules';

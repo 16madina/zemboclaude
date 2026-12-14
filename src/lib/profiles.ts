@@ -4,6 +4,7 @@ import { type ImageStyle, type StyleProp } from 'react-native';
 import { Image } from 'expo-image';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { app, auth, db } from './firebase';
+import { fakeOf, fakePhoto, isFake } from '../live/essai/people';
 import { upload } from '../post/posts';
 import { Initial } from '../components/Initial';
 
@@ -18,6 +19,12 @@ const cache = new Map<string, PublicProfile | null>();
 const subs = new Map<string, { n: number; stop: () => void; cbs: Set<(p: PublicProfile | null) => void> }>();
 
 function listen(uid: string, cb: (p: PublicProfile | null) => void) {
+  // public fictif d'une répétition : sa fiche est dans l'app
+  if (isFake(uid)) {
+    const pseudo = fakeOf(uid)?.pseudo ?? '';
+    cb({ photo: fakePhoto(uid), name: pseudo, pseudo, bio: '' });
+    return () => {};
+  }
   let s = subs.get(uid);
   if (!s) {
     const cbs = new Set<(p: PublicProfile | null) => void>();

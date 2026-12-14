@@ -30,6 +30,7 @@ import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
 import { sendMove, useGameState } from '../games/gameSync';
 import { JoinSheet } from '../games/JoinSheet';
+import { fakeOf, fakePhoto, isFake } from '../live/essai/people';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -115,7 +116,8 @@ type Remote = {
 const LOGO = require('../../assets/brand/zembo-logo.png');
 const DEMO_BOTS: GameBot[] = [BOTS.difficile[0], BOTS.facile[0], BOTS.difficile[3]];
 /** En live, l'hôte peut faire monter ces mêmes candidats virtuels pour tester (son téléphone les fait jouer) */
-const botOf = (uid: string) => DEMO_BOTS.find((b) => b.id === uid);
+const botOf = (uid: string): GameBot | undefined =>
+  DEMO_BOTS.find((b) => b.id === uid) ?? (isFake(uid) ? { ...BOTS.facile[0], id: uid, name: fakeOf(uid)?.pseudo ?? '', photo: fakePhoto(uid), skill: 0.6 } : undefined);
 const DEMO_CHAT = [
   'Allez allez ! 🔥',
   'Quelle ambiance 😍',
@@ -307,7 +309,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     category: cfg.category,
     r1Kind: cfg.mode === 'oral' ? 'oral' : 'qcm',
     // démo : les 3 candidats virtuels ; live : ceux que l'hôte a fait monter
-    bots: (demo ? DEMO_BOTS : DEMO_BOTS.filter((b) => st.stage.includes(b.id))).map((b) => ({ id: b.id, skill: Math.min(1, b.skill * 0.85) })),
+    bots: (demo ? DEMO_BOTS : st.stage.map(botOf).filter((b): b is GameBot => !!b)).map((b) => ({ id: b.id, skill: Math.min(1, b.skill * 0.85) })),
     onStage: st.stage.filter(Boolean) as string[],
     // l'hôte qui joue ne tranche pas les réponses « presque » justes (il est candidat)
     autoJudge: hostSeated,

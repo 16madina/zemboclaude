@@ -18,6 +18,7 @@ import { Glass, M, Row } from './mod/ui';
 import { Scroll } from './mod/forms';
 import { useOnAirLive, type LiveChatMsg, type LiveReply, type OnAirLive } from './onair';
 import { useReacts } from './reacts';
+import { useEssai } from './essai/mode';
 
 // Le bas d'un live, le même dans tous les formats (live, salon audio, Table, Micro Ouvert, Mic d'Or, Karaoké, jeux,
 // Défi des Champions) : le champ « Commenter… », la rose, les cadeaux, le partage et les trois points ; avec, derrière,
@@ -56,9 +57,6 @@ export type DockOptions = {
   noRose?: boolean;
   /** l'hôte a coupé les cadeaux et les réactions */
   noGifts?: boolean;
-  /** répétition : ni invitation, ni partage, ni modération. Dit pourquoi, et renvoie vrai si on s'arrête là */
-  alone?: () => boolean;
-  rehearsal?: boolean;
   /** le live est fini (spectateur) */
   ended?: boolean;
   onClose: () => void;
@@ -80,8 +78,9 @@ export function useLiveDock(o: DockOptions) {
   const room = o.off ? null : o.room;
   const air = useOnAirLive(room);
   const access = useChatAccess(air ?? o.start, o.isHost);
-  const reacts = useReacts(o.rehearsal || o.ended ? null : room);
-  const alone = () => o.alone?.() ?? false;
+  const reacts = useReacts(o.ended ? null : room);
+  // répétition : mon live, avec un public fictif (voir essai/)
+  const essai = useEssai() && o.isHost && !!room;
 
   // quand le live a commencé (heure du serveur) : sert au bilan
   const [from, setFrom] = useState(0);
@@ -99,15 +98,16 @@ export function useLiveDock(o: DockOptions) {
     close();
     setTimeout(f, 260);
   };
-  const openInvite = () => void (alone() || setSheet('invite'));
-  const openShare = () => void (alone() || setSheet('share'));
+  const openInvite = () => setSheet('invite');
+  const openShare = () => setSheet('share');
   const openGifts = () => {
     setGiftFor(null);
     setSheet('gifts');
   };
 
   const mod = useModeration(room, o.isHost, {
-    off: o.rehearsal || o.ended,
+    off: o.ended,
+    essai,
     extra: o.extra,
     onReply: access.canChat
       ? (t) => {
@@ -147,7 +147,13 @@ export function useLiveDock(o: DockOptions) {
 
   // ── fin : l'hôte confirme, le live se ferme pour tout le monde, puis son bilan ──
   const quit = () => {
-    if (!o.isHost || !room || o.rehearsal) return o.onClose();
+    if (!o.isHost || !room) return o.onClose();
+    // pas de bilan après une répétition : il n'y avait personne
+    if (essai)
+      return Alert.alert('Terminer la répétition ?', 'Personne ne t’a vue, et rien n’est gardé.', [
+        { text: 'Continuer', style: 'cancel' },
+        { text: 'Terminer', style: 'destructive', onPress: o.onClose },
+      ]);
     Alert.alert('Terminer le live ?', 'Le live s’arrête pour tout le monde.', [
       { text: 'Continuer', style: 'cancel' },
       {

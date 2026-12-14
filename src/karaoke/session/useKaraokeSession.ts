@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, serverTimestamp } from '../../live/db';
 import { db } from '../../lib/firebase';
 import { publishGame, sendMove, useGameState, useMoves, type Move } from '../../games/gameSync';
 import type { KaraokeRoomConfig, KaraokeSessionState, PerformanceStatus, Singer, SongRef, SyncPoint } from '../types';

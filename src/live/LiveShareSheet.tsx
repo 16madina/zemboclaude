@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, serverTimestamp } from './db';
 import { auth, db } from '../lib/firebase';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { useSafety } from '../lib/safety';

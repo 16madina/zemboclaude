@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { doc, increment, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, increment, serverTimestamp, setDoc, updateDoc } from './db';
 import { auth, db } from '../lib/firebase';
 import { makeTally, type Tally } from './tally';
 

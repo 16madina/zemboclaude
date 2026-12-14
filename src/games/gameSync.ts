@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { collection, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, serverTimestamp, setDoc } from '../live/db';
 import { auth, db } from '../lib/firebase';
 
 // Une partie de jeu à plusieurs (Mot d'Or, Lettres d'Or).

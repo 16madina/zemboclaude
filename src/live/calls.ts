@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { collection, deleteDoc, doc, getDocs, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, onSnapshot, serverTimestamp, setDoc } from './db';
 import { db } from '../lib/firebase';
 
 // « Inviter à monter » : l'hôte appelle une personne qui regarde son live (lives/{salle}/calls/{uid}).

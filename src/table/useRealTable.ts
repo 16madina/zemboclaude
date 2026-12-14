@@ -5,7 +5,7 @@ import { useLiveMedia } from '../live/media';
 import { mayPublish } from '../live/guestAsk';
 import { roomOf, sendLiveMessage, type LiveReply, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
 import { useStage } from '../live/stage';
-import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from '../live/db';
 import { auth, db } from '../lib/firebase';
 import { now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { TableLive } from './useTableLive';

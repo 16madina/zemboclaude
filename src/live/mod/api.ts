@@ -2,6 +2,8 @@ import type { ComponentProps } from 'react';
 import type { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app } from '../../lib/firebase';
+import { essai } from '../db';
+import { essaiOn } from '../essai/mode';
 
 // Modération d'un live, commune à tous les formats : ce que l'app demande à la fonction liveMod (functions/livemod.js).
 // Le serveur vérifie les droits, applique, et écrit l'historique ; l'app ne fait que demander et afficher.
@@ -48,6 +50,8 @@ type Ask =
   | { action: 'comments'; room: string; mode: 'all' | 'followers' | 'none' };
 
 export async function liveMod(ask: Ask) {
+  // répétition : le public est fictif, rien ne part sur le serveur
+  if (essaiOn() && essai.room()) return void (await essai.mod(ask));
   await httpsCallable<Ask, { ok: boolean }>(getFunctions(app, 'europe-west1'), 'liveMod')(ask);
 }
 /** Le refus du serveur, en clair ; sinon une panne */

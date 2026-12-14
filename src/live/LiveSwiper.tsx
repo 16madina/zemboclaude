@@ -17,7 +17,7 @@ import {
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from './db';
 import { colors } from '../theme';
 import { auth, db } from '../lib/firebase';
 import { TableRoom } from '../table/TableScreen';

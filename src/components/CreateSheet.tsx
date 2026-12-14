@@ -1,9 +1,10 @@
-import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
+import { setEssai, useEssai } from '../live/essai/mode';
 
 export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions' | 'million' | 'live';
 
@@ -36,6 +37,7 @@ export function CreateSheet({
   onPublish: (k: 'video' | 'photo') => void;
 }) {
   const insets = useSafeAreaInsets();
+  const essai = useEssai();
   const { width } = useWindowDimensions();
   const inner = width - 32;
   const smallW = (inner - 2 * 10) / 3;
@@ -53,13 +55,21 @@ export function CreateSheet({
           <PublishButton icon="videocam" label="Vidéo" sub="60 s max" onPress={() => onPublish('video')} />
           <PublishButton icon="image" label="Photo" sub="Galerie ou caméra" onPress={() => onPublish('photo')} />
         </View>
-        <Text style={styles.section}>EN DIRECT</Text>
+        {/* répétition : les mêmes écrans, avec un public fictif ; vaut pour tous les lives et les jeux ci-dessous */}
+        <Pressable onPress={() => setEssai(!essai)} style={[styles.essai, essai && styles.essaiOn]} accessibilityRole="switch" accessibilityState={{ checked: essai }}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.essaiTitle}>Répétition</Text>
+            <Text style={styles.essaiSub}>{essai ? 'Personne ne te verra : le public est fictif. Choisis un live.' : 'Essaie un live avec un public fictif'}</Text>
+          </View>
+          <Switch value={essai} onValueChange={setEssai} trackColor={{ true: colors.gold, false: '#4A4854' }} />
+        </Pressable>
+        <Text style={styles.section}>{essai ? 'RÉPÉTER UN LIVE' : 'EN DIRECT'}</Text>
         <View style={styles.row}>
           {LIVES.map((o) => (
             <Card key={o.id} o={o} w={bigW} imageH={bigW * 0.72} onPress={() => onPick(o.id)} />
           ))}
         </View>
-        <Text style={styles.section}>JEUX EN LIVE</Text>
+        <Text style={styles.section}>{essai ? 'RÉPÉTER UN JEU' : 'JEUX EN LIVE'}</Text>
         <View style={styles.row}>
           {GAMES.map((o) => (
             <Card key={o.id} o={o} w={smallW} imageH={smallW * 0.82} small onPress={() => onPick(o.id)} />
@@ -152,6 +162,10 @@ const styles = StyleSheet.create({
   publishIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#1E1D24', alignItems: 'center', justifyContent: 'center' },
   publishTitle: { color: '#1A1408', fontSize: 17, fontWeight: '900' },
   publishSub: { color: 'rgba(26,20,8,0.75)', fontSize: 11.5, fontWeight: '700' },
+  essai: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  essaiOn: { borderColor: colors.gold, backgroundColor: 'rgba(212,175,55,0.14)' },
+  essaiTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  essaiSub: { color: colors.textDim, fontSize: 12.5, marginTop: 1 },
   section: { color: colors.textDim, fontSize: 12, fontWeight: '900', letterSpacing: 1.5, marginTop: 16, marginBottom: 8 },
   card: {
     borderRadius: 18,

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { addDoc, collection, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
+import { addDoc, collection, getDocs, query, serverTimestamp, where } from '../../live/db';
 import { auth, db } from '../../lib/firebase';
 import type { KaraokeGenre } from '../types';
 import { DEMO_ASSETS } from './demoAssets';

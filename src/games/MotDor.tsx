@@ -27,7 +27,7 @@ import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
 import { auth, db } from '../lib/firebase';
-import { doc as fsDoc, getDoc } from 'firebase/firestore';
+import { doc as fsDoc, getDoc } from '../live/db';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
@@ -38,6 +38,7 @@ import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop } from './LettresDor';
 import { JoinSheet } from './JoinSheet';
+import { fakePhoto, isFake } from '../live/essai/people';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
@@ -104,7 +105,9 @@ const person = (id: string, name: string, skill: number, face = name): P => {
   return { id, name, photo: w?.photo ?? faceOf(face, 300), skill };
 };
 const viewer = (name: string, k: number): P => ({ id: `q${k}-${name}`, name, photo: faceOf(name, 300), skill: 0.82 + (k % 4) * 0.04 });
-const nameOf = (p?: P) => (p ? (p.me ? 'Toi' : p.bot ? `${p.name} · IA` : p.name) : '');
+/** à une place du live : une vraie personne, ou quelqu'un du public fictif d'une répétition */
+const seated = (p: P) => !!p.real || isFake(p.id);
+const nameOf = (p?: P) => (p ? (p.me ? 'Toi' : p.bot && !isFake(p.id) ? `${p.name} · IA` : p.name) : '');
 /** Entraînement : 3 adversaires tirés parmi les 4 du niveau */
 const pickTrio = (level: Level): P[] =>
   [...BOTS[level]]
@@ -831,7 +834,7 @@ function Game({
   const removeFromQueue = (id: string, why: string) => {
     tap();
     const item = queue.find((x) => x.p.id === id);
-    if (item?.p.real) st.decline(id).catch(() => {});
+    if (item?.p.real || isFake(id)) st.decline(id).catch(() => {});
     setQueue((q) => q.filter((x) => x.p.id !== id));
     if (item) toast.show(`${nameOf(item.p)} ${why}`);
   };
@@ -917,7 +920,7 @@ function Game({
       toast.show('À toi ! Tu montes sur scène 🎤');
     }
     // les vrais joueurs reçoivent le droit d'envoyer caméra et micro
-    const reals = [champ, ...up].filter((p) => p.real);
+    const reals = [champ, ...up].filter((p) => seated(p));
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     startGame([champ, ...up]);
   };
@@ -944,7 +947,7 @@ function Game({
     const next = [...stage, ...add];
     setStage(next);
     setQueue((q) => q.filter((x) => !add.some((a) => a.id === x.p.id)));
-    if (liveRoom) st.setStageList(next.filter((p) => p.real).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    if (liveRoom) st.setStageList(next.filter((p) => seated(p)).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     add.forEach((a) => chat.push('Zembo', `✅ ${a.name} prend une place`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, queue]);
@@ -969,7 +972,7 @@ function Game({
       setDrawer(true);
       return;
     }
-    const reals = seats.filter((p) => p.real);
+    const reals = seats.filter((p) => seated(p));
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     chat.push('Zembo', '🎮 La partie commence !');
     startGame(seats);
@@ -992,7 +995,7 @@ function Game({
     if (id === 'me') setHostPlays(false);
     if (!who) return;
     chat.push('Zembo', why ?? `🏳️ ${who.me ? (profile?.pseudo ?? 'L’hôte') : who.name} déclare forfait`);
-    const reals = stage.filter((p) => p.real && p.id !== id);
+    const reals = stage.filter((p) => seated(p) && p.id !== id);
     if (liveRoom) st.setStageList(reals.map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     if (phaseRef.current === 'room' || phaseRef.current === 'lobby') {
       setStage((s) => s.filter((p) => p.id !== id));
@@ -1161,13 +1164,13 @@ function Game({
       const allowed = st.requests;
       const ids = new Set(allowed.map((r) => r.uid));
       // demandes annulées
-      let next = q.filter((x) => !x.p.real || ids.has(x.p.id) || x.status !== 'waiting');
+      let next = q.filter((x) => !(x.p.real || isFake(x.p.id)) || ids.has(x.p.id) || x.status !== 'waiting');
       for (const r of allowed) {
         if (next.some((x) => x.p.id === r.uid) || stage.some((p) => p.id === r.uid)) continue;
         const friend = reservedUids.includes(r.uid);
         // demandes fermées : seuls les amis invités entrent
         if (!requestsOpen && !friend) continue;
-        next = [...next, { p: { id: r.uid, name: r.pseudo || 'Invité', photo: '', real: true, skill: 0 }, status: friend ? 'accepted' : 'waiting' }];
+        next = [...next, { p: isFake(r.uid) ? { id: r.uid, name: r.pseudo, photo: fakePhoto(r.uid), bot: true, skill: 0.55 } : { id: r.uid, name: r.pseudo || 'Invité', photo: '', real: true, skill: 0 }, status: friend ? 'accepted' : 'waiting' }];
         chat.push(r.pseudo || 'Invité', friend ? '💛 est arrivé' : '🙋 demande à jouer');
         if (phaseRef.current !== 'room') toast.show(friend ? `💛 ${r.pseudo || 'Ton ami'} est arrivé : il monte à la prochaine partie` : `🙋 ${r.pseudo || 'Quelqu’un'} veut jouer`);
       }
@@ -1226,7 +1229,7 @@ function Game({
   useEffect(() => {
     if (!needStageSync.current || !st.ready || !liveRoom) return;
     needStageSync.current = false;
-    st.setStageList(stage.filter((p) => p.real && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
+    st.setStageList(stage.filter((p) => seated(p) && !p.me).map((p) => ({ uid: p.id, pseudo: p.name }))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.ready, liveRoom]);
 

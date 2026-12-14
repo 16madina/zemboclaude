@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { collection, doc, setDoc, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, doc, setDoc, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from '../live/db';
 import { colors } from '../theme';
 import { db } from '../lib/firebase';
 import { hx } from '../live/quiet';

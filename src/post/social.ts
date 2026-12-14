@@ -1,3 +1,4 @@
+import { isFake } from '../live/essai/people';
 import { useEffect, useMemo, useState } from 'react';
 import { useHidden } from '../lib/safety';
 import {
@@ -82,7 +83,7 @@ export function useFollows(me: string | null | undefined, target: string | null 
 }
 
 export async function setFollow(me: string, target: string, on: boolean) {
-  if (me === target) return;
+  if (me === target || isFake(target)) return;
   const b = writeBatch(db);
   const theirs = doc(db, 'users', target, 'followers', me);
   const mine = doc(db, 'users', me, 'following', target);

@@ -13,7 +13,7 @@ import {
   setDoc,
   updateDoc,
   Timestamp,
-} from 'firebase/firestore';
+} from './db';
 import { auth, db } from '../lib/firebase';
 
 // La scène partagée d'un live (Zembo Table, Talk Show) : tout le monde voit la même chose.

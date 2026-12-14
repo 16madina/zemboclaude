@@ -4,7 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Timestamp, collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { Timestamp, collection, limit, onSnapshot, orderBy, query, where } from './db';
 import { auth, db } from '../lib/firebase';
 import { Avatar } from '../lib/profiles';
 import { useSession } from '../lib/session';

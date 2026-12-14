@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Timestamp, doc, onSnapshot } from 'firebase/firestore';
+import { Timestamp, doc, onSnapshot } from './db';
 import { auth, db } from '../lib/firebase';
 import { goneIds } from './chatText';
 
