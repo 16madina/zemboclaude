@@ -4,8 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { THROWS, photoUrl } from './data';
-import { throwImage } from './ThrowFx';
+import { photoUrl } from './data';
+import { ThrowOrGift } from '../live/ThrowOrGift';
 import { useSafety } from '../lib/safety';
 import type { TableLive } from './useTableLive';
 import { Avatar } from '../lib/profiles';
@@ -95,7 +95,6 @@ export function SeatMenuSheet({
   onQuit,
   onBan,
   onProfile,
-  onGifts,
 }: {
   live: TableLive;
   seatN: number | null;
@@ -105,8 +104,6 @@ export function SeatMenuSheet({
   onBan: (who: { uid: string; name: string }) => void;
   /** ouvre le vrai profil d'une vraie personne (pour l'ajouter en ami) */
   onProfile?: (uid: string, name: string) => void;
-  /** ouvre le tiroir des cadeaux pour cette personne */
-  onGifts?: (name: string) => void;
 }) {
   const seat = live.seats.find((s) => s.n === seatN);
   const host = live.role === 'host' || live.role === 'demo';
@@ -134,25 +131,10 @@ export function SeatMenuSheet({
       {/* lancer quelque chose sur la personne (comme au poker) */}
       {!mine && seat?.name && (
         <>
-          <Text style={styles.throwTitle}>Lancer sur {seat.name}</Text>
-          <View style={styles.throwGrid}>
-            {THROWS.map((t) => (
-              <Pressable key={t.kind} onPress={run(() => live.throwAt(seat.n, t.kind))} style={({ pressed }) => [styles.throwBtn, pressed && { opacity: 0.6 }]}>
-                <Image source={throwImage(t.kind)} style={styles.throwImg} contentFit="contain" />
-                <Text style={styles.throwName}>{t.label}</Text>
-              </Pressable>
-            ))}
+          <View style={{ marginBottom: 12 }}>
+            <ThrowOrGift key={seat.n} name={seat.name} onThrow={(kind) => run(() => live.throwAt(seat.n, kind))()} />
           </View>
         </>
-      )}
-      {!mine && seat?.name && onGifts && (
-        <MenuRow
-          label="🎁 Envoyer un cadeau"
-          onPress={() => {
-            onClose();
-            onGifts(seat.name ?? '');
-          }}
-        />
       )}
       {/* la parole : l'hôte la donne, l'invité assis la demande */}
       {host && seat && !seat.host && !mine && live.giveFloor && (
@@ -271,10 +253,5 @@ const styles = StyleSheet.create({
   giftName: { color: colors.white, fontWeight: '800', fontSize: 12 },
   giftCost: { color: 'rgba(243,210,122,0.85)', fontWeight: '700', fontSize: 11 },
   menuRow: { paddingVertical: 13 },
-  throwTitle: { color: colors.textDim, fontSize: 12, fontWeight: '800', letterSpacing: 0.5, marginTop: 2, marginBottom: 8 },
-  throwGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 },
-  throwBtn: { width: '23%', alignItems: 'center', paddingVertical: 9, borderRadius: 14, backgroundColor: colors.surface2, borderWidth: 1, borderColor: 'rgba(212,175,55,0.18)' },
-  throwImg: { width: 38, height: 38 },
-  throwName: { color: colors.textDim, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
   menuText: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });

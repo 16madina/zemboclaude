@@ -57,9 +57,9 @@ Chaque format passe `ask` à `useLiveDock` : titre, bouton, places libres, quand
 
 ## Toucher la photo de quelqu'un
 
-Pas de bouton « tomate » dans la barre du bas des jeux (décision de Madina, 2026-12-14). On touche la photo d'un joueur : sa fiche
-(`src/games/PlayerSheet.tsx`) propose de lui lancer quelque chose, de lui envoyer un cadeau (`dock.giftTo`), de l'applaudir ou de voir son profil.
-Table, Micro Ouvert et Mic d'Or : même chose depuis leur propre fiche.
+Pas de bouton « tomate » dans la barre du bas des jeux (décision de Madina, 2026-12-14). On touche la photo d'une personne : un seul panneau,
+avec deux onglets à côté du solde de Zems, « Lancer » (affiché d'abord) et « Cadeaux ». Le bloc commun est `src/live/ThrowOrGift.tsx`, utilisé par
+la fiche d'un joueur (`src/games/PlayerSheet.tsx`), la Table (`SeatMenuSheet`), le Micro Ouvert et le Mic d'Or (`ThrowSheet`).
 
 ## Commentaires
 

@@ -105,10 +105,10 @@ function Flight({ e, layer, tile }: { e: GameThrow; layer: React.RefObject<Tile 
 }
 
 /** Le menu d'objets d'une fiche joueur : « Lancer sur Awa », comme à la Table */
-export function ThrowGrid({ name, onThrow }: { name: string; onThrow: (kind: string) => void }) {
+export function ThrowGrid({ name, onThrow, bare }: { name: string; onThrow: (kind: string) => void; /** sans le titre */ bare?: boolean }) {
   return (
     <>
-      <Text style={styles.gridTitle}>Lancer sur {name}</Text>
+      {!bare && <Text style={styles.gridTitle}>Lancer sur {name}</Text>}
       <View style={styles.grid}>
         {THROWS.map((k) => (
           <Pressable key={k.kind} onPress={() => onThrow(k.kind)} style={({ pressed }) => [styles.btn, pressed && { opacity: 0.6 }]}>

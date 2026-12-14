@@ -10,6 +10,30 @@ import { Sheet, tap } from '../talk/LiveKit';
 
 /** `first` : le cadeau déjà choisi dans la fiche d'une personne */
 export function GiftDrawer({ open, onClose, to, first }: { open: boolean; onClose: () => void; to: string; first?: string }) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Cadeaux" subtitle={`Pour ${to}`}>
+      <View style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
+        <Balance />
+      </View>
+      <GiftPanel first={first} />
+    </Sheet>
+  );
+}
+
+/** Le solde de Zems */
+export function Balance() {
+  return (
+    <View style={styles.balance}>
+      <LinearGradient colors={goldGradient} style={styles.coin}>
+        <Text style={styles.coinText}>Z</Text>
+      </LinearGradient>
+      <Text style={styles.balanceText}>0 Zem</Text>
+    </View>
+  );
+}
+
+/** La grille des cadeaux */
+export function GiftPanel({ first }: { first?: string }) {
   const [sel, setSel] = useState(first ?? GIFTS[0].name);
   const [seen, setSeen] = useState(first);
   if (first !== seen) {
@@ -17,13 +41,7 @@ export function GiftDrawer({ open, onClose, to, first }: { open: boolean; onClos
     if (first) setSel(first);
   }
   return (
-    <Sheet open={open} onClose={onClose} title="Cadeaux" subtitle={`Pour ${to}`}>
-      <View style={styles.balance}>
-        <LinearGradient colors={goldGradient} style={styles.coin}>
-          <Text style={styles.coinText}>Z</Text>
-        </LinearGradient>
-        <Text style={styles.balanceText}>0 Zem</Text>
-      </View>
+    <>
       <View style={styles.grid}>
         {GIFTS.map((g) => {
           const on = g.name === sel;
@@ -39,12 +57,12 @@ export function GiftDrawer({ open, onClose, to, first }: { open: boolean; onClos
       <View style={styles.soon} accessibilityRole="text">
         <Text style={styles.soonText}>Bientôt : tu pourras envoyer des cadeaux</Text>
       </View>
-    </Sheet>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  balance: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', height: 32, paddingLeft: 6, paddingRight: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(243,210,122,0.5)', marginBottom: 12 },
+  balance: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 32, paddingLeft: 6, paddingRight: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(243,210,122,0.5)' },
   coin: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   coinText: { color: '#1D1405', fontSize: 12, fontWeight: '900' },
   balanceText: { color: colors.text, fontSize: 13.5, fontWeight: '800' },

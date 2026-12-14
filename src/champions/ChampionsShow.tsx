@@ -1159,7 +1159,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         stats={focus && m ? [`${score(focus)} ${score(focus) > 1 ? 'points' : 'point'} dans cette manche`, 'Sur scène en direct'] : ['Sur scène en direct']}
         about="Candidat du Défi des Champions"
         onClose={() => setFocus(null)}
-        onGifts={focus && gifts && !demo ? () => dock.giftTo(nameOf(focus)) : undefined}
+        canGift={gifts && !demo}
         onThrow={focus && gifts ? (kind) => throws.throwAt(focus, kind) : undefined}
         onApplaud={() => [0, 1, 2, 3, 4].forEach((k) => setTimeout(() => dock.fly('👏'), k * 110))}
         onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}

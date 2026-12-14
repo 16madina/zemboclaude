@@ -12,7 +12,7 @@ import { padBottom } from '../lib/keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
 import { goldGradient } from '../theme';
-import { FadeIn, LiveChat, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
+import { FadeIn, LiveChat, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast } from '../talk/LiveKit';
 import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
@@ -267,14 +267,6 @@ const AUTO: [string, string][] = [
   ['Yann', 'Les réponses cachées, ça met la pression 😅'],
   ['Fatou', 'Kenji calcule trop vite 🤯'],
   ['Emma', 'Consonne ! Consonne ! 😂'],
-];
-const GIFTS: Gift[] = [
-  { name: 'Rose', emoji: '🌹', cost: 5 },
-  { name: 'Cœur', emoji: '💖', cost: 10 },
-  { name: 'Lettre d’or', emoji: '🅰️', cost: 20 },
-  { name: 'Étoile', emoji: '⭐', cost: 25 },
-  { name: 'Trophée', emoji: '🏆', cost: 50 },
-  { name: 'Couronne', emoji: '👑', cost: 99 },
 ];
 
 /** `preview` : simple aperçu (live d'exemple de l'accueil), sans caméra en direct ni live sur l'accueil */
@@ -2774,17 +2766,10 @@ function Game({
               ]
             : []
         }
-        gifts={GIFTS}
+        canGift={!training}
         actions={!training}
-        onGifts={focus && !focus.me ? () => dock.giftTo(nameOf(focus)) : undefined}
         onThrow={focus && !focus.me ? (kind) => throws.throwAt(toUid(focus.id), kind) : undefined}
         onClose={() => setFocus(null)}
-        onGift={(g) => {
-          if (!focus) return;
-          floaters.add(g.emoji, undefined, undefined, true);
-          chat.push(profile?.pseudo ?? 'Toi', `a envoyé ${g.emoji} ${g.name} à ${focus.name}`, true);
-          toast.show(`${g.emoji} ${g.name} envoyé à ${focus.name} !`);
-        }}
         onApplaud={() => {
           if (!focus) return;
           tap();

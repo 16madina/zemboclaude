@@ -440,7 +440,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
 
       <GameThrowLayer events={throws.events} tileOf={tileOf} />
       <Toast text={toast.text} top={T + 96} />
-      <ThrowSheet target={throwTo} onGifts={dock.giftTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
+      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
       <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(uid, kind) => throws.throwAt(uid, kind)} gold={colors.gold} />
       <GuestPrepare
         open={role === 'guest' && !ready && !ended}
