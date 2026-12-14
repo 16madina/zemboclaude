@@ -230,7 +230,15 @@ export function useModeration(
 export type Moderation = ReturnType<typeof useModeration>;
 
 /** Demander à monter (ou à jouer) ; `asked` : ma demande est partie */
-export type AskUp = { label: string; asked: boolean; onPress: () => void };
+export type AskUp = { label: string; asked: boolean; onPress: () => void; /** une fois la demande partie, toucher le bouton la retire : on confirme d'abord */ cancels?: boolean };
+const pressAsk = (ask: AskUp) => {
+  tap();
+  if (!ask.asked || !ask.cancels) return ask.onPress();
+  Alert.alert('Ta demande est envoyée', 'L’hôte va te répondre. Tu veux la retirer ?', [
+    { text: 'Attendre', style: 'cancel' },
+    { text: 'Retirer ma demande', style: 'destructive', onPress: ask.onPress },
+  ]);
+};
 type PinInfo = { id: string; uid: string; pseudo: string; text: string };
 function Notice({ pin, slow, essai, ask, onPanel, onPin, style }: { pin: PinInfo | null; slow: number; essai?: boolean; ask?: AskUp | null; onPanel?: () => void; onPin: (p: PinInfo) => void; style?: StyleProp<ViewStyle> }) {
   return (
@@ -238,7 +246,7 @@ function Notice({ pin, slow, essai, ask, onPanel, onPin, style }: { pin: PinInfo
       {(essai || !!onPanel || !!ask) && (
         <View style={styles.chips} pointerEvents="box-none">
           {!!ask && (
-            <Pressable onPress={() => (tap(), ask.onPress())} hitSlop={6} style={[styles.ask, ask.asked && styles.asked]} accessibilityRole="button">
+            <Pressable onPress={() => pressAsk(ask)} hitSlop={6} style={[styles.ask, ask.asked && styles.asked]} accessibilityRole="button">
               <MaterialCommunityIcons name={ask.asked ? 'timer-sand' : 'account-plus'} size={17} color={ask.asked ? M.goldLight : M.ink} />
               <Text style={[styles.askText, ask.asked && { color: M.goldLight }]}>{ask.asked ? 'Demande envoyée' : ask.label}</Text>
             </Pressable>

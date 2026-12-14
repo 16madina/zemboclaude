@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LettresGhost } from '../../games/LettresDor';
 import { MotDorGhost } from '../../games/MotDor';
 import { ChampionsGhost } from '../../champions/ChampionsShow';
@@ -8,6 +8,7 @@ import { essai } from '../db';
 import { LiveSwiper } from '../LiveSwiper';
 import { FORMAT_LABEL, type OnAirLive } from '../onair';
 import { GhostContext } from './ghost';
+import { SCRIPTED } from './crowd';
 import { HOST } from './people';
 
 // Répétition en spectateur : j'entre dans un live fictif déjà commencé, par le vrai écran spectateur.
@@ -35,7 +36,7 @@ function Show({ format, onClose }: { format: EssaiFormat; onClose: () => void })
       if (!essai.ready(room)) return;
       clearInterval(t);
       const now = Date.now();
-      setLive({ room, uid: HOST.uid, format, title: FORMAT_LABEL[format], pseudo: HOST.pseudo, name: HOST.pseudo, viewers: 0, startedAt: now, aliveAt: now, description: '', rules: '', comments: 'all', audience: 'all', category: '', mode: 'video' });
+      setLive({ room, uid: HOST.uid, format, title: SCRIPTED[format]?.title ?? FORMAT_LABEL[format], pseudo: HOST.pseudo, name: HOST.pseudo, viewers: 0, startedAt: now, aliveAt: now, description: '', rules: '', comments: 'all', audience: 'all', category: '', mode: 'video' });
     }, 300);
     return () => {
       clearInterval(t);
@@ -54,7 +55,7 @@ function Show({ format, onClose }: { format: EssaiFormat; onClose: () => void })
       {live ? (
         <LiveSwiper lives={[live]} start={0} onClose={onClose} />
       ) : (
-        <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+        // un simple voile, pas une fenêtre : sur iPhone, une fenêtre qui se ferme pendant que le live s'ouvre bloque l'écran
           <View style={styles.wait}>
             <ActivityIndicator color={colors.gold} size="large" />
             <Text style={styles.text}>{Ghost ? 'Une partie fictive se prépare…' : 'Un live fictif se prépare…'}</Text>
@@ -62,7 +63,6 @@ function Show({ format, onClose }: { format: EssaiFormat; onClose: () => void })
               <Text style={styles.cancel}>Annuler</Text>
             </Pressable>
           </View>
-        </Modal>
       )}
     </>
   );
@@ -70,7 +70,7 @@ function Show({ format, onClose }: { format: EssaiFormat; onClose: () => void })
 
 const styles = StyleSheet.create({
   ghost: { position: 'absolute', top: 0, overflow: 'hidden', opacity: 0 },
-  wait: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, backgroundColor: 'rgba(8,6,4,0.94)' },
+  wait: { ...StyleSheet.absoluteFill, zIndex: 100, alignItems: 'center', justifyContent: 'center', gap: 16, backgroundColor: 'rgba(8,6,4,0.94)' },
   text: { color: colors.text, fontSize: 16, fontWeight: '700' },
   cancel: { color: colors.textDim, fontSize: 14, fontWeight: '700', padding: 6 },
 });

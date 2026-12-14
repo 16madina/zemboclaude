@@ -662,7 +662,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     // Grand Buzz et départages : le gros bouton BUZZ du candidat prend la place des cadeaux
     tight: buzzing,
     noGifts: !gifts,
-    ask: !isHost && queueOn && !onStageMe ? { label: freeSeat ? 'Prendre une place' : 'Demander à jouer', asked: st.role === 'requested', onPress: () => joinStage() } : null,
+    ask: !isHost && queueOn && !onStageMe ? { label: freeSeat ? 'Prendre une place' : 'Demander à jouer', asked: st.role === 'requested', cancels: true, onPress: () => joinStage() } : null,
     tools: buzzing ? (
       p.floor === me ? null : (
         <BuzzButton state={canBuzz ? 'open' : lockedList.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'} onPress={() => void pressBuzz()} />

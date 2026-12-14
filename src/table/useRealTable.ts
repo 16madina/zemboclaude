@@ -118,13 +118,15 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const lastThrow = useRef(0);
   const prevStage = useRef<string[] | null>(null);
   useEffect(() => {
+    // tant que la scène n'est pas lue, on ne sait pas qui était déjà là : pas de fausse arrivée
+    if (!stage.exists) return;
     const cur = stage.stage.filter(Boolean);
     const prev = prevStage.current;
     prevStage.current = cur;
     if (!prev) return;
     cur.filter((u) => !prev.includes(u)).forEach((u) => post({ name: stage.names[u] || 'Invité', text: 'a rejoint la table 🎉', system: true }));
     prev.filter((u) => !cur.includes(u)).forEach((u) => post({ name: stage.names[u] || 'Invité', text: 'a quitté la table et rejoint les spectateurs', system: true }));
-  }, [stage.stage, stage.names, post]);
+  }, [stage.exists, stage.stage, stage.names, post]);
   const chat: ChatMsg[] = useMemo(
     () =>
       [

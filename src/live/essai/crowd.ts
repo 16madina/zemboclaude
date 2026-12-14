@@ -18,7 +18,7 @@ const LYRICS = 'J’arrive ici sans faire de bruit\nAvec mes mots au fond du cœ
 const GAMES = ['lettres', 'motdor', 'champions', 'karaoke'];
 const HANDS = ['table', 'openmic'];
 /** Lives sans partie à faire tourner : leur animateur fictif est joué ici (dans les jeux, c'est le vrai jeu qui tourne) */
-const SCRIPTED: Record<string, { title: string; seats: number; seated: number }> = { table: { title: 'L’amour et l’argent : peut-on tout partager ?', seats: 5, seated: 3 }, live: { title: 'On papote entre nous', seats: 6, seated: 2 } };
+export const SCRIPTED: Record<string, { title: string; seats: number; seated: number }> = { table: { title: 'L’amour et l’argent : peut-on tout partager ?', seats: 5, seated: 3 }, live: { title: 'On papote entre nous', seats: 6, seated: 2 } };
 const MOD_PERMS = ['delete', 'mute', 'ban', 'pin', 'guests', 'filter'];
 const refuse = (message: string) => {
   throw Object.assign(new Error(message), { code: 'functions/failed-precondition' });

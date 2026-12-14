@@ -341,13 +341,14 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   const before = useRef<string[] | null>(null);
   const stageKey = stage.stage.filter(Boolean).join(',');
   useEffect(() => {
+    if (!stage.exists) return;
     const cur = stageKey ? stageKey.split(',') : [];
     const old = before.current;
     before.current = cur;
     const up = old && cur.find((u) => !old.includes(u));
     if (up && up !== me) toast.show(`${stage.names[up] || 'Un invité'} rejoint le live`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageKey]);
+  }, [stageKey, stage.exists]);
 
   const [sheet, setSheet] = useState<'guests' | 'duo' | null>(null);
   const close = () => setSheet(null);
@@ -650,7 +651,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     onClose,
     onEnd,
     extra: extras,
-    ask: role === 'viewer' && stage.canRequest && !duo ? { label: audio ? 'Demander la parole' : 'Demander à monter', asked, onPress: askRise } : null,
+    ask: role === 'viewer' && stage.canRequest && !duo ? { label: audio ? 'Demander la parole' : 'Demander à monter', asked, cancels: true, onPress: askRise } : null,
     // à droite du champ (maquette) : le micro, les invités, puis la rose, les cadeaux, le partage et les trois points
     tools: (
       <>

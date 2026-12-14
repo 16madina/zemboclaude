@@ -153,6 +153,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
   // les annonces (arrivées sur scène) en message éphémère
   const prev = useRef<string[] | null>(null);
   useEffect(() => {
+    if (!stage.exists) return;
     const cur = stage.stage.filter(Boolean);
     const before = prev.current;
     prev.current = cur;
@@ -228,6 +229,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
         ? {
             label: 'Demander à monter',
             asked: riseAsked,
+            cancels: true,
             onPress: () => {
               if (!riseAsked) return askRise();
               run(stage.cancelRequest());
