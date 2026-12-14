@@ -27,7 +27,8 @@ import { useStage } from '../live/stage';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { JoinSheet } from './JoinSheet';
-import { fakePhoto, isFake } from '../live/essai/people';
+import { useGhost } from '../live/essai/ghost';
+import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
@@ -308,6 +309,13 @@ export function LettresDor({
   );
 }
 
+/** Répétition en spectateur : la partie d'un animateur fictif, jouée pour de vrai mais jamais affichée */
+export function LettresGhost() {
+  return <Game onClose={() => {}} quiet muted />;
+}
+/** Les joueurs fictifs de départ */
+const ghostStage = (): Player[] => CROWD.slice(0, 4).map((p, i) => ({ id: p.uid, name: p.pseudo, photo: fakePhoto(p.uid), level: LEVELS[i % LEVELS.length], score: 5 + i, last: 0, bot: true }));
+
 function Game({
   onClose,
   preview,
@@ -324,17 +332,20 @@ function Game({
   resume?: boolean;
 }) {
   useQuiet(quiet);
+  // répétition en spectateur : cet écran (invisible) joue l'hôte fictif. Il va vite : une épreuve par tour, réponses rapides
+  const ghost = useGhost();
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
   const safety = useSafety();
-  const myUid = auth.currentUser?.uid ?? '';
+  const myUid = ghost?.uid ?? auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
   const sfx = useSfx(!muted);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const T = insets.top;
-  const { profile } = useSession();
+  const session = useSession();
+  const profile = ghost ? { ...session.profile!, pseudo: ghost.pseudo, prenom: ghost.pseudo, nom: '' } : session.profile;
   const toast = useToast();
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 3800);
   const floaters = useFloaters();
@@ -354,7 +365,9 @@ function Game({
   };
   // aperçu (live d'exemple de l'accueil) : la partie est déjà lancée, 4 joueurs sur scène, tu regardes
   const [stage, setStage] = useState<Player[]>(() =>
-    preview
+    ghost
+      ? ghostStage()
+      : preview
       ? [worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2]), fresh(HOST_SEAT)]
       : [ME, worldPlayer('moussa', LEVELS[0]), worldPlayer('awa', LEVELS[1]), worldPlayer('kenji', LEVELS[2])],
   );
@@ -362,8 +375,8 @@ function Game({
   const [crowns, setCrowns] = useState<Crowns>({});
   const [manche, setManche] = useState(1);
   const [stageIdx, setStageIdx] = useState(0);
-  const [epreuve, setEpreuve] = useState(0);
-  const [phase, setPhase] = useState<Phase>(preview ? 'intro' : 'mode');
+  const [epreuve, setEpreuve] = useState(ghost ? 2 : 0);
+  const [phase, setPhase] = useState<Phase>(preview || ghost ? 'intro' : 'mode');
   // salle d'attente : fin du compte à rebours (heure de l'hôte), et l'heure qui avance pour l'afficher
   const [lobbyUntil, setLobbyUntil] = useState(0);
   const [lobbyNow, setLobbyNow] = useState(Date.now());
@@ -426,9 +439,9 @@ function Game({
   const [accepted, setAccepted] = useState<string[]>([]);
   // les joueurs du début de la manche (ils remontent si personne d'autre n'est accepté)
   const mancheStart = useRef<Player[]>([]);
-  const [level, setLevel] = useState<Level>('difficile');
+  const [level, setLevel] = useState<Level>(ghost ? 'facile' : 'difficile');
   const [trainBots, setTrainBots] = useState<Player[]>(() => pickBots('difficile'));
-  const [hostPlays, setHostPlays] = useState(!preview); // l'hôte prend une des 4 places, ou présente sans jouer
+  const [hostPlays, setHostPlays] = useState(!preview && !ghost); // l'hôte prend une des 4 places, ou présente sans jouer
   // le formulaire : autant de places à choisir que de joueurs à côté de l'hôte
   const planSlots = training || preview ? 0 : size - (hostPlays ? 1 : 0);
   useEffect(() => {
@@ -488,7 +501,7 @@ function Game({
   const [myMic, setMyMic] = useState(true);
   // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
   const [over, setOver] = useState<LiveOver | null>(null);
-  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
+  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && myUid ? `lettres-${myUid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -501,7 +514,7 @@ function Game({
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
-  const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
+  const st = useStage(sharedRoom, { host: !follower, /* 4 : l'hôte peut présenter sans jouer, les quatre joueurs sont alors des invités */ slots: 4, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     // éliminé entre amis : on reste à l'écran, caméra allumée
@@ -806,7 +819,7 @@ function Game({
         const answers: Record<string, Answer | null> = {};
         for (const b of stage.filter((p) => !p.me && !p.real)) {
           const c = botCount(s.reach, target, b.level);
-          answers[b.id] = Math.random() < 0.05 ? null : { at: rand(0.35, 0.92) * duration, value: c.value, steps: c.steps };
+          answers[b.id] = Math.random() < 0.05 ? null : { at: (ghost ? rand(0.14, 0.3) : rand(0.35, 0.92)) * duration, value: c.value, steps: c.steps };
         }
         botAnswers.current = answers;
         setData({ kind: 'C', plaques, target, best: s.best, bestSteps: s.steps, reach: s.reach });
@@ -900,7 +913,7 @@ function Game({
         const answers: Record<string, Answer | null> = {};
         for (const b of stage.filter((p) => !p.me && !p.real)) {
           const w = botWord(sol, b.level);
-          answers[b.id] = !w || Math.random() < 0.05 ? null : { at: rand(0.27, 0.9) * duration, word: w };
+          answers[b.id] = !w || Math.random() < 0.05 ? null : { at: (ghost ? rand(0.14, 0.3) : rand(0.27, 0.9)) * duration, word: w };
         }
         botAnswers.current = answers;
         setData({ kind: 'L', letters, sol });
@@ -1060,7 +1073,7 @@ function Game({
   // ── reprise après une coupure : l'hôte retrouve sa partie telle qu'elle était publiée ──
   // mêmes joueurs, mêmes scores, même manche ; l'épreuve en cours recommence depuis le début
   const resumed = useRef(false);
-  const needStageSync = useRef(false);
+  const needStageSync = useRef(!!ghost);
   useEffect(() => {
     if (!resume || follower || resumed.current || !myUid) return;
     resumed.current = true;
@@ -1369,7 +1382,7 @@ function Game({
         if (champMe) recap.current.gamesWon += 1;
       }
     }
-    if (manche >= MANCHES) {
+    if (manche >= MANCHES && !ghost) {
       setOverlay({ who: winner, ranking });
       setPhase('end');
       return;
@@ -1481,7 +1494,7 @@ function Game({
       // les points continuent jusqu'à la finale (ils repartent de zéro seulement à la manche suivante)
       setStage((ps) => ps.filter((p) => p.id !== out.id));
       setStageIdx((s) => s + 1);
-      setEpreuve(0);
+      setEpreuve(ghost ? 2 : 0);
       setOverlay(null);
       setPhase('intro');
     }, 4500);
@@ -1515,7 +1528,7 @@ function Game({
       if (up.some((p) => p.me)) toast.show('À toi ! Tu montes sur scène 🎤');
       setManche((m) => m + 1);
       setStageIdx(stageFor(1 + up.length));
-      setEpreuve(0);
+      setEpreuve(ghost ? 2 : 0);
       setOverlay(null);
       setPhase('intro');
     }, 5500);
@@ -1540,7 +1553,7 @@ function Game({
     setStage(seats);
     setLobbyUntil(0);
     setStageIdx(stageFor(seats.length));
-    setEpreuve(0);
+    setEpreuve(ghost ? 2 : 0);
     setPhase('intro');
   };
   // salle d'attente : une place libre touchée = la personne s'assoit, sans validation de l'hôte

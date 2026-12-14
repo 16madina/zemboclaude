@@ -138,3 +138,46 @@ test('aucun écran de live ne parle directement à la vraie base', () => {
   const found = execSync("grep -rl \"'firebase/firestore'\" src/live src/games src/champions src/table src/talk src/karaoke || true", { encoding: 'utf8' }).trim().split('\n');
   assert.deepEqual(found.filter((f) => !f.includes('__tests__')), ['src/live/db.ts']);
 });
+
+// ── en spectateur : l'hôte est fictif ──
+function watching(fmt: string) {
+  let ms = 1_000_000;
+  const mem = new MemDb(() => stamp(ms));
+  const c = crowd(mem, () => 'moi', stamp, () => 0.5, () => ms);
+  c.open(fmt);
+  const room = `${fmt}-essai-aissatou`;
+  const go = (s: number) => {
+    for (let i = 0; i < s; i++) {
+      ms += 1000;
+      c.tick();
+    }
+  };
+  const live = () => mem.read(`lives/${room}`) as { stage: string[]; muted: string[]; names: Record<string, string> };
+  return { mem, c, go, live, room };
+}
+
+test('spectateur : ma demande est acceptée, même quand tout est pris', () => {
+  const { mem, go, live, room } = watching('table');
+  assert.equal(live().stage.filter(Boolean).length, 3);
+  go(10);
+  mem.update(`lives/${room}`, { stage: ['essai-awa', 'essai-marco', 'essai-sophie', 'essai-junior', 'essai-kader'] });
+  mem.set(`lives/${room}/requests/moi`, { pseudo: 'Madina', createdAt: new Mark('time') });
+  go(7);
+  assert.ok(live().stage.includes('moi'));
+  assert.equal(live().names.moi, 'Madina');
+  assert.ok(live().muted.includes('moi'));
+  assert.equal(mem.read(`lives/${room}/requests/moi`), undefined);
+  // je lève la main : l'hôte me donne la parole
+  mem.set(`lives/${room}/hands/moi`, { createdAt: new Mark('time') });
+  go(5);
+  assert.equal(live().muted.includes('moi'), false);
+});
+
+test('spectateur : si je ne demande rien, l’hôte m’invite une fois', () => {
+  const { mem, go, room } = watching('live');
+  go(50);
+  assert.ok(mem.read(`lives/${room}/calls/moi`));
+  mem.remove(`lives/${room}/calls/moi`);
+  go(60);
+  assert.equal(mem.read(`lives/${room}/calls/moi`), undefined);
+});

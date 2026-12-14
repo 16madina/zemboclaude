@@ -8,7 +8,8 @@ import { app, auth } from '../lib/firebase';
 import { reportError } from '../lib/errors';
 import { keepConnected } from './connection';
 import { essai } from './db';
-import { isFake } from './essai/people';
+import { useGhost } from './essai/ghost';
+import { fakeRoom, isFake } from './essai/people';
 
 // Caméras et micros des lives (LiveKit).
 // La vidéo en direct demande du code natif qu'Expo Go n'a pas : dans Expo Go, l'app marche
@@ -108,7 +109,10 @@ const failed = (what: string) => (e: unknown) => {
   if (/permission|notallowed|denied|not allowed/i.test(msg)) warnBlocked(what);
 };
 
-export function useLiveMedia(room: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; /** cette personne est muette chez moi (live à deux) */ hush?: string | null; /** mon écran est partagé (hôte) */ screen?: boolean; onScreenFail?: () => void }) {
+export function useLiveMedia(live: string | null, opts: { publish: boolean; mic: boolean; name?: string; audio?: boolean; camera?: boolean; /** cette personne est muette chez moi (live à deux) */ hush?: string | null; /** mon écran est partagé (hôte) */ screen?: boolean; onScreenFail?: () => void }) {
+  // répétition en spectateur : l'animateur fictif n'a pas de vidéo ; moi, j'ai ma caméra dans ma propre salle, où personne ne peut entrer
+  const ghost = useGhost();
+  const room = ghost ? null : fakeRoom(live) && auth.currentUser ? `live-${auth.currentUser.uid}` : live;
   const [status, setStatus] = useState<MediaStatus>('off');
   const [error, setError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -282,7 +286,7 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   const speakers = (): Set<string> => {
     const r = roomRef.current;
     const out = new Set<string>();
-    if (room && essai.room() === room && essai.talker()) out.add(essai.talker());
+    if (live && essai.room() === live && essai.talker()) out.add(essai.talker());
     if (!r || status !== 'on') return out;
     for (const p of r.activeSpeakers) out.add(p === r.localParticipant ? 'me' : p.identity);
     return out;

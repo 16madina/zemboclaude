@@ -213,7 +213,7 @@ export function useModeration(
   const can = !!live && perms.size > 0;
   /** au-dessus des commentaires : le bouton Modération (créateur et modérateurs), le commentaire épinglé, le mode lent */
   const notice =
-    can || control.pin || control.slow ? (
+    can || opts.essai || control.pin || control.slow ? (
       <Notice
         pin={control.pin}
         slow={isHost ? 0 : control.slow}

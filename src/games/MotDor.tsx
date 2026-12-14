@@ -38,7 +38,8 @@ import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
 import { Backdrop } from './LettresDor';
 import { JoinSheet } from './JoinSheet';
-import { fakePhoto, isFake } from '../live/essai/people';
+import { useGhost } from '../live/essai/ghost';
+import { CROWD, fakePhoto, isFake } from '../live/essai/people';
 import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
@@ -244,6 +245,11 @@ export function MotDor({
   );
 }
 
+/** Répétition en spectateur : la partie d'un animateur fictif, jouée pour de vrai mais jamais affichée */
+export function MotDorGhost() {
+  return <Game onClose={() => {}} quiet muted />;
+}
+
 function Game({
   onClose,
   preview,
@@ -260,15 +266,18 @@ function Game({
   resume?: boolean;
 }) {
   useQuiet(quiet);
+  // répétition en spectateur : cet écran (invisible) joue l'hôte fictif. Ses joueurs tapent vite : mon tour arrive bientôt
+  const ghost = useGhost();
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
-  const myUid = auth.currentUser?.uid ?? '';
+  const myUid = ghost?.uid ?? auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const T = insets.top;
-  const { profile } = useSession();
+  const session = useSession();
+  const profile = ghost ? { ...session.profile!, pseudo: ghost.pseudo, prenom: ghost.pseudo, nom: '' } : session.profile;
   const toast = useToast();
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 4200);
   const floaters = useFloaters();
@@ -291,7 +300,7 @@ function Game({
   const size = duo ? 2 : 4;
   // les places à côté de l'hôte : un ami invité, ou ouverte à tous (null)
   const [seatPlan, setSeatPlan] = useState<SeatPick[]>([]);
-  const [hostPlays, setHostPlays] = useState(!preview);
+  const [hostPlays, setHostPlays] = useState(!preview && !ghost);
   const [stage, setStage] = useState<P[]>([]);
   const [out, setOut] = useState<string[]>([]); // éliminés de la partie en cours (vignette grisée)
   const [phase, setPhase] = useState<Phase>('lobby');
@@ -394,7 +403,7 @@ function Game({
   const [myMic, setMyMic] = useState(true);
   // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
   const [over, setOver] = useState<LiveOver | null>(null);
-  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
+  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && myUid ? `motdor-${myUid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -407,7 +416,7 @@ function Game({
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
-  const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
+  const st = useStage(sharedRoom, { host: !follower, /* 4 : l'hôte peut présenter sans jouer, les quatre joueurs sont alors des invités */ slots: 4, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
   useWatching(follower && !quiet && !ended ? follow!.room : null);
   const media = useLiveMedia(sharedRoom, {
     // l'hôte parle toujours à son live (même s'il présente sans jouer) ; caméra seulement quand il est sur scène.
@@ -488,6 +497,7 @@ function Game({
   // aperçu (live d'exemple de l'accueil) : la partie démarre tout de suite, 4 joueurs sur scène, tu regardes
   useEffect(() => {
     if (preview) startGame(lobbyPlayers(false));
+    if (ghost) startGame(CROWD.slice(0, 4).map((x) => ({ id: x.uid, name: x.pseudo, photo: fakePhoto(x.uid), bot: true, skill: 0.7 })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -511,7 +521,7 @@ function Game({
       setTyping('');
       setRevealRow(null);
       busyRef.current = false;
-      canFindRef.current = !p || p.me ? true : Math.random() < botFindChance(p.skill, LEVELS[levelIdx]);
+      canFindRef.current = !p || p.me ? true : ghost ? turnPos === 0 : Math.random() < botFindChance(p.skill, LEVELS[levelIdx]);
       turnStartRef.current = Date.now();
       turnTotalRef.current = turnTime(LEVELS[levelIdx], levelRef.current);
       setTimeLeft(turnTotalRef.current);
@@ -609,12 +619,12 @@ function Game({
           k += 1;
           setTyping(guess.slice(0, k));
           sfx('key');
-          if (k < L) setTimeout(typeNext, rand(150, 260));
+          if (k < L) setTimeout(typeNext, ghost ? rand(70, 120) : rand(150, 260));
           else setTimeout(() => submit(guess, false), 420);
         };
         typeNext();
       },
-      rand(2200, 4200) + L * 250,
+      ghost ? rand(700, 1300) : rand(2200, 4200) + L * 250,
     );
   };
 
@@ -926,6 +936,17 @@ function Game({
     startGame([champ, ...up]);
   };
 
+  // l'hôte fictif relance tout seul la partie suivante
+  const again = useRef(newGame);
+  useEffect(() => {
+    again.current = newGame;
+  });
+  useEffect(() => {
+    if (!ghost || phase !== 'champion') return;
+    const t = setTimeout(() => again.current(), 8000);
+    return () => clearTimeout(t);
+  }, [ghost, phase]);
+
   // ── salle d'attente (vrai live) : un ami prend sa place, les autres une place ouverte ──
   useEffect(() => {
     if (phase !== 'room' || follower) return;
@@ -1183,7 +1204,7 @@ function Game({
   // ── reprise après une coupure : l'hôte retrouve sa partie (mêmes joueurs, mêmes scores) ;
   // le niveau en cours recommence avec de nouveaux mots ──
   const resumed = useRef(false);
-  const needStageSync = useRef(false);
+  const needStageSync = useRef(!!ghost);
   useEffect(() => {
     if (!resume || follower || resumed.current || !myUid) return;
     resumed.current = true;

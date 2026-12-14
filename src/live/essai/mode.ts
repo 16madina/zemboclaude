@@ -14,4 +14,12 @@ const sub = (f: () => void) => {
   subs.add(f);
   return () => void subs.delete(f);
 };
+/** Dans la répétition, je suis l'hôte, ou je regarde (et je demande à monter) */
+export type EssaiRole = 'host' | 'viewer';
+let role: EssaiRole = 'host';
+export function setEssaiRole(r: EssaiRole) {
+  role = r;
+  subs.forEach((f) => f());
+}
+export const useEssaiRole = () => useSyncExternalStore(sub, () => role);
 export const useEssai = () => useSyncExternalStore(sub, essaiOn);

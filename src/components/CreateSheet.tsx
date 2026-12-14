@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
-import { setEssai, useEssai } from '../live/essai/mode';
+import { setEssai, setEssaiRole, useEssai, useEssaiRole } from '../live/essai/mode';
 
 export type LoungeKind = 'talk' | 'table' | 'world' | 'game' | 'motdor' | 'champions' | 'million' | 'live';
 
@@ -38,6 +38,7 @@ export function CreateSheet({
 }) {
   const insets = useSafeAreaInsets();
   const essai = useEssai();
+  const role = useEssaiRole();
   const { width } = useWindowDimensions();
   const inner = width - 32;
   const smallW = (inner - 2 * 10) / 3;
@@ -59,17 +60,32 @@ export function CreateSheet({
         <Pressable onPress={() => setEssai(!essai)} style={[styles.essai, essai && styles.essaiOn]} accessibilityRole="switch" accessibilityState={{ checked: essai }}>
           <View style={{ flex: 1 }}>
             <Text style={styles.essaiTitle}>Répétition</Text>
-            <Text style={styles.essaiSub}>{essai ? 'Personne ne te verra : le public est fictif. Choisis un live.' : 'Essaie un live avec un public fictif'}</Text>
+            <Text style={styles.essaiSub}>{essai ? 'Tout est fictif : personne ne te verra.' : 'Essaie un live avec un public fictif'}</Text>
           </View>
           <Switch value={essai} onValueChange={setEssai} trackColor={{ true: colors.gold, false: '#4A4854' }} />
         </Pressable>
-        <Text style={styles.section}>{essai ? 'RÉPÉTER UN LIVE' : 'EN DIRECT'}</Text>
+        {essai && (
+          <View style={styles.roles}>
+            {(
+              [
+                ['host', 'Je suis l’hôte', 'Je lance le live'],
+                ['viewer', 'Je suis spectateur', 'Je regarde et je demande à monter'],
+              ] as const
+            ).map(([id, label, what]) => (
+              <Pressable key={id} onPress={() => setEssaiRole(id)} style={[styles.role, role === id && styles.essaiOn]} accessibilityRole="radio" accessibilityState={{ checked: role === id }}>
+                <Text style={[styles.roleText, role === id && { color: colors.goldLight }]}>{label}</Text>
+                <Text style={styles.essaiSub}>{what}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <Text style={styles.section}>{essai ? (role === 'viewer' ? 'ENTRER DANS UN LIVE FICTIF' : 'RÉPÉTER UN LIVE') : 'EN DIRECT'}</Text>
         <View style={styles.row}>
           {LIVES.map((o) => (
             <Card key={o.id} o={o} w={bigW} imageH={bigW * 0.72} onPress={() => onPick(o.id)} />
           ))}
         </View>
-        <Text style={styles.section}>{essai ? 'RÉPÉTER UN JEU' : 'JEUX EN LIVE'}</Text>
+        <Text style={styles.section}>{essai ? (role === 'viewer' ? 'ENTRER DANS UNE PARTIE FICTIVE' : 'RÉPÉTER UN JEU') : 'JEUX EN LIVE'}</Text>
         <View style={styles.row}>
           {GAMES.map((o) => (
             <Card key={o.id} o={o} w={smallW} imageH={smallW * 0.82} small onPress={() => onPick(o.id)} />
@@ -164,6 +180,9 @@ const styles = StyleSheet.create({
   publishSub: { color: 'rgba(26,20,8,0.75)', fontSize: 11.5, fontWeight: '700' },
   essai: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(255,255,255,0.05)' },
   essaiOn: { borderColor: colors.gold, backgroundColor: 'rgba(212,175,55,0.14)' },
+  roles: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  role: { flex: 1, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  roleText: { color: colors.text, fontSize: 14.5, fontWeight: '800' },
   essaiTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
   essaiSub: { color: colors.textDim, fontSize: 12.5, marginTop: 1 },
   section: { color: colors.textDim, fontSize: 12, fontWeight: '900', letterSpacing: 1.5, marginTop: 16, marginBottom: 8 },

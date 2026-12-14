@@ -1,5 +1,5 @@
 import type { Data, MemDb } from './mem';
-import { CROWD, TROLL, fakeOf, isFake } from './people';
+import { CROWD, HOST, TROLL, fakeOf, fakeRoom, isFake } from './people';
 
 // Le public fictif d'une répétition, et le « serveur » qui applique la modération à sa place.
 // Il vit dans la petite base de la répétition (mem.ts) comme de vraies personnes : il arrive, commente, demande à monter,
@@ -17,6 +17,8 @@ const REPLIES = ['Oui, exactement 👏🏾', 'Merci de me répondre 💛', 'Ah d
 const LYRICS = 'J’arrive ici sans faire de bruit\nAvec mes mots au fond du cœur\nCe soir je pose ce qui me suit\nEt je repars un peu meilleur';
 const GAMES = ['lettres', 'motdor', 'champions', 'karaoke'];
 const HANDS = ['table', 'openmic'];
+/** Lives sans partie à faire tourner : leur animateur fictif est joué ici (dans les jeux, c'est le vrai jeu qui tourne) */
+const SCRIPTED: Record<string, { title: string; seats: number; seated: number }> = { table: { title: 'L’amour et l’argent : peut-on tout partager ?', seats: 5, seated: 3 }, live: { title: 'On papote entre nous', seats: 6, seated: 2 } };
 const MOD_PERMS = ['delete', 'mute', 'ban', 'pin', 'guests', 'filter'];
 const refuse = (message: string) => {
   throw Object.assign(new Error(message), { code: 'functions/failed-precondition' });
@@ -48,7 +50,9 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
     const clean = words.reduce((s, w) => s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '•••'), text);
     mem.set(`onAir/${room}/chat/${mem.newId()}`, { uid, pseudo: fakeOf(uid)?.pseudo ?? '', text: clean, createdAt: now(), ...(reply ? { reply } : {}) });
   };
-  const count = () => mem.read(`onAir/${room}`) && mem.update(`onAir/${room}`, { viewers: here().length });
+  const count = () => mem.read(`onAir/${room}`) && mem.update(`onAir/${room}`, { viewers: mem.list(`onAir/${room}/viewers`).length });
+  /** je répète en spectateur : l'hôte est fictif */
+  const viewing = () => fakeRoom(room);
   /** Assoit quelqu'un à la première place libre */
   const seat = (uid: string, pseudo: string) => {
     const stage = [...(live().stage ?? [])];
@@ -99,7 +103,10 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
       const asks = mem.list(`lives/${room}/requests`);
       const busy = new Set([...(l.stage ?? []), ...(l.queue ?? []).map((q) => q.uid), ...asks.map((a) => a.id)]);
       const who = inside.find((u) => !busy.has(u) && u !== TROLL);
-      if (who && asks.length < 3) {
+      const free = (l.stage ?? []).filter((x) => !x).length;
+      // je regarde : le public me laisse une place libre un moment, et peu de monde attend avant moi
+      const mine = viewing() && l.open && free === 1 && t < 60;
+      if (who && !mine && asks.length < (viewing() ? 2 : 3)) {
         if (!(l.open && !mem.read(`lives/${room}/game/state`)?.m && seat(who, fakeOf(who)!.pseudo))) ask(who);
       }
       askAt = t + (asks.length ? 12 : 6);
@@ -108,12 +115,38 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
     for (const c of mem.list(`lives/${room}/calls`)) {
       if (isFake(c.id) && clock() - time(c.data.createdAt) > 2500 && !mem.read(`lives/${room}/requests/${c.id}`)) ask(c.id);
     }
+    if (viewing() && SCRIPTED[format()]) hosting();
     // micro coupé, ils lèvent la main pour parler
     if (t % 15 === 0 && HANDS.includes(format())) {
       const who = onStage().find((u) => (l.muted ?? []).includes(u) && !mem.read(`lives/${room}/hands/${u}`));
       if (who) mem.set(`lives/${room}/hands/${who}`, { createdAt: now() });
     }
     if (t % 3 === 0) talker = rnd() < 0.3 ? '' : (pick(onStage().filter((u) => !(l.muted ?? []).includes(u))) ?? '');
+  }
+
+  /** L'animateur fictif (Table, live normal) : il accepte les demandes, donne la parole, et m'invite si je ne demande rien */
+  function hosting() {
+    const age = (d: Data) => clock() - time(d.createdAt);
+    const full = `lives/${room}`;
+    if (t % 10 === 0) mem.update(`onAir/${room}`, { aliveAt: now() });
+    for (const a of mem.list(`${full}/requests`)) {
+      const stage = live().stage ?? [];
+      const free = stage.filter((x) => !x).length;
+      const mine = !isFake(a.id);
+      if (age(a.data) < (mine ? 5000 : 8000)) continue;
+      // complet : quelqu'un redescend pour me laisser sa place
+      if (mine && !free) return mem.update(full, { stage: stage.map((x, i) => (i === stage.length - 1 ? '' : x)) });
+      if (!(mine ? free : free > 2) || !seat(a.id, String(a.data.pseudo ?? ''))) continue;
+      if (format() === 'table') mem.update(full, { muted: [...(live().muted ?? []), a.id] });
+      mem.remove(`${full}/requests/${a.id}`);
+      mem.remove(`${full}/calls/${a.id}`);
+    }
+    for (const h of mem.list(`${full}/hands`)) {
+      if (age(h.data) < 4000) continue;
+      mem.update(full, { muted: (live().muted ?? []).filter((u) => u !== h.id) });
+      mem.remove(`${full}/hands/${h.id}`);
+    }
+    if (t === 50 && !(live().stage ?? []).includes(me()) && !mem.read(`${full}/requests/${me()}`)) mem.set(`${full}/calls/${me()}`, { createdAt: now() });
   }
 
   const stop = () => {
@@ -231,8 +264,32 @@ export function crowd(mem: MemDb, me: () => string, at: (ms: number) => unknown,
         return refuse('Action inconnue.');
     }
   }
+  /** Ouvre le live d'un animateur fictif (Table, live normal), déjà commencé */
+  function open(fmt: string) {
+    const s = SCRIPTED[fmt];
+    if (!s) return;
+    const on = CROWD.slice(0, s.seated);
+    const r = `${fmt}-${HOST.uid}`;
+    mem.set(`lives/${r}`, {
+      host: HOST.uid,
+      stage: Array.from({ length: s.seats }, (_, i) => on[i]?.uid ?? ''),
+      names: Object.fromEntries([HOST, ...on].map((p) => [p.uid, p.pseudo])),
+      muted: fmt === 'table' ? on.slice(1).map((p) => p.uid) : [],
+      camOff: [],
+      queue: [],
+      perf: null,
+      capacity: s.seats + 1,
+      seating: { friends: false, invited: [] },
+      since: now(),
+    });
+    mem.set(`onAir/${r}`, { uid: HOST.uid, format: fmt, title: s.title, pseudo: HOST.pseudo, name: HOST.pseudo, comments: 'all', viewers: 0, startedAt: now(), aliveAt: now() });
+  }
   return {
     mod,
+    open,
+    /** la partie de l'animateur fictif a-t-elle commencé ? (son état est publié) */
+    ready: (r: string) => !!mem.read(`onAir/${r}`) && (!!SCRIPTED[r.slice(0, r.indexOf('-'))] || r.startsWith('champions-') || !!mem.read(`lives/${r}/game/state`)),
+    close: () => room && mem.remove(`onAir/${room}`),
     tick,
     /** la salle de la répétition en cours ('' : aucune) */
     room: () => room,

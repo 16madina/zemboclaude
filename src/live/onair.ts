@@ -5,6 +5,7 @@ import { addDoc, collection, deleteDoc, doc, getDoc, limit, onSnapshot, orderBy,
 import { auth, db } from '../lib/firebase';
 import { filterText, hasLink, prepare } from '../lib/moderation';
 import { silenceText } from './chatText';
+import { useGhost } from './essai/ghost';
 import { useGone } from './commentState';
 import { mySlow } from './mod/data';
 import { waitLeft } from './mod/words';
@@ -323,7 +324,8 @@ export function useHostOnAir(
     config?: Omit<TalkConfig, 'title'> & { audience?: AudienceMode; category?: string; mode?: 'video' | 'audio'; cover?: string };
   },
 ) {
-  const uid = auth.currentUser?.uid ?? null;
+  const ghost = useGhost();
+  const uid = ghost?.uid ?? auth.currentUser?.uid ?? null;
   const room = opts.active && uid ? roomOf(format, uid) : null;
   const live = useOnAirLive(room);
   const titleRef = useRef(opts.title);

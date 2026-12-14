@@ -15,6 +15,7 @@ import {
   Timestamp,
 } from './db';
 import { auth, db } from '../lib/firebase';
+import { useGhost } from './essai/ghost';
 
 // La scène partagée d'un live (Zembo Table, Talk Show) : tout le monde voit la même chose.
 // - lives/{salle} : l'hôte, les places (stage : un uid par place, '' = place libre),
@@ -86,7 +87,8 @@ export function useStage(
   room: string | null,
   opts: { host: boolean; slots: number; pseudo?: string; capacity?: number; seating?: Seating; open?: boolean },
 ) {
-  const me = auth.currentUser?.uid ?? '';
+  const ghost = useGhost();
+  const me = ghost?.uid ?? auth.currentUser?.uid ?? '';
   const [live, setLive] = useState<LiveDoc | null>(null);
   const [requests, setRequests] = useState<StageRequest[]>([]);
   const [ready, setReady] = useState(false);

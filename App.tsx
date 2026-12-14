@@ -16,6 +16,8 @@ import type { TableConfig } from './src/table/data';
 import { WorldProvider } from './src/world/store';
 import { SessionProvider, useSession } from './src/lib/session';
 import { SafetyProvider } from './src/lib/safety';
+import { ESSAI_FORMATS, EssaiViewer, type EssaiFormat } from './src/live/essai/EssaiViewer';
+import { useEssai, useEssaiRole } from './src/live/essai/mode';
 import { NoticeGate } from './src/lib/notices';
 import { ErrorScreen } from './src/components/ErrorScreen';
 import { AgeGate } from './src/components/AgeGate';
@@ -80,6 +82,9 @@ function Main() {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
   const [tab, setTab] = useState<MainTab>('home');
+  const essai = useEssai();
+  const essaiRole = useEssaiRole();
+  const [watch, setWatch] = useState<EssaiFormat | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [table, setTable] = useState<TableConfig | null>(null);
@@ -221,7 +226,7 @@ function Main() {
         <View style={styles.content}>
           {/* L'accueil reste monté pour garder la position dans le fil */}
           <HomeScreen
-            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !karaokeSetup && !karaoke && !gameOpen && !motOpen && !champSetup && !champ && !millionOpen && !liveOpen && !publish}
+            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !karaokeSetup && !karaoke && !gameOpen && !motOpen && !champSetup && !champ && !millionOpen && !liveOpen && !publish && !watch}
             jumpTop={homeTop}
             openRoom={liveToOpen}
             onSearch={() => {
@@ -270,6 +275,8 @@ function Main() {
         }}
         onPick={(kind) => {
           setCreateOpen(false);
+          // répétition en spectateur : on entre dans un live fictif déjà commencé
+          if (essai && essaiRole === 'viewer' && kind in ESSAI_FORMATS) return void setTimeout(() => setWatch(ESSAI_FORMATS[kind as keyof typeof ESSAI_FORMATS]), 350);
           if (kind === 'world') setTimeout(() => setWorldOpen(true), 250);
           else if (kind === 'talk') setTimeout(() => setTalkOpen(true), 350);
           else if (kind === 'game') setTimeout(() => setGameOpen(true), 350);
@@ -280,6 +287,7 @@ function Main() {
           else setTimeout(() => setSetupOpen(true), 350);
         }}
       />
+      <EssaiViewer format={watch} onClose={() => setWatch(null)} />
       <TableSetupSheet
         visible={setupOpen}
         onClose={() => setSetupOpen(false)}

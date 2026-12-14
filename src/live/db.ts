@@ -3,6 +3,7 @@ import { auth, db } from '../lib/firebase';
 import { crowd } from './essai/crowd';
 import { Mark, MemCol, MemDb, MemRef, type Data } from './essai/mem';
 import { essaiOn } from './essai/mode';
+import { fakeRoom } from './essai/people';
 
 // La base de données des lives. Tout ce qui touche un live (src/live, src/games, src/champions, src/table, src/talk)
 // l'importe d'ici, et pas de « firebase/firestore » : pendant une répétition, MES lives sont tenus dans la mémoire du
@@ -15,7 +16,8 @@ const mem = new MemDb(() => fs.Timestamp.now());
 /** le public fictif et sa modération */
 export const essai = crowd(mem, () => auth.currentUser?.uid ?? '', (ms) => fs.Timestamp.fromMillis(ms));
 
-const myLive = (room: string | undefined, me: string) => !!room && room.slice(room.indexOf('-') + 1) === me;
+/** mon live, ou celui d'un animateur fictif quand je répète en spectateur */
+const myLive = (room: string | undefined, me: string) => !!room && (room.slice(room.indexOf('-') + 1) === me || fakeRoom(room));
 /** Ce chemin appartient-il à la répétition en cours ? */
 const local = (path: string[]) => {
   const me = auth.currentUser?.uid;

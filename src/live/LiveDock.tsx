@@ -19,6 +19,7 @@ import { Scroll } from './mod/forms';
 import { useOnAirLive, type LiveChatMsg, type LiveReply, type OnAirLive } from './onair';
 import { useReacts } from './reacts';
 import { useEssai } from './essai/mode';
+import { fakeRoom } from './essai/people';
 
 // Le bas d'un live, le même dans tous les formats (live, salon audio, Table, Micro Ouvert, Mic d'Or, Karaoké, jeux,
 // Défi des Champions) : le champ « Commenter… », la rose, les cadeaux, le partage et les trois points ; avec, derrière,
@@ -80,7 +81,7 @@ export function useLiveDock(o: DockOptions) {
   const access = useChatAccess(air ?? o.start, o.isHost);
   const reacts = useReacts(o.ended ? null : room);
   // répétition : mon live, avec un public fictif (voir essai/)
-  const essai = useEssai() && o.isHost && !!room;
+  const essai = useEssai() && !!room && (o.isHost || fakeRoom(room));
 
   // quand le live a commencé (heure du serveur) : sert au bilan
   const [from, setFrom] = useState(0);

@@ -30,7 +30,8 @@ import { BOTS, type Bot as GameBot } from '../games/bots';
 import { useSfx } from '../games/sfx';
 import { sendMove, useGameState } from '../games/gameSync';
 import { JoinSheet } from '../games/JoinSheet';
-import { fakeOf, fakePhoto, isFake } from '../live/essai/people';
+import { useGhost } from '../live/essai/ghost';
+import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -144,6 +145,11 @@ export function ChampionsStage({ start, onClose }: { start: ChampStart; onClose:
   return <WithReport onClose={onClose}>{(end) => <Stage start={start} follow={null} onClose={onClose} onEnd={end} />}</WithReport>;
 }
 
+/** Répétition en spectateur : l'émission d'un animateur fictif, jouée pour de vrai mais jamais affichée */
+export function ChampionsGhost() {
+  return <Stage start={{ ...DEFAULT_CONFIG, demo: false, play: 'tournoi', visibility: 'public', queue: true, hostPlays: false, seatPlan: [], autoBots: 0 }} follow={null} onClose={() => {}} onEnd={() => {}} />;
+}
+
 /** Une horloge qui avance (chronomètres, lecture mot à mot) */
 function useNow(active: boolean, every = 200) {
   const [now, setNow] = useState(Date.now());
@@ -158,7 +164,10 @@ function useNow(active: boolean, every = 200) {
 function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; follow: OnAirLive | null; onClose: () => void; onEnd: (o: LiveOver) => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, profile } = useSession();
+  const session = useSession();
+  const ghost = useGhost();
+  const user = ghost ?? session.user;
+  const profile = ghost ? { ...session.profile!, pseudo: ghost.pseudo, prenom: ghost.pseudo, nom: '' } : session.profile;
   const me = user?.uid ?? 'me';
   const pseudo = profile?.pseudo ?? '';
   const isHost = !follow;
@@ -324,6 +333,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   const m: Match | null = isHost ? g.m : (remote?.m ?? null);
   const shownLine = isHost ? line : (remote?.line ?? null);
   const muteAi = isHost ? hostMuted : !!remote?.hostMuted;
+  // répétition en spectateur : c'est l'animateur fictif, sur ce même téléphone, qui fait parler le narrateur
   // la voix du narrateur (sans avatar) ; coupée quand l'hôte coupe l'animateur
   // ailleurs que chez l'hôte : la lecture d'une question part quand son texte part (null : la partie attend encore)
   const mRef = useRef<Match | null>(null);
@@ -334,7 +344,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     if (x.hold || x.paused) return null;
     return x.play?.kind === 'buzz' && x.play.phase === 'reading' ? x.play.readAt : 0;
   }, []);
-  const narrator = useNarrator(isHost ? speech : remote?.speech, host, muteAi, () => (isHost ? 0 : skew.current), isHost ? undefined : readGate);
+  const narrator = useNarrator(isHost ? speech : remote?.speech, host, muteAi || (!isHost && fakeRoom(follow?.room)), () => (isHost ? 0 : skew.current), isHost ? undefined : readGate);
   voiceSettled.current = narrator.settled;
   const narrating = narrator.speaking;
   const gifts = isHost ? giftsOn : (remote?.gifts ?? true);
@@ -451,6 +461,22 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     g.reset();
     setLine(null);
   };
+  // l'animateur fictif : il fait monter ceux qui demandent avant la partie, et relance l'émission
+  const again = useRef(newGame);
+  useEffect(() => {
+    again.current = newGame;
+  });
+  const over = m?.stage === 'champion';
+  useEffect(() => {
+    if (!ghost || !over) return;
+    const t = setTimeout(() => again.current(), 9000);
+    return () => clearTimeout(t);
+  }, [ghost, over]);
+  const firstAsk = st.requests[0];
+  useEffect(() => {
+    if (ghost && !m && firstAsk && st.stage.includes('')) void st.accept(firstAsk.uid, firstAsk.pseudo).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ghost, !m, firstAsk?.uid, stageKey]);
   const endGame = () =>
     Alert.alert('Terminer la partie ?', 'Le mieux placé de la manche en cours est déclaré champion. Le live continue.', [
       { text: 'Annuler', style: 'cancel' },
@@ -509,7 +535,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   })();
   const spoken = useSpokenAnswers({
     media,
-    hostLive: isHost && !demo && !!liveRoom && !!m,
+    hostLive: isHost && !ghost && !demo && !!liveRoom && !!m,
     target: listenTarget,
     onHeard: (h) => {
       // la même réponse écrite autrement (« 11 » / « onze ») : une seule bonne suffit
@@ -566,7 +592,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   }, [lastChat]);
 
   // ── effets : son, éclair, vibration ──
-  const sfx = useSfx(true);
+  const sfx = useSfx(!ghost);
   const [flash, setFlash] = useState<'good' | 'wrong' | 'buzz' | null>(null);
   const fxPrev = useRef<Match | null>(null);
   useEffect(() => {
