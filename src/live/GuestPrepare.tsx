@@ -59,8 +59,13 @@ export function GuestPrepare({
 export function useGuestReady(called: boolean, seated: boolean) {
   const [ready, setReady] = useState(false);
   const [cam, setCam] = useState(true);
-  if (ready && !called && !seated) setReady(false);
-  return { ready, cam, setCam, go: () => setReady(true), open: (called || seated) && !ready };
+  // refusé, ou la minute est passée : le panneau se ferme aussitôt, sans attendre que l'hôte rende la place
+  const [no, setNo] = useState(false);
+  if ((ready || no) && !called && !seated) {
+    setReady(false);
+    setNo(false);
+  }
+  return { ready, cam, setCam, go: () => setReady(true), refuse: () => setNo(true), refused: no, open: (called || seated) && !ready && !no };
 }
 
 function Body({ host, name, cam, mic, onCam, onMic, onGo, onLeave, audio, title, timed }: Omit<Parameters<typeof GuestPrepare>[0], 'open'>) {

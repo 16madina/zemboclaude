@@ -424,6 +424,12 @@ function Game({
   const myTurnNext = queue.findIndex((x) => x.p.me);
   const iAmNext = myTurnNext >= 0 && (queue[myTurnNext].status === 'accepted' || (autoSeat && phase === 'champion' && myTurnNext < size - 1));
   const guest = useGuestReady(follower && !quiet && iAmNext, follower && !quiet && meSeated);
+  // j'ai dit non : si une place m'est donnée (ou l'était déjà), je la rends
+  const giveBack = guest.refused && meSeated;
+  useEffect(() => {
+    if (giveBack && follow) sendMove(follow.room, { quit: true, seq: Date.now() }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [giveBack]);
   const media = useLiveMedia(sharedRoom, {
     // l'hôte parle toujours à son live (même s'il présente sans jouer) ; caméra seulement quand il est sur scène.
     // entre amis : éliminé, on reste à l'écran caméra allumée
@@ -1737,7 +1743,7 @@ function Game({
           onGo={guest.go}
           onLeave={() => {
             // je ne joue pas : ma place, ou ma demande, est rendue
-            if (meSeated) sendMove(follow!.room, { quit: true, seq: Date.now() }).catch(() => {});
+            guest.refuse();
             st.cancelRequest().catch(() => {});
             st.leave().catch(() => {});
             toast.show('Tu restes spectateur');

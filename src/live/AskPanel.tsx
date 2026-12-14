@@ -26,6 +26,8 @@ export type AskUp = {
   closed?: string | null;
   /** ce bouton ne demande rien à l'hôte : on monte tout de suite, ou on remplit d'abord quelque chose */
   instant?: boolean;
+  /** salon audio : pas de caméra */
+  audio?: boolean;
   send: () => Promise<unknown> | void;
   cancel: () => Promise<unknown>;
 };
@@ -122,7 +124,7 @@ function Body({ a, order, host, end, onCancel, onClose, say }: { a: AskUp; order
       <Text style={a.asked && place ? styles.place : styles.sub}>{a.asked && place ? rank(place) : count}</Text>
       {end && <Text style={styles.problem}>{end === 'refused' ? 'L’hôte n’a pas accepté ta demande cette fois. Tu peux redemander.' : 'Ta demande a expiré sans réponse. Tu peux redemander.'}</Text>}
       {a.free !== null && <Facts list={[a.free ? places(a.free) : 'Toutes les places sont prises']} />}
-      <Text style={styles.note}>{a.asked ? a.when : (a.closed ?? 'Tu choisiras ta caméra et ton micro quand tu seras accepté(e).')}</Text>
+      <Text style={styles.note}>{a.asked ? a.when : (a.closed ?? `Tu choisiras ${a.audio ? 'ton micro' : 'ta caméra et ton micro'} ${a.instant ? 'avant de monter' : 'quand tu seras accepté(e)'}.`)}</Text>
       {problem && <Text style={styles.problem}>Connexion perdue. Réessaie dans un instant.</Text>}
       {a.asked ? (
         <Pressable onPress={() => void cancel()} disabled={busy} hitSlop={10} style={styles.cancel} accessibilityRole="button">

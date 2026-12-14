@@ -41,6 +41,11 @@ Un seul panneau pour tous les formats, `src/live/AskPanel.tsx`, ouvert par le pe
 Chaque format passe `ask` à `useLiveDock` : titre, bouton, places libres, quand on monte, `send`, `cancel`. Décision de Madina :
 **aucun bouton au-dessus des commentaires** (seulement l'épingle et le mode lent). Pastille dorée sur l'icône tant que la demande attend.
 
+- **Un seul écran** (décision de Madina, 2026-12-14) : on envoie, le panneau se ferme tout seul. Rouvert, c'est le même, avec « Tu es 3e sur la
+  liste d'attente » à la place du nombre de demandes, et un petit lien pour annuler.
+- **Caméra et micro : jamais au moment de la demande**, seulement une fois accepté, avec `src/live/GuestPrepare.tsx` (tous les formats).
+  Jeux, Défi et Mic d'Or passent par `useGuestReady(appelé, assis)` : rien n'est envoyé avant « Monter en direct ». Refus, ou une minute
+  sans réponse : le panneau se ferme aussitôt et la place est rendue.
 - Demandes : `lives/{salle}/requests/{uid}` (un document par personne : pas de doublon). Refusées par les règles si exclu, bloqué,
   suspendu, hors invités, ou live terminé.
 - File d'attente : la fonction `asksChanged` écrit l'ordre dans `lives/{salle}/control/state.asks` ; chacun y lit le nombre et sa position.

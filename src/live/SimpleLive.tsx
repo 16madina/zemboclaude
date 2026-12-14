@@ -646,6 +646,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     ask:
       role === 'viewer' && !duo
         ? {
+            audio,
             title: audio ? 'Demander à prendre la parole' : 'Demander à rejoindre en tant qu’invité(e)',
             cta: audio ? 'Demander à monter' : 'Envoyer une demande',
             free,

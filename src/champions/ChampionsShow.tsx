@@ -1167,7 +1167,10 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         onCam={() => guest.setCam((v) => !v)}
         onMic={() => setSeatMic((v) => !v)}
         onGo={guest.go}
-        onLeave={() => void st.leave().catch(() => {})}
+        onLeave={() => {
+          guest.refuse();
+          st.leave().catch(() => {});
+        }}
       />
       {isHost && (
         <Deck
