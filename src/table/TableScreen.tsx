@@ -15,6 +15,7 @@ import { QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
+import { GuestPrepare } from '../live/GuestPrepare';
 import { BarButton, chatMsg, useLiveDock, type LiveDock } from '../live/LiveDock';
 import { WithReport, type LiveOver } from '../live/LiveReport';
 import { LiveChat, type LiveMsg } from '../talk/LiveKit';
@@ -176,6 +177,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
             camera={live.camera?.(s) ?? null}
             hit={[...live.throws].reverse().find((e) => e.n === s.n)?.id}
             away={s.uid ? live.awayEnds?.[s.uid] : undefined}
+            empty={live.role === 'viewer' && live.canRequest !== false ? 'Demander' : live.role === 'requested' ? 'En attente' : undefined}
             onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat())}
             onMic={() => (host || s.you ? live.toggleMute(s.n) : setMenuSeat(s.n))}
           />
@@ -234,6 +236,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
       <SpectatorsSheet live={live} visible={sheet === 'spectators'} onClose={() => setSheet(null)} />
       <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
       <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={dock.quit} onBan={dock.mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      {!feed && live.prepare && <GuestPrepare {...live.prepare} mic={false} />}
       {!feed && dock.layer}
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
 

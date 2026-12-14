@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useSession } from '../lib/session';
 import { useLiveMedia } from '../live/media';
+import { mayPublish } from '../live/guestAsk';
 import { roomOf, sendLiveMessage, type LiveReply, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
 import { useStage } from '../live/stage';
 import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
@@ -52,7 +53,10 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const [myCam, setMyCam] = useState(true);
   const [myMic, setMyMic] = useState(true);
   const mutedByHost = stage.muted.includes(me);
-  const onStage = stage.role === 'host' || stage.role === 'stage';
+  // acceptée : rien n'est envoyé tant qu'elle n'a pas touché « Monter en direct » (comme dans le live normal)
+  const [ready, setReady] = useState(false);
+  if (stage.role !== 'stage' && ready) setReady(false);
+  const onStage = mayPublish(stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer', ready);
   const media = useLiveMedia(room, { publish: onStage, camera: myCam, mic: myMic && !mutedByHost, name: pseudo });
 
   // ── places : l'hôte en tête de table, puis les places de la scène ──
@@ -259,8 +263,27 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
       }
       stage
         .request(pseudo)
-        .then(() => post({ name: 'Zembo', text: 'Ta demande est envoyée. L’hôte va te répondre.', system: true }))
+        .then(() =>
+          post({
+            name: 'Zembo',
+            text: seats.length > occupied ? 'Ta demande est envoyée. L’hôte va te répondre.' : 'Ta demande est envoyée. La table est complète : l’hôte pourra te faire monter dès qu’une place se libère.',
+            system: true,
+          }),
+        )
         .catch(() => {});
+    },
+    prepare: {
+      open: stage.role === 'stage' && !ready && !ended,
+      host: stage.names[stage.hostUid] || onAirNow?.pseudo || 'Hôte',
+      name: pseudo,
+      cam: myCam,
+      onCam: () => setMyCam((v) => !v),
+      onMic: () => post({ name: 'Zembo', text: 'À la Table, on s’assoit micro coupé : lève la main, l’hôte te donnera la parole.', system: true }),
+      onGo: () => setReady(true),
+      onLeave: (late) => {
+        stage.leave().catch(() => {});
+        post({ name: 'Zembo', text: late ? 'Ta place a été rendue : tu peux redemander à monter.' : 'Tu restes spectateur.', system: true });
+      },
     },
     cancelRequest: () => {
       tick();

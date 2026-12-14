@@ -12,6 +12,8 @@ import { Avatar } from '../lib/profiles';
 import { AwayBadge } from '../games/presence';
 
 type Props = {
+  /** ce qu'on lit sous une place vide (« Demander » pour un spectateur) */
+  empty?: string;
   seat: Seat;
   p: Projected;
   base: number; // taille de base de la bulle (plus petite sur les grandes tables)
@@ -32,7 +34,7 @@ type Props = {
 /** Taille d'une bulle à l'écran */
 export const seatSize = (base: number) => Math.max(40, Math.min(78, base));
 
-export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera, hit, away }: Props) {
+export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, camera, hit, away, empty = 'Place libre' }: Props) {
   const size = seatSize(base * p.scale);
   const pulse = useRef(new Animated.Value(0)).current;
   const shake = useRef(new Animated.Value(0)).current;
@@ -62,7 +64,7 @@ export function SeatBubble({ seat, p, base, speaking, muted, onPress, onMic, cam
     return () => loop.stop();
   }, [speaking, pulse]);
 
-  const label = seat.name ? (seat.you ? `${seat.name} (Toi)` : seat.name) : 'Place libre';
+  const label = seat.name ? (seat.you ? `${seat.name} (Toi)` : seat.name) : empty;
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { left: p.x - size / 2 - 24, top: p.y - size / 2, width: size + 48 }]}>

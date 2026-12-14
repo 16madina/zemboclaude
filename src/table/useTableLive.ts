@@ -43,6 +43,8 @@ export type TableLive = {
   spectators: string[] | null;
   camera?: (s: Seat) => TrackRef | null;
   request?: () => void;
+  /** l'hôte m'a acceptée : je me vois d'abord (moi seule), puis je m'assois en direct */
+  prepare?: { open: boolean; host: string; name: string; cam: boolean; onCam: () => void; onMic: () => void; onGo: () => void; onLeave: (late: boolean) => void };
   cancelRequest?: () => void;
   leave?: () => void;
   myCam?: boolean;

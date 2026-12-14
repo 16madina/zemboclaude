@@ -17,6 +17,8 @@ import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 import { Avatar } from '../lib/profiles';
 import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { mayPublish } from '../live/guestAsk';
+import { GuestPrepare } from '../live/GuestPrepare';
 import type { LiveOver } from '../live/LiveReport';
 import type { Extra } from '../live/mod/Moderation';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
@@ -76,7 +78,10 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
 
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
-  const media = useLiveMedia(room, { publish: role !== 'viewer', camera: camOn, mic: micOn && !mutedByHost, name: pseudo });
+  // invité accepté : il se voit d'abord (lui seul) ; rien n'est envoyé avant « Monter en direct »
+  const [ready, setReady] = useState(false);
+  if (role !== 'guest' && ready) setReady(false);
+  const media = useLiveMedia(room, { publish: mayPublish(role, ready), camera: camOn, mic: micOn && !mutedByHost, name: pseudo });
   const speakers = media.speakers();
   const following = useFollows(me, stage.hostUid);
 
@@ -435,6 +440,20 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
       <Toast text={toast.text} top={T + 96} />
       <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
       <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(uid, kind) => throws.throwAt(uid, kind)} gold={colors.gold} />
+      <GuestPrepare
+        open={role === 'guest' && !ready && !ended}
+        host={hostName}
+        name={pseudo}
+        cam={camOn}
+        mic={micOn && !mutedByHost}
+        onCam={() => setCamOn((c) => !c)}
+        onMic={() => (mutedByHost ? toast.show('Lève la main : l’hôte te donnera la parole') : setMicOn((m) => !m))}
+        onGo={() => setReady(true)}
+        onLeave={(late) => {
+          run(stage.leave());
+          toast.show(late ? 'Ta place a été rendue : tu peux redemander à monter' : 'Tu restes spectateur');
+        }}
+      />
       {dock.layer}
 
       {/* demandes de parole et de montée (hôte) */}
