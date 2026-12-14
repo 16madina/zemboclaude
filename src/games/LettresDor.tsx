@@ -2509,10 +2509,16 @@ function Game({
               }}
               style={{ marginTop: 10, alignSelf: 'stretch' }}
             >
-              <LinearGradient colors={goldGradient} style={styles.lobbyGo}>
-                <Ionicons name="play" size={16} color={INK} />
-                <Text style={styles.lobbyGoText}>Commencer maintenant</Text>
-              </LinearGradient>
+              {stage.length < 2 ? (
+                <View style={[styles.lobbyGo, styles.lobbyWait]}>
+                  <Text style={[styles.lobbyGoText, { color: GOLD }]}>{`Il faut encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
+                </View>
+              ) : (
+                <LinearGradient colors={goldGradient} style={styles.lobbyGo}>
+                  <Ionicons name="play" size={16} color={INK} />
+                  <Text style={styles.lobbyGoText}>{`Commencer la partie à ${stage.length}`}</Text>
+                </LinearGradient>
+              )}
             </Pressable>
           )}
         </View>
@@ -4210,6 +4216,7 @@ const styles = StyleSheet.create({
   upTitle: { color: GREEN, fontSize: 13.5, fontWeight: '900' },
   upAv: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: GREEN },
   upName: { color: '#fff', fontSize: 12.5, fontWeight: '800', marginTop: 4 },
+  lobbyWait: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.35)' },
   friendBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44, borderRadius: 22, marginTop: 12, marginBottom: 4, borderWidth: 1.5, borderColor: 'rgba(243,210,122,0.6)' },
   friendBtnText: { color: GOLD, fontSize: 14.5, fontWeight: '800' },
   camFree: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
