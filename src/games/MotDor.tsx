@@ -1673,11 +1673,16 @@ function Game({
               </View>
             ))}
           </View>
-          <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
-            <View style={styles.chat}>
-              {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
+          {/* pas la place pour une ligne entière de commentaires sous le clavier : on n'en montre pas une moitié */}
+          {!training && height < 900 ? (
+            <View style={{ flex: 1 }} />
+          ) : (
+            <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
+              <View style={styles.chat}>
+                {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
+              </View>
             </View>
-          </View>
+          )}
         </>
       ) : (
         <>
