@@ -250,11 +250,13 @@ export function LivePrepare({ onClose, onStart, onGame }: { onClose: () => void;
               <>
                 <Row icon="chat-processing-outline" label="Catégorie" value={category} onPress={() => setSheet('category')} />
                 <Row icon="account-group-outline" label="Audience" value={AUDIENCES.find((a) => a.id === audience)!.label} onPress={() => setSheet('audience')} />
+                {!STORE && (
                 <View style={styles.row}>
                   <MaterialCommunityIcons name="gift-outline" size={20} color={GOLD} />
                   <Text style={styles.rowLabel}>Objectif de cadeaux</Text>
                   <Switch value={false} onValueChange={giftsSoon} trackColor={{ true: colors.gold, false: 'rgba(255,255,255,0.22)' }} style={{ alignSelf: 'center', transform: [{ scale: 0.82 }] }} accessibilityLabel="Objectif de cadeaux" />
                 </View>
+                )}
               </>
             )}
           </View>

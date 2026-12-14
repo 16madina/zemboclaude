@@ -35,6 +35,7 @@ import { AskRow } from '../live/inviteUp';
 import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
 import { PlayerSheet } from '../games/PlayerSheet';
+import { STORE } from '../lib/edition';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -1513,7 +1514,7 @@ function Deck(p: {
                     </Pressable>
                   ))}
                 </View>
-                <DeckSwitch label="Cadeaux et réactions" value={p.gifts} onChange={p.onGifts} />
+                <DeckSwitch label={STORE ? 'Roses et lancers' : 'Cadeaux et réactions'} value={p.gifts} onChange={p.onGifts} />
                 <DeckSwitch label="Permettre à d’autres utilisateurs de monter" value={p.seatsOpen} onChange={p.onSeatsOpen} />
                 <DeckSwitch label="Face-à-face : masquer les commentaires aux finalistes pendant les définitions" value={p.hideFinal} onChange={p.onHideFinal} />
               </>

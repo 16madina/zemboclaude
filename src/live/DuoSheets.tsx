@@ -168,7 +168,7 @@ export function DuoAskSheet({ ask, left, guests, say }: { ask: DuoAsk | null; le
             <Avatar uid={last.from} name={last.pseudo} size={76} />
           </View>
           <Text style={styles.title}>{`@${last.pseudo} t’invite en live à deux`}</Text>
-          <Text style={styles.text}>Vous serez côte à côte dans vos deux lives. Chacun garde son titre, ses commentaires et ses cadeaux.</Text>
+          <Text style={styles.text}>Vous serez côte à côte dans vos deux lives. Chacun garde son titre{STORE ? ' et ses commentaires' : ', ses commentaires et ses cadeaux'}.</Text>
           {guests > 0 && <Text style={[styles.text, { color: colors.goldLight }]}>{`${down(guests)} si tu acceptes.`}</Text>}
           <View style={styles.answers}>
             <Pressable onPress={() => reply('decline')} disabled={busy} style={[styles.answer, styles.no]} accessibilityRole="button">

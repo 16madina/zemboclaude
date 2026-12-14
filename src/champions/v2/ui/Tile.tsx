@@ -110,7 +110,7 @@ export function Tile(p: TileProps) {
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, styles.glow, { opacity: glow, borderColor: p.frame === 'gold' || !p.frame ? '#FFF3C4' : color }]}
       />
-      {p.onPress && <Pressable onPress={p.onPress} style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`${p.name} : cadeau, lancer, profil`} />}
+      {p.onPress && <Pressable onPress={p.onPress} style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`${p.name} : lancer quelque chose, voir le profil`} />}
     </Animated.View>
   );
 }
