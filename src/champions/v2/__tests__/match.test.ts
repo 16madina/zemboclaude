@@ -681,13 +681,13 @@ test('la couche des cœurs reste derrière la scène (sinon elle prend les touch
   assert.ok(i < src.indexOf("view === 'buzz' ? renderBuzz()"), 'elle est dessinée avant la scène');
 });
 
-test('mise en page : la bulle de l’animateur et les commentaires ne recouvrent jamais le jeu', () => {
+test('mise en page : les commentaires ne recouvrent jamais le jeu', () => {
   for (const s of [{ W: 402, H: 874, top: 62, bottom: 34 }, { W: 440, H: 956, top: 62, bottom: 34 }, { W: 390, H: 844, top: 47, bottom: 34 }, { W: 375, H: 812, top: 50, bottom: 34 }, { W: 375, H: 667, top: 20, bottom: 0 }]) {
     const d = layoutDuel(s);
     const chatTop = s.H - d.chatBottom - d.chatH;
     const name = `${s.W}x${s.H}`;
     assert.ok(d.panel.top + d.panel.height <= d.hand.top, `${name} : la définition ne passe pas sur la barre`);
-    assert.ok(d.hand.top + d.hand.height <= chatTop - d.captionH, `${name} : la bulle a sa place`);
+    assert.ok(d.hand.top + d.hand.height <= chatTop, `${name} : la barre reste au-dessus des commentaires`);
     const q = layoutSerie(s).question.top + 70;
     assert.ok(q <= chatTop, `${name} : la question reste au-dessus des commentaires (${q} / ${chatTop})`);
   }

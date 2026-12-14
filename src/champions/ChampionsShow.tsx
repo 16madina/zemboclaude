@@ -64,7 +64,7 @@ import { useBuzzButton } from './buzz';
 import { useNarrator, type Speech } from './narrator';
 import { useSendSeatInvites } from '../games/GameSetup';
 import { useSpokenAnswers } from './listen';
-import { GOLD, HostCaption, StudioBackdrop, studioFraming } from './Studio';
+import { GOLD, StudioBackdrop, studioFraming } from './Studio';
 import type { ChampStart } from './ChampionsSetup';
 import { answerKey, clockOf, lockedNow, openBuzzKey, speaker, type Match, type Reign } from './v2/match';
 import { serieCurrent, serieLeft, seriePicker, serieThemeOf } from './v2/serie';
@@ -336,7 +336,6 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     extra: { host: cfg.host, title: cfg.title, gifts: giftsOn, queue: seatsOpen, hideFinal, hostPlays: hostSeated, startsAt: autoAt, seats: 4, line, speech, hostMuted, names },
   });
   const m: Match | null = isHost ? g.m : (remote?.m ?? null);
-  const shownLine = isHost ? line : (remote?.line ?? null);
   const muteAi = isHost ? hostMuted : !!remote?.hostMuted;
   // répétition en spectateur : c'est l'animateur fictif, sur ce même téléphone, qui fait parler le narrateur
   // la voix du narrateur (sans avatar) ; coupée quand l'hôte coupe l'animateur
@@ -947,9 +946,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     if (p.kind === 'buzz') return p.q ? g.content.questionById(p.q.id)?.answer : null;
     return p.def ? g.content.definitionById(p.def.id)?.answer : null;
   })();
-  // la bulle de l'animateur a sa place à elle, au-dessus des commentaires (jamais dessus) ; pas pendant une question ou
-  // une définition, qui occupent cette place (Grand Buzz : pas de bulle, la question est sur le mur)
-  const captionOn = !!m && view !== 'buzz' && f.captionH > 0 && !['champion', 'roundIntro', 'roundEnd'].includes(m.stage) && !(p?.kind === 'serie' && p.phase === 'running');
+  // pas de sous-titre du narrateur (« Yves : … ») : sa voix suffit (décision de Madina)
 
   return (
     <View style={styles.root}>
@@ -1064,13 +1061,6 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         <View style={styles.paused} pointerEvents="none">
           <Ionicons name="pause-circle" size={54} color={GOLD} />
           <Text style={styles.pausedText}>Pause</Text>
-        </View>
-      )}
-
-      {/* ── ce que dit l'animateur ── */}
-      {captionOn && (
-        <View style={[styles.caption, { bottom: f.chatBottom + f.chatH + 4, width: width - 24 }]} pointerEvents="none">
-          <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
         </View>
       )}
 
@@ -1631,7 +1621,6 @@ const styles = StyleSheet.create({
   emptySub: { color: 'rgba(255,255,255,0.55)', fontSize: 9.5, fontWeight: '700', marginTop: 1, textAlign: 'center' },
   chatHidden: { color: 'rgba(255,255,255,0.6)', fontSize: 12.5, fontWeight: '800', fontStyle: 'italic' },
   chatClosed: { flex: 1, color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
-  caption: { position: 'absolute', left: 12, zIndex: 31 },
   actionZone: { position: 'absolute', left: 12, right: 12, zIndex: 45 },
   answerBox: { padding: 12, borderRadius: 18, backgroundColor: '#06071C', borderWidth: 1.5, borderColor: GOLD },
   answerTitle: { color: GOLD, fontSize: 14, fontWeight: '900', marginBottom: 8 },

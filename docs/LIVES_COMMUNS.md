@@ -63,5 +63,5 @@ la fiche d'un joueur (`src/games/PlayerSheet.tsx`), la Table (`SeatMenuSheet`), 
 
 ## Commentaires
 
-`LiveChat` ne montre jamais une moitié de commentaire : celui qui ne tient pas en entier est caché. Dans le Défi, la bulle de l'animateur a sa place
-à elle au-dessus des commentaires (`captionH` dans `src/champions/v2/ui/layouts.ts`).
+`LiveChat` ne montre jamais une moitié de commentaire : celui qui ne tient pas en entier est caché. Dans le Défi, pas de sous-titre du narrateur
+(« Yves : … ») : sa voix suffit (décision de Madina, 2026-12-14).

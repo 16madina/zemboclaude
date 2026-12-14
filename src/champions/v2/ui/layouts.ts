@@ -12,8 +12,6 @@ export function frame(s: Screen) {
   // trois commentaires entiers (photo, nom, texte) ; deux sur les petits téléphones
   const small = s.H < 740;
   const chatH = small ? 80 : 124;
-  // au-dessus : la bulle de l'animateur (manches 2 et 3), qui ne doit jamais couvrir les commentaires
-  const captionH = small ? 0 : 54;
   return {
     /** barre « Manche 1/3 · Le Grand Buzz », sous le titre */
     roundBar: { left: 24, top: s.top + 70, width: s.W - 48, height: 32 },
@@ -21,7 +19,6 @@ export function frame(s: Screen) {
     playTop: s.top + 112,
     chatBottom,
     chatH,
-    captionH,
     /** bas de la zone de jeu (au-dessus des commentaires) */
     playBottom: s.H - chatBottom - chatH - 6,
   };
@@ -79,14 +76,13 @@ export function layoutDuel(s: Screen) {
   const f = frame(s);
   const gap = 8;
   const tileW = (s.W - 16 - gap) / 2;
-  const bottom = f.playBottom - f.captionH;
-  const avail = bottom - f.playTop;
+  const avail = f.playBottom - f.playTop;
   const barH = 62;
   const panelH = Math.min(132, Math.max(100, avail * 0.26));
   const tileH = Math.max(150, Math.min(tileW * 1.32, avail - panelH - barH - 34));
   const top = f.playTop + 2;
   const panelTop = top + tileH + 16;
-  const barTop = Math.min(panelTop + panelH + 10, bottom - barH);
+  const barTop = Math.min(panelTop + panelH + 10, f.playBottom - barH);
   const buzzW = Math.min(170, (s.W - 24) * 0.42);
   return {
     ...f,

@@ -3,7 +3,6 @@ import { Animated, Easing, StyleSheet, Text, View, useWindowDimensions } from 'r
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { Ionicons } from '@expo/vector-icons';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Path, RadialGradient, Skia, vec } from '@shopify/react-native-skia';
 import type { HostId, Mood } from './engine';
 import { HOSTS } from './hosts';
@@ -452,66 +451,10 @@ export function HostAvatar({
   );
 }
 
-/** Ce que dit l'animateur (sous-titres ; la voix arrive en phase 3) */
-export function HostCaption({ host, text, at, muted }: { host: HostId; text: string | null; at: number; muted: boolean }) {
-  const [shown, setShown] = useState(0);
-  const fade = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!text) return;
-    setShown(0);
-    fade.setValue(0);
-    Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-    let n = 0;
-    let hide: ReturnType<typeof setTimeout> | undefined;
-    const t = setInterval(() => {
-      n += 2;
-      setShown(n);
-      if (n >= text.length) {
-        clearInterval(t);
-        // comme un sous-titre : la bulle s'efface un moment après la fin de la phrase
-        hide = setTimeout(
-          () => Animated.timing(fade, { toValue: 0, duration: 400, useNativeDriver: true }).start(),
-          Math.max(3000, text.length * 55),
-        );
-      }
-    }, 28);
-    return () => {
-      clearInterval(t);
-      if (hide) clearTimeout(hide);
-    };
-  }, [text, at, fade]);
-  if (!text || muted) return null;
-  return (
-    <Animated.View
-      style={[styles.caption, { opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}
-      pointerEvents="none"
-    >
-      {/* la phrase entière prend sa place tout de suite (le reste est transparent) : la bulle ne grandit pas sous les yeux */}
-      <Text style={styles.captionText} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}>
-        <Text style={styles.captionWho}>{HOSTS[host].name.toUpperCase()}  </Text>
-        {text.slice(0, shown)}
-        <Text style={{ color: 'transparent' }}>{text.slice(shown)}</Text>
-      </Text>
-    </Animated.View>
-  );
-}
-
 const styles = StyleSheet.create({
   wallShine: { position: 'absolute', overflow: 'hidden' },
   host: { position: 'absolute', overflow: 'hidden', borderRadius: 4 },
   halo: { borderWidth: 3, borderColor: GOLD, borderRadius: 8 },
   demo: { position: 'absolute', right: 8, top: 44, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
   demoText: { color: 'rgba(255,255,255,0.7)', fontSize: 10, fontWeight: '700' },
-  caption: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(8,10,38,0.97)',
-    borderWidth: 1,
-    borderColor: 'rgba(243,210,122,0.45)',
-  },
-  captionWho: { color: GOLD, fontSize: 10.5, fontWeight: '900', letterSpacing: 1.2 },
-  captionText: { color: '#fff', fontSize: 14, fontWeight: '800', lineHeight: 18 },
 });
