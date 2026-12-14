@@ -174,7 +174,8 @@ function SoundDisc({ avatar, spinning }: { avatar: string | number; spinning: bo
 const styles = StyleSheet.create({
   rail: {
     position: 'absolute',
-    right: 8,
+    // près du bord (demande de Madina) : 7 points entre la photo ou le disque et le bord de l'écran
+    right: 0,
     bottom: 18,
     alignItems: 'center',
     width: 64,

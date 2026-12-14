@@ -99,7 +99,7 @@ function Marquee({ text, running }: { text: string; running: boolean }) {
 
 const styles = StyleSheet.create({
   handleInline: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
-  wrap: { position: 'absolute', left: 12, right: 84, bottom: 18 },
+  wrap: { position: 'absolute', left: 12, right: 76, bottom: 18 },
   liveRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   livePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, marginRight: 8 },
   livePillText: { color: colors.bg, fontWeight: '800', fontSize: 12, letterSpacing: 0.6 },
