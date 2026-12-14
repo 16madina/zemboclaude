@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(212,175,55,0.25)',
   },
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingTop: 8, backgroundColor: 'rgba(5,3,2,0.92)' },
+  inputRow: { paddingTop: 8, backgroundColor: 'rgba(5,3,2,0.92)' },
   inputBox: {
     flex: 1,
     height: 44,
