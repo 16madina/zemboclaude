@@ -16,6 +16,7 @@ import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
 import { GuestPrepare } from '../live/GuestPrepare';
+import { SeatSheet, inviteRow } from '../live/inviteUp';
 import { BarButton, chatMsg, useLiveDock, type LiveDock } from '../live/LiveDock';
 import { WithReport, type LiveOver } from '../live/LiveReport';
 import { LiveChat, type LiveMsg } from '../talk/LiveKit';
@@ -133,9 +134,10 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
     onEnd,
     inviteText: 'à s’asseoir à ta Zembo Table',
     onInvited: live.addInvited,
+    extra: (t) => inviteRow(live.up, t, live.seats.some((s) => s.uid === t.uid), 'Inviter à s’asseoir'),
     // l'hôte voit qui veut s'asseoir ; un spectateur demande une place ; une personne assise lève la main
     tools: host ? (
-      <BarButton icon="people-outline" label="Demandes" badge={live.queue.length} onPress={onHand} />
+      <BarButton icon="people-outline" label="Demandes et invitations" badge={live.queue.length} onPress={onHand} />
     ) : live.role === 'stage' ? (
       <BarButton icon={live.myHand ? 'hand-left' : 'hand-left-outline'} label={live.myHand ? 'Baisser la main' : 'Demander la parole'} on={live.myHand} onPress={onHand} />
     ) : (
@@ -177,7 +179,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
             camera={live.camera?.(s) ?? null}
             hit={[...live.throws].reverse().find((e) => e.n === s.n)?.id}
             away={s.uid ? live.awayEnds?.[s.uid] : undefined}
-            empty={live.role === 'viewer' && live.canRequest !== false ? 'Demander' : live.role === 'requested' ? 'En attente' : undefined}
+            empty={live.role === 'viewer' && live.canRequest !== false ? 'Demander' : live.role === 'requested' ? 'En attente' : live.role === 'host' ? 'Inviter' : undefined}
             onPress={() => (s.name ? setMenuSeat(s.n) : onEmptySeat())}
             onMic={() => (host || s.you ? live.toggleMute(s.n) : setMenuSeat(s.n))}
           />
@@ -234,10 +236,26 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
       {!feed && <LiveFooter live={live} dock={dock} />}
 
       <SpectatorsSheet live={live} visible={sheet === 'spectators'} onClose={() => setSheet(null)} />
-      <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
+      {live.real ? (
+        <SeatSheet
+          open={sheet === 'queue'}
+          onClose={() => setSheet(null)}
+          room={live.room ?? null}
+          free={live.freeSeats}
+          asks={live.queue}
+          seated={live.seats.flatMap((s) => s.uid ?? [])}
+          up={live.up}
+          onAccept={live.accept}
+          onDecline={live.decline}
+          onFriends={dock.openInvite}
+        />
+      ) : (
+        <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
+      )}
       <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={dock.quit} onBan={dock.mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
       {!feed && live.prepare && <GuestPrepare {...live.prepare} mic={false} />}
       {!feed && dock.layer}
+      {!feed && live.callSheet}
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
 
     </View>

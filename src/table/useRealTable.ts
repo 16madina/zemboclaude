@@ -5,6 +5,7 @@ import { useLiveMedia } from '../live/media';
 import { mayPublish } from '../live/guestAsk';
 import { roomOf, sendLiveMessage, type LiveReply, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
 import { useStage } from '../live/stage';
+import { useInviteUp } from '../live/inviteUp';
 import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from '../live/db';
 import { auth, db } from '../lib/firebase';
 import { now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
@@ -202,6 +203,17 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const awayEnds = isHost ? awayEndsLocal(absences.away) : awayShared;
 
   const ended = !isHost && onAirNow === null;
+  // l'hôte invite une personne du public à s'asseoir (à une table entre amis, elle devient une invitée)
+  const addInvited = (uid: string) => setExtraInvited((l) => (l.includes(uid) ? l : [...l, uid]));
+  const up = useInviteUp({
+    room,
+    stage,
+    pseudo,
+    hostName: stage.names[stage.hostUid] || onAirNow?.pseudo || 'Hôte',
+    ended,
+    say: (text) => post({ name: 'Zembo', text, system: true }),
+    seat: (uid, name) => void stage.accept(uid, name, { muted: true }).catch(() => {}),
+  });
   const status = !room
     ? 'Connecte-toi pour rejoindre la table.'
     : media.status === 'error'
@@ -217,7 +229,15 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
     config: { title: config.title, capacity: (stage.stage.length + 1) as TableConfig['capacity'] },
     friendsOnly: stage.seating.friends,
     canRequest: isHost || stage.canRequest,
-    addInvited: (uid) => setExtraInvited((l) => (l.includes(uid) ? l : [...l, uid])),
+    addInvited,
+    up: isHost ? {
+      called: up.called,
+      toggle: (uid, name) => {
+        if (config.friends) addInvited(uid);
+        up.toggle(uid, name);
+      },
+    } : undefined,
+    callSheet: up.sheet,
     seats,
     queue: stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité', real: true })),
     speaking: speakingIdx >= 0 ? speakingIdx : null,

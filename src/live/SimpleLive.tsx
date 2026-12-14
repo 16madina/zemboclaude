@@ -40,6 +40,7 @@ import {
 } from './guestAsk';
 import { useHostCalls, useMyCall } from './calls';
 import { useEssai } from './essai/mode';
+import { Watchers } from './inviteUp';
 import { CallSheet } from './CallSheet';
 import { DEFAULT_LAYOUT, FRAME_RATIO, LAYOUT_TOPIC, LayoutPicker, MAX_GUESTS, fitLayout, layoutCells, readLayout, seatsOf, type LiveLayout } from './LiveLayout';
 import { LOOK_TOPIC, LookColors, LookEffect, NO_LOOK, readLook, type Look } from './LiveLook';
@@ -1023,6 +1024,9 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
                 : 'Personne n’a encore demandé à monter. Les spectateurs touchent une case vide pour demander.'}
             </Text>
           )}
+        </ScrollView>
+        <ScrollView style={{ maxHeight: H * 0.2 }}>
+          <Watchers room={room} on={sheet === 'guests' && !duo} up={{ called: calls.called, toggle: (uid, name) => (calls.called.has(uid) ? calls.endCall(uid) : callUp(uid, name)) }} skip={[...stage.stage, ...stage.requests.map((r) => r.uid)]} />
         </ScrollView>
         <Pressable
           onPress={() => {

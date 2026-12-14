@@ -1755,7 +1755,7 @@ function Game({
       {/* salle d'attente du vrai live : les places, et qui s'assoit */}
       {phase === 'room' && !quiet && (
         <Cover top={T + 56}>
-          <Text style={styles.cardTitle}>Salle d’attente</Text>
+          <Text style={styles.cardTitle}>{follower ? 'Salle d’attente' : 'Qui va jouer ?'}</Text>
           <Text style={styles.cardSub}>
             {duo ? '⚔️ Duo' : amis ? '💛 Entre amis' : '🏆 Tournoi'} · {Math.min(stage.length, size)}/{size} joueurs
           </Text>
@@ -1800,14 +1800,14 @@ function Game({
                 <Text style={{ color: GOLD, fontSize: 22, fontWeight: '800' }}>+</Text>
               </View>
               <Text style={[styles.resName, { flex: 1 }]}>Place libre</Text>
-              <Text style={styles.resTotal}>{follower && !meOnStage ? (asked ? (autoSeat ? 'Tu t’assois…' : 'Demande envoyée') : autoSeat ? 'Jouer' : 'Demander') : ''}</Text>
+              <Text style={styles.resTotal}>{follower && !meOnStage ? (asked ? (autoSeat ? 'Tu t’assois…' : 'Demande envoyée') : autoSeat ? 'Jouer' : 'Demander') : follower ? '' : 'Choisir'}</Text>
             </Pressable>
           ))}
           <Text style={[styles.formHint, { marginTop: 6 }]}>
             {!follower
               ? autoSeat
-                ? 'Les inscrits s’assoient dans l’ordre. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes. Il faut au moins 2 joueurs.'
-                : 'Tes amis invités s’assoient. Pour les autres, c’est toi qui choisis dans les demandes (joueurs IA compris).'
+                ? 'Les spectateurs qui demandent à jouer s’assoient ici tout seuls. Touche une place pour inviter un ami ou ajouter un joueur IA.'
+                : 'Tes amis invités s’assoient tout seuls. Touche une place pour accepter une demande, inviter un ami ou ajouter un joueur IA.'
               : meOnStage
                 ? 'Tu es assis 🎤 La partie commence quand l’hôte est prêt.'
                 : reservedForMe
@@ -1832,10 +1832,16 @@ function Game({
                 startFromRoom();
               }}
             >
-              <LinearGradient colors={goldGradient} style={styles.cta}>
-                <Ionicons name="play" size={18} color={INK} />
-                <Text style={styles.ctaText}>Commencer maintenant</Text>
-              </LinearGradient>
+              {stage.length < 2 ? (
+                <View style={[styles.cta, styles.ctaWait]}>
+                  <Text style={[styles.ctaText, { color: GOLD }]}>{`Il faut encore ${2 - stage.length} joueur${stage.length ? '' : 's'} pour commencer`}</Text>
+                </View>
+              ) : (
+                <LinearGradient colors={goldGradient} style={styles.cta}>
+                  <Ionicons name="play" size={18} color={INK} />
+                  <Text style={styles.ctaText}>{`Commencer la partie à ${Math.min(stage.length, size)}`}</Text>
+                </LinearGradient>
+              )}
             </Pressable>
           )}
           {!follower && (
@@ -1899,6 +1905,15 @@ function Game({
         auto={mode === 'live'}
         ia={realHost ? IA_POOL.filter((b) => !stage.some((x) => x.id === b.id) && !queue.some((x) => x.p.id === b.id)) : []}
         onPickIA={pickIA}
+        onFriends={
+          realHost
+            ? () => {
+                tap();
+                setDrawer(false);
+                setTimeout(dock.openInvite, 260);
+              }
+            : undefined
+        }
         room={phase === 'room'}
         onLeave={() => {
           if (follower) {
@@ -2554,6 +2569,7 @@ function QueueDrawer({
   auto,
   ia = [],
   onPickIA,
+  onFriends,
   room,
 }: {
   /** spectateur : pas d'outils d'hôte (inviter, retirer, fermer les demandes) */
@@ -2563,6 +2579,8 @@ function QueueDrawer({
   /** joueurs IA que l'hôte peut faire monter */
   ia?: P[];
   onPickIA?: (p: P) => void;
+  /** vrai live : l'hôte invite un ami */
+  onFriends?: () => void;
   room?: boolean;
   open: boolean;
   onClose: () => void;
@@ -2607,6 +2625,7 @@ function QueueDrawer({
   if (!shown) return null;
   const list = queue.filter((x2) => x2.status !== 'declined' || true);
   const mine = queue.findIndex((q) => q.p.me);
+  const waiting = queue.filter((q) => q.status === 'waiting').length;
   const medal = (i: number) => ['🥇', '🥈', '🥉'][i] ?? '👤';
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
@@ -2617,9 +2636,13 @@ function QueueDrawer({
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 }}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.drawerTitle}>PROCHAINS JOUEURS</Text>
+            <Text style={styles.drawerTitle}>{!viewer && room ? 'QUI VA JOUER ?' : 'PROCHAINS JOUEURS'}</Text>
             <Text style={styles.drawerSub}>
-              {list.length} personne{list.length > 1 ? 's' : ''} attende{list.length > 1 ? 'nt' : ''} de monter sur scène
+              {!viewer && room
+                ? 'Accepte une demande, invite un ami ou ajoute un joueur IA'
+                : list.length
+                  ? `${list.length} personne${list.length > 1 ? 's' : ''} attende${list.length > 1 ? 'nt' : ''} de monter sur scène`
+                  : 'Ils montent à la prochaine partie'}
             </Text>
           </View>
           <Pressable onPress={onClose} hitSlop={8} style={styles.roundBtn}>
@@ -2630,23 +2653,26 @@ function QueueDrawer({
         {/* commandes de l'hôte */}
         {!viewer && auto && <Text style={styles.drawerNote}>Tournoi : les inscrits montent tout seuls, dans l’ordre d’arrivée.</Text>}
         {!viewer && !auto && (
-        <View style={styles.hostTools}>
-          <Pressable onPress={onInviteNext} style={{ flex: 1 }}>
-            <LinearGradient colors={goldGradient} style={styles.toolBtn}>
-              <Text style={styles.toolText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-                Inviter les 3 prochains
-              </Text>
-            </LinearGradient>
-          </Pressable>
-          <Pressable onPress={onToggleRequests} style={[styles.toolBtn, styles.toolGhost]}>
-            <Text style={[styles.toolText, { color: GOLD }]}>{requestsOpen ? 'Fermer' : 'Rouvrir'}</Text>
-          </Pressable>
-        </View>
+          <View style={styles.hostTools}>
+            {!room && waiting > 1 && (
+              <Pressable onPress={onInviteNext} style={{ flex: 1 }}>
+                <LinearGradient colors={goldGradient} style={styles.toolBtn}>
+                  <Text style={styles.toolText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                    {`Accepter les ${Math.min(waiting, 3)} premiers`}
+                  </Text>
+                </LinearGradient>
+              </Pressable>
+            )}
+            <Pressable onPress={onToggleRequests} style={[styles.toolBtn, styles.toolGhost, { flex: 1 }]}>
+              <Text style={[styles.toolText, { color: GOLD }]}>{requestsOpen ? 'Fermer les demandes' : 'Rouvrir les demandes'}</Text>
+            </Pressable>
+          </View>
         )}
         {playing && <Text style={styles.drawerNote}>Partie en cours : les invités monteront à la prochaine partie.</Text>}
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-          {list.length === 0 && <Text style={styles.drawerEmpty}>Personne dans la liste pour l’instant.</Text>}
+          {!viewer && <Text style={styles.iaTitle}>🙋 ILS DEMANDENT À JOUER</Text>}
+          {list.length === 0 && <Text style={styles.drawerEmpty}>{viewer ? 'Personne dans la liste pour l’instant.' : 'Aucune demande pour l’instant.'}</Text>}
           {list.map((q, i) => (
             <View key={q.p.id} style={[styles.qRow, q.p.me && { borderColor: GOLD2, borderWidth: 1 }]}>
               <Text style={styles.qPos}>{i + 1}</Text>
@@ -2669,8 +2695,10 @@ function QueueDrawer({
               </View>
               {!viewer && !q.p.me && q.status === 'waiting' && !auto && (
                 <>
-                  <Pressable onPress={() => onInvite(q.p.id)} hitSlop={4} style={styles.qAction}>
-                    <Ionicons name="arrow-up-circle" size={22} color={GOLD} />
+                  <Pressable onPress={() => onInvite(q.p.id)} hitSlop={4} accessibilityRole="button">
+                    <LinearGradient colors={goldGradient} style={styles.iaBtn}>
+                      <Text style={styles.iaBtnText}>Accepter</Text>
+                    </LinearGradient>
                   </Pressable>
                   <Pressable onPress={() => onRefuse(q.p.id)} hitSlop={4} style={styles.qAction}>
                     <Ionicons name="close-circle" size={22} color="rgba(255,255,255,0.5)" />
@@ -2684,6 +2712,12 @@ function QueueDrawer({
               )}
             </View>
           ))}
+          {!viewer && onFriends && (
+            <Pressable onPress={onFriends} style={styles.friendBtn} accessibilityRole="button">
+              <Ionicons name="person-add" size={16} color={GOLD} />
+              <Text style={styles.friendBtnText}>Inviter un ami</Text>
+            </Pressable>
+          )}
           {/* joueurs IA : l'hôte les choisit s'il manque des joueurs */}
           {!viewer && ia.length > 0 && (
             <>
@@ -2705,9 +2739,9 @@ function QueueDrawer({
           )}
         </ScrollView>
 
-        {/* toi, comme spectateur */}
+        {/* toi, comme spectateur (l'hôte, lui, a choisi au départ s'il joue) */}
         <View style={{ paddingHorizontal: 16 }}>
-          {meOnStage ? (
+          {!viewer && onFriends ? null : meOnStage ? (
             <Text style={styles.drawerMe}>🎤 Tu es sur scène</Text>
           ) : mine >= 0 || asked ? (
             <>
@@ -3081,6 +3115,9 @@ const styles = StyleSheet.create({
   drawerMe: { color: GOLD, fontSize: 14, fontWeight: '900', textAlign: 'center', paddingVertical: 10 },
 
   popWrap: { backgroundColor: 'rgba(5,4,20,0.7)', zIndex: 60, justifyContent: 'center', paddingHorizontal: 24 },
+  friendBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44, borderRadius: 22, marginTop: 12, marginBottom: 4, borderWidth: 1.5, borderColor: GOLD2 },
+  friendBtnText: { color: GOLD, fontSize: 14.5, fontWeight: '800' },
+  ctaWait: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(243,210,122,0.35)' },
   pop: { borderRadius: 22, borderWidth: 2, borderColor: GOLD2, backgroundColor: 'rgba(14,16,52,0.98)', padding: 18, ...glow },
   popPlace: { color: '#fff', fontSize: 18, fontWeight: '900', textAlign: 'center', marginTop: 6 },
   popRule: {

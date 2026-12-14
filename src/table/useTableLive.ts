@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import * as Haptics from 'expo-haptics';
 import { CHAT0, LIVE_LINES, QUEUE0, SPECTATORS, THROWS, initialSeats, now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
 import type { LiveMedia } from '../live/media';
+import type { InviteUp } from '../live/inviteUp';
 import type { LiveReply } from '../live/onair';
 import type { TrackRef } from '../live/media';
 
@@ -46,6 +47,10 @@ export type TableLive = {
   /** l'hôte m'a acceptée : je me vois d'abord (moi seule), puis je m'assois en direct */
   prepare?: { open: boolean; host: string; name: string; cam: boolean; onCam: () => void; onMic: () => void; onGo: () => void; onLeave: (late: boolean) => void };
   cancelRequest?: () => void;
+  /** l'hôte invite une personne du public à s'asseoir */
+  up?: InviteUp;
+  /** spectateur : l'hôte m'invite à m'asseoir */
+  callSheet?: ReactNode;
   leave?: () => void;
   myCam?: boolean;
   toggleCam?: () => void;

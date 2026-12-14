@@ -50,7 +50,8 @@ import {
 } from '../live/onair';
 import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
 import { WithReport, type LiveOver } from '../live/LiveReport';
-import { LiveChat, TINTS, type LiveMsg } from '../talk/LiveKit';
+import { LiveChat, TINTS, tap, type LiveMsg } from '../talk/LiveKit';
+import { showMenu } from '../lib/safety';
 import { throwImage } from '../table/ThrowFx';
 import { LiveEndedScreen } from '../live/LiveEnded';
 import { useStage } from '../live/stage';
@@ -389,12 +390,12 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   const chooseHand = (take: boolean) => (isHost ? g.chooseHand(me, take) : send({ hand: take ? 'take' : 'leave' }));
   /** L'hôte touche une place libre : il s'assoit pour jouer, ou fait monter un candidat virtuel */
   const hostSeat = (slot?: number) => {
-    const bots = () => setDeck(true);
-    if (onStageMe) return bots();
-    Alert.alert('Place libre', 'Tu veux jouer ? Ta caméra et ton micro seront visibles par tout le live.', [
-      { text: 'M’asseoir et jouer', onPress: () => void st.accept(me, pseudo || 'Hôte', { slot }).catch(() => {}) },
-      { text: 'Faire monter un candidat virtuel', onPress: bots },
-      { text: 'Annuler', style: 'cancel' },
+    tap();
+    showMenu('Qui prend cette place ?', [
+      ...(onStageMe ? [] : [{ label: 'Moi : je m’assois et je joue', onPress: () => void st.accept(me, pseudo || 'Hôte', { slot }).catch(() => {}) }]),
+      ...(st.requests.length ? [{ label: `Quelqu’un qui demande (${st.requests.length})`, onPress: () => setDeck(true) }] : []),
+      { label: 'Inviter un ami', onPress: () => setTimeout(dock.openInvite, 350) },
+      { label: 'Un candidat virtuel', onPress: () => setDeck(true) },
     ]);
   };
   /** Monter sur scène : une place libre si l'hôte les a ouvertes (avant la partie), sinon une demande à l'hôte.
@@ -428,7 +429,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     if (ids.length < 4)
       return Alert.alert(
         'Il faut 4 joueurs',
-        `${ids.length}/4 sur scène. Attends d’autres joueurs, ou fais monter un candidat virtuel depuis la régie pour compléter.`,
+        `${ids.length}/4 sur scène. Touche une place libre pour inviter quelqu’un ou ajouter un candidat virtuel.`,
       );
     hostCmd.current({ type: 'enter' });
     g.start(ids, reign && ids.includes(reign.uid) ? reign : null);
@@ -738,7 +739,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
               <Ionicons name="person-add-outline" size={22} color="rgba(243,210,122,0.6)" />
               <Text style={styles.emptyText}>Place libre</Text>
               {!isHost && queueOn && !onStageMe && <Text style={styles.emptySub}>Touche pour monter</Text>}
-              {isHost && !demo && <Text style={styles.emptySub}>{onStageMe ? 'Faire monter' : 'Touche pour t’asseoir'}</Text>}
+              {isHost && !demo && <Text style={styles.emptySub}>Touche pour choisir</Text>}
             </Pressable>
           ))}
         {b && b.q && <WallQuestion b={b} wall={fr.wall} now={clock} me={me} target={m!.rules.buzz.target} nameOf={nameOf} onChoice={answerChoice} />}
@@ -999,9 +1000,9 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
             isHost
               ? demo
                 ? 'Tu joues contre 3 candidats virtuels. Trois manches : Le Grand Buzz, La Série d’Or, Le Face-à-face.'
-                : `${onStageMe ? '' : 'Touche une place libre pour t’asseoir et jouer. '}La partie commence dès que les 4 places sont prises${
+                : `La partie commence dès que les 4 places sont prises${
                     reign ? ` (le champion ${nameOf(reign.uid)} garde la sienne)` : ''
-                  }. ${seatsOpen ? 'Les spectateurs peuvent monter.' : 'Places fermées aux spectateurs.'} Il manque du monde ? Ajoute un candidat virtuel dans la régie.`
+                  }. ${seatsOpen ? 'Les spectateurs peuvent monter.' : 'Places fermées aux spectateurs.'} Il manque du monde ? Touche une place libre : invite un ami ou ajoute un candidat virtuel.`
               : queueOn
                 ? 'Touche une place libre pour monter sur scène et jouer.'
                 : 'L’hôte choisit les joueurs.'

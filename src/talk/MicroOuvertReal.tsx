@@ -17,6 +17,7 @@ import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 import { Avatar } from '../lib/profiles';
 import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { SeatSheet, inviteRow, useInviteUp } from '../live/inviteUp';
 import { mayPublish } from '../live/guestAsk';
 import { GuestPrepare } from '../live/GuestPrepare';
 import type { LiveOver } from '../live/LiveReport';
@@ -194,6 +195,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
     // les invités arrivent micro coupé : ils lèvent la main pour parler
     run(stage.accept(uid, name, { muted: true }));
   };
+  const up = useInviteUp({ room, stage, pseudo, hostName, ended, say: toast.show, seat: promote });
   const leaveStage = () => {
     run(stage.leave());
     if (myHand) run(stage.raiseHand(false));
@@ -220,10 +222,11 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
     onEnd,
     more,
     inviteText: 'à ton Micro Ouvert',
+    extra: (t) => (isHost ? inviteRow(up, t, stage.stage.includes(t.uid), 'Inviter à monter') : []),
     // l'hôte voit qui veut monter ; un spectateur demande à monter
     tools:
       role === 'host' ? (
-        <BarButton icon="people-outline" label="Demandes de montée" badge={stage.requests.length} onPress={() => setSheet('rise')} />
+        <BarButton icon="people-outline" label="Demandes et invitations" badge={stage.requests.length} onPress={() => setSheet('rise')} />
       ) : role === 'viewer' ? (
         <BarButton
           icon={riseAsked ? 'time-outline' : 'person-add-outline'}
@@ -334,7 +337,7 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
                 style={[styles.tile, styles.tileEmpty, { width: tileW }]}
               >
                 <Text style={styles.plus}>+</Text>
-                <Text style={styles.emptyText}>{role === 'viewer' ? (riseAsked ? 'En attente…' : 'Demander à monter') : 'Place libre'}</Text>
+                <Text style={styles.emptyText}>{role === 'viewer' ? (riseAsked ? 'En attente…' : 'Demander à monter') : role === 'host' ? 'Inviter' : 'Place libre'}</Text>
               </Pressable>
             );
           const cam = g.me ? media.cameraOf('me') : media.cameraOf(g.uid);
@@ -540,35 +543,19 @@ export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose
         ))}
       </Sheet>
 
-      <Sheet
+      <SeatSheet
         open={sheet === 'rise'}
         onClose={close}
-        title="Demandes de montée"
-        subtitle={freeSlots === 0 ? "Scène pleine — libère une place d'abord." : `${stage.requests.length} spectateur(s) veulent monter · ${freeSlots} place(s) libre(s)`}
-      >
-        {stage.requests.map((r) => (
-          <View key={r.uid} style={styles.reqCard}>
-            <View style={styles.reqTop}>
-              <Avatar uid={r.uid} name={r.pseudo} size={36} />
-              <View style={{ flex: 1 }}>
-                <Text style={L.name}>{r.pseudo || 'Invité'}</Text>
-                <Text style={L.sub}>Spectateur · ✋ veut monter</Text>
-              </View>
-            </View>
-            <View style={styles.reqBtns}>
-              <Pressable onPress={() => (tap(), run(stage.decline(r.uid)))} style={[L.smallBtn, { flex: 1, backgroundColor: 'rgba(255,255,255,0.07)' }]}>
-                <Text style={L.smallDimText}>Refuser</Text>
-              </Pressable>
-              <Pressable onPress={() => (tap(), promote(r.uid, r.pseudo))} style={{ flex: 2 }}>
-                <LinearGradient colors={goldGradient} style={L.smallBtn}>
-                  <Text style={L.smallGoldText}>Faire monter</Text>
-                </LinearGradient>
-              </Pressable>
-            </View>
-          </View>
-        ))}
-        {stage.requests.length === 0 && <Text style={L.sub}>Aucune demande pour le moment.</Text>}
-      </Sheet>
+        room={room}
+        free={freeSlots}
+        asks={stage.requests.map((r) => ({ id: r.uid, name: r.pseudo || 'Invité' }))}
+        seated={stage.stage.filter(Boolean)}
+        up={up}
+        onAccept={promote}
+        onDecline={(uid) => run(stage.decline(uid))}
+        onFriends={dock.openInvite}
+      />
+      {up.sheet}
 
     </View>
   );

@@ -2325,7 +2325,7 @@ function Game({
               <View style={[styles.cam, styles.camFree, { height: card4 * 1.6 }]}>
                 <Text style={styles.camFreePlus}>+</Text>
                 <Text style={styles.camFreeText}>
-                  {follower && !meOnStage ? (st.role === 'requested' ? (autoSeat ? 'Tu montes…' : 'Demande envoyée') : autoSeat ? 'Jouer' : 'Demander') : 'Place libre'}
+                  {follower && !meOnStage ? (st.role === 'requested' ? (autoSeat ? 'Tu montes…' : 'Demande envoyée') : autoSeat ? 'Jouer' : 'Demander') : follower ? 'Place libre' : 'Choisir'}
                 </Text>
               </View>
             </Pressable>
@@ -2486,8 +2486,8 @@ function Game({
             {!follower
               ? stage.length < size
                 ? format === 'tournoi' || duo
-                  ? 'Les inscrits s’assoient dans l’ordre. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes. Il faut au moins 2 joueurs.'
-                  : 'Tes amis invités s’assoient. Pour les autres, c’est toi qui choisis dans les demandes (joueurs IA compris).'
+                  ? 'Les spectateurs qui demandent à jouer s’assoient tout seuls. Touche une place libre pour inviter un ami ou ajouter un joueur IA.'
+                  : 'Tes amis invités s’assoient tout seuls. Touche une place libre pour accepter une demande, inviter un ami ou ajouter un joueur IA.'
                 : 'Tout le monde est là, ça commence !'
               : meOnStage
                 ? 'Tu es sur scène 🎤 La partie commence quand l’hôte est prêt.'
@@ -2605,12 +2605,12 @@ function Game({
       <Sheet
         open={queueOpen && !group}
         onClose={() => setQueueOpen(false)}
-        title={realHost ? 'Demandes pour jouer' : 'File d’attente'}
+        title={realHost ? 'Qui va jouer ?' : 'File d’attente'}
         subtitle={
           realHost
             ? format === 'tournoi'
-              ? 'Tournoi : les inscrits montent tout seuls, dans l’ordre. Il manque des joueurs ? Ajoute des joueurs IA.'
-              : 'Tu choisis qui monte : accepte une demande ou ajoute un joueur IA.'
+              ? 'Ceux qui demandent à jouer montent tout seuls, dans l’ordre. Tu peux aussi inviter un ami ou ajouter un joueur IA.'
+              : 'Accepte une demande, invite un ami ou ajoute un joueur IA.'
             : follower
               ? format === 'tournoi'
                 ? 'Inscris-toi : tu montes à ton tour, dans l’ordre d’arrivée.'
@@ -2619,7 +2619,7 @@ function Game({
         }
       >
         <ScrollView style={{ maxHeight: 320 }}>
-          {queue.length === 0 && <Text style={styles.queueEmpty}>{realHost ? 'Pas de demande pour l’instant.' : 'Personne dans la file pour l’instant.'}</Text>}
+          {queue.length === 0 && <Text style={styles.queueEmpty}>{realHost ? 'Aucune demande pour l’instant.' : 'Personne dans la file pour l’instant.'}</Text>}
           {queue.map((p, i) => {
             const ok = accepted.includes(p.id);
             return (
@@ -2687,6 +2687,18 @@ function Game({
           {/* joueurs IA : l'hôte les choisit s'il manque des joueurs */}
           {realHost && (
             <>
+              <Pressable
+                onPress={() => {
+                  tap();
+                  setQueueOpen(false);
+                  setTimeout(dock.openInvite, 260);
+                }}
+                style={styles.friendBtn}
+                accessibilityRole="button"
+              >
+                <Ionicons name="person-add" size={16} color={GOLD} />
+                <Text style={styles.friendBtnText}>Inviter un ami</Text>
+              </Pressable>
               <Text style={styles.iaTitle}>🤖 JOUEURS IA</Text>
               {IA_POOL.filter((b) => !stage.some((x) => x.id === b.id) && !queue.some((x) => x.id === b.id)).map((b) => (
                 <View key={b.id} style={styles.queueRow}>
@@ -4198,6 +4210,8 @@ const styles = StyleSheet.create({
   upTitle: { color: GREEN, fontSize: 13.5, fontWeight: '900' },
   upAv: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: GREEN },
   upName: { color: '#fff', fontSize: 12.5, fontWeight: '800', marginTop: 4 },
+  friendBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44, borderRadius: 22, marginTop: 12, marginBottom: 4, borderWidth: 1.5, borderColor: 'rgba(243,210,122,0.6)' },
+  friendBtnText: { color: GOLD, fontSize: 14.5, fontWeight: '800' },
   camFree: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
   camFreePlus: { color: GOLD, fontSize: 34, fontWeight: '700', lineHeight: 38 },
   camFreeText: { color: '#fff', fontSize: 13, fontWeight: '900', marginTop: 2 },

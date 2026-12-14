@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDoc, collection, serverTimestamp } from '../../live/db';
+import { essaiOn } from '../../live/essai/mode';
 import { db } from '../../lib/firebase';
 import { publishGame, sendMove, useGameState, useMoves, type Move } from '../../games/gameSync';
 import type { KaraokeRoomConfig, KaraokeSessionState, PerformanceStatus, Singer, SongRef, SyncPoint } from '../types';
@@ -119,7 +120,7 @@ export function useKaraokeSession(opts: {
       const done = after?.last;
       if (!after || !done || done.id !== perfId) return;
       const entry = S.usageEntry(after, done, { startedAtMs: meter.current.startedAtMs || Date.now() - done.playedMs, territory, peakViewers: meter.current.peak });
-      if (entry) void addDoc(collection(db, 'karaokeUsage'), { ...entry, hostUid: me, createdAt: serverTimestamp() }).catch(() => {});
+      if (entry && !essaiOn()) void addDoc(collection(db, 'karaokeUsage'), { ...entry, hostUid: me, createdAt: serverTimestamp() }).catch(() => {});
     },
     [apply, me, territory],
   );
