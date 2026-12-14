@@ -1608,7 +1608,7 @@ const styles = StyleSheet.create({
   },
   chatWho: { color: GOLD, fontWeight: '900' },
   hearts: { position: 'absolute', width: 60, height: 190, zIndex: 34 },
-  bar: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, zIndex: 35 },
+  bar: { position: 'absolute', left: 0, right: 0, paddingTop: 8, zIndex: 35 },
   barBtn: {
     width: 44,
     height: 44,
