@@ -44,7 +44,6 @@ export function useAskEnd(asked: boolean, onStage: boolean): { end: AskEnd; canc
     if (asked) {
       was.current = Date.now();
       mine.current = false;
-      setEnd(null);
       return;
     }
     if (!was.current || onStage) {
@@ -59,7 +58,8 @@ export function useAskEnd(asked: boolean, onStage: boolean): { end: AskEnd; canc
     }, 1500);
     return () => clearTimeout(t);
   }, [asked, onStage]);
-  return { end, cancelled: () => void (mine.current = true), clear: () => setEnd(null) };
+  // une nouvelle demande est partie : l'ancienne réponse ne compte plus
+  return { end: asked ? null : end, cancelled: () => void (mine.current = true), clear: () => setEnd(null) };
 }
 
 const people = (n: number) => `${n} personne${n > 1 ? 's' : ''}`;
