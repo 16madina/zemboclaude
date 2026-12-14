@@ -54,3 +54,14 @@ Chaque format passe `ask` à `useLiveDock` : titre, bouton, places libres, quand
 - Côté créateur : `AskRow` (photo, pseudo, heure, Refuser, Accepter) dans `src/live/inviteUp.tsx`.
 - Jeux : `src/games/seats.ts`. Les vraies personnes passent avant les joueurs virtuels, qui cèdent leur place en salle d'attente ou
   entre deux manches, jamais pendant.
+
+## Toucher la photo de quelqu'un
+
+Pas de bouton « tomate » dans la barre du bas des jeux (décision de Madina, 2026-12-14). On touche la photo d'un joueur : sa fiche
+(`src/games/PlayerSheet.tsx`) propose de lui lancer quelque chose, de lui envoyer un cadeau (`dock.giftTo`), de l'applaudir ou de voir son profil.
+Table, Micro Ouvert et Mic d'Or : même chose depuis leur propre fiche.
+
+## Commentaires
+
+`LiveChat` ne montre jamais une moitié de commentaire : celui qui ne tient pas en entier est caché. Dans le Défi, la bulle de l'animateur a sa place
+à elle au-dessus des commentaires (`captionH` dans `src/champions/v2/ui/layouts.ts`).

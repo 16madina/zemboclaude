@@ -94,11 +94,17 @@ export function LiveChat({
   onPress?: (m: LiveMsg) => void;
 }) {
   const shown = msgs.slice(-max);
+  // la place est comptée : un commentaire qui ne tient pas en entier ne se montre pas du tout (jamais une moitié coupée).
+  // La liste est collée en bas ; quand elle dépasse, son haut passe au-dessus du cadre (`top` négatif).
+  const [top, setTop] = useState(0);
+  const [ys, setYs] = useState<Record<string, number>>({});
+  const placed = (id: string | number, y: number) => setYs((m) => (m[id] === y ? m : { ...Object.fromEntries(shown.filter((x) => m[x.id] !== undefined).map((x) => [x.id, m[x.id]])), [id]: y }));
+  const cut = (id: string | number, i: number) => i < shown.length - 1 && top + (ys[id] ?? 0) < -1;
   return (
-    <View style={[styles.chat, style]} pointerEvents={onLongPress ? 'box-none' : 'none'}>
+    <View style={[styles.chat, style]} pointerEvents={onLongPress ? 'box-none' : 'none'} onLayout={(e) => setTop(e.nativeEvent.layout.y)}>
       {shown.map((m, i) =>
         m.system ? (
-          <View key={m.id} style={styles.sysMsg}>
+          <View key={m.id} style={[styles.sysMsg, cut(m.id, i) && styles.msgCut]} onLayout={(e) => placed(m.id, e.nativeEvent.layout.y)}>
             <Text style={styles.sysMsgText}>
               {m.user !== 'Zembo' && <Text style={{ fontWeight: '800' }}>{m.user} </Text>}
               {m.text}
@@ -107,11 +113,12 @@ export function LiveChat({
         ) : (
         <Pressable
           key={m.id}
-          disabled={!onLongPress && !onPress}
+          onLayout={(e) => placed(m.id, e.nativeEvent.layout.y)}
+          disabled={(!onLongPress && !onPress) || cut(m.id, i)}
           onPress={onPress && (() => onPress(m))}
           onLongPress={() => onLongPress?.(m)}
           delayLongPress={350}
-          style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }]}
+          style={[styles.msg, { opacity: Math.max(0.25, 1 - (shown.length - 1 - i) * 0.13) }, cut(m.id, i) && styles.msgCut]}
         >
           {m.real ? (
             <View style={[styles.msgAv, stacked && styles.msgAvBig]}>
@@ -522,6 +529,7 @@ export const liveStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   chat: { width: '76%', paddingLeft: 12, gap: 6, marginBottom: 10 },
   msg: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  msgCut: { opacity: 0 },
   msgAv: { width: 22, height: 22, borderRadius: 11 },
   msgAvBig: { width: 32, height: 32, borderRadius: 16 },
   msgReply: { color: 'rgba(255,255,255,0.65)', fontSize: 12, fontWeight: '600' },

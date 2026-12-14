@@ -28,3 +28,5 @@ Aucun téléphone n'écrit dans ces documents, sauf `bans` par l'hôte (ancienne
 
 ## Publier (dans cet ordre, après accord)
 index et règles Firestore (sans le karaoké) → fonctions → site → app.
+
+**Où la trouver** : dans les trois points du live, et sur la fiche d'une personne. Pas de bouton dans la barre du bas (décision de Madina, 2026-12-14).

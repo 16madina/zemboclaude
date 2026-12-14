@@ -2,7 +2,7 @@
 // Même composant pour les trois manches : petite en colonne, en ligne (le candidat actif plus grand), ou en duel.
 
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -34,6 +34,8 @@ export type TileProps = {
   badge?: string | null;
   /** une ligne sous les points (« Bloqué pour cette définition ») */
   note?: string | null;
+  /** toucher sa photo : lui envoyer un cadeau, lui lancer quelque chose */
+  onPress?: () => void;
 };
 
 const FRAME = { gold: GOLD, blue: '#4F8BFF', red: '#FF4D5E' };
@@ -108,6 +110,7 @@ export function Tile(p: TileProps) {
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, styles.glow, { opacity: glow, borderColor: p.frame === 'gold' || !p.frame ? '#FFF3C4' : color }]}
       />
+      {p.onPress && <Pressable onPress={p.onPress} style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`${p.name} : cadeau, lancer, profil`} />}
     </Animated.View>
   );
 }

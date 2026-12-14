@@ -4,21 +4,23 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { GiftGrid, Sheet, type Gift } from '../talk/LiveKit';
+import { Avatar } from '../lib/profiles';
 import { ThrowGrid } from './GameThrows';
 
-// Fiche d'un joueur sur scène (Lettres d'Or, Mot d'Or) : on touche sa case pour
+// Fiche d'un joueur sur scène (Lettres d'Or, Mot d'Or, Défi des Champions) : on touche sa case pour
 // lui lancer un objet (œuf, âne, couronne… comme à la Table), lui envoyer un cadeau, l'applaudir ou voir son profil.
 
 const GOLD = '#F3D27A';
 
 /** uid : une vraie personne (on peut ouvrir son vrai profil et l'ajouter en ami) */
-export type SheetPlayer = { name: string; photo: number | string; me?: boolean; uid?: string };
+export type SheetPlayer = { name: string; photo?: number | string; me?: boolean; uid?: string };
 
 export function PlayerSheet({
   player,
   stats,
   about,
-  gifts,
+  gifts = [],
+  onGifts,
   actions = true,
   onClose,
   onGift,
@@ -29,11 +31,13 @@ export function PlayerSheet({
   player: SheetPlayer | null;
   stats: string[];
   about?: string;
-  gifts: Gift[];
+  gifts?: Gift[];
+  /** ouvre le tiroir des cadeaux du live, pour ce joueur */
+  onGifts?: () => void;
   /** false : seulement le profil (ex. entraînement) */
   actions?: boolean;
   onClose: () => void;
-  onGift: (g: Gift) => void;
+  onGift?: (g: Gift) => void;
   onApplaud: () => void;
   /** vrai profil d'une vraie personne (photo, bio, « Ajouter en ami ») */
   onOpenProfile?: (uid: string, name: string) => void;
@@ -50,13 +54,14 @@ export function PlayerSheet({
     <Sheet
       open={!!player}
       onClose={onClose}
+      dark
       title={view === 'gift' ? `Un cadeau pour ${name}` : name}
       subtitle={view === 'gift' ? 'Il s’affiche en direct pour tout le live' : player?.me ? 'Ton profil' : 'Joueur sur scène'}
     >
       {player && view === 'menu' && (
         <>
           <View style={styles.head}>
-            <Image source={player.photo} style={styles.av} />
+            <Face player={player} size={56} />
             <View style={{ flex: 1 }}>
               {stats.slice(0, 2).map((s) => (
                 <Text key={s} style={styles.stat}>
@@ -76,7 +81,11 @@ export function PlayerSheet({
             />
           )}
           <View style={styles.row}>
-            {GIFTS && actions && <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />}
+            {GIFTS && actions && gifts.length > 0 ? (
+              <Action icon="gift" label="Cadeau" onPress={() => setView('gift')} />
+            ) : (
+              onGifts && <Action icon="gift" label="Cadeau" onPress={() => (onClose(), onGifts())} />
+            )}
             {actions && (
             <Action
               icon="hand-left"
@@ -105,14 +114,14 @@ export function PlayerSheet({
         <GiftGrid
           gifts={gifts}
           onPick={(g) => {
-            onGift(g);
+            onGift?.(g);
             onClose();
           }}
         />
       )}
       {player && view === 'profile' && (
         <View style={{ alignItems: 'center' }}>
-          <Image source={player.photo} style={styles.big} />
+          <Face player={player} size={96} />
           <Text style={styles.name}>{name}</Text>
           {!!about && <Text style={styles.about}>{about}</Text>}
           <View style={styles.statsBox}>
@@ -130,6 +139,17 @@ export function PlayerSheet({
         </View>
       )}
     </Sheet>
+  );
+}
+
+/** sa photo ; à défaut (vraie personne sans photo envoyée avec la partie), celle de son profil */
+function Face({ player, size }: { player: SheetPlayer; size: number }) {
+  const ring = size > 60 ? styles.big : styles.av;
+  if (player.photo) return <Image source={player.photo} style={ring} />;
+  return (
+    <View style={[ring, { overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }]}>
+      <Avatar uid={player.uid} name={player.name} size={size - 4} />
+    </View>
   );
 }
 

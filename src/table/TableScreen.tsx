@@ -263,7 +263,7 @@ function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: (
       ) : (
         <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
       )}
-      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={dock.quit} onBan={dock.mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={dock.quit} onBan={dock.mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} onGifts={dock.giftTo} />
       {!feed && live.prepare && <GuestPrepare {...live.prepare} mic={false} />}
       {!feed && dock.layer}
       {!feed && live.callSheet}

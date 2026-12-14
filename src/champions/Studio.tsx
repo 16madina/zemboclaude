@@ -486,10 +486,12 @@ export function HostCaption({ host, text, at, muted }: { host: HostId; text: str
       style={[styles.caption, { opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}
       pointerEvents="none"
     >
-      <Text style={styles.captionWho}>
-        {HOSTS[host].name.toUpperCase()} <Ionicons name="mic" size={11} color={GOLD} />
+      {/* la phrase entière prend sa place tout de suite (le reste est transparent) : la bulle ne grandit pas sous les yeux */}
+      <Text style={styles.captionText} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <Text style={styles.captionWho}>{HOSTS[host].name.toUpperCase()}  </Text>
+        {text.slice(0, shown)}
+        <Text style={{ color: 'transparent' }}>{text.slice(shown)}</Text>
       </Text>
-      <Text style={styles.captionText}>{text.slice(0, shown)}</Text>
     </Animated.View>
   );
 }
@@ -504,12 +506,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     maxWidth: '100%',
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: 'rgba(8,10,38,0.97)',
     borderWidth: 1,
     borderColor: 'rgba(243,210,122,0.45)',
   },
   captionWho: { color: GOLD, fontSize: 10.5, fontWeight: '900', letterSpacing: 1.2 },
-  captionText: { color: '#fff', fontSize: 15, fontWeight: '800', marginTop: 2, lineHeight: 20 },
+  captionText: { color: '#fff', fontSize: 14, fontWeight: '800', lineHeight: 18 },
 });

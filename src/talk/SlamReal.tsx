@@ -727,7 +727,7 @@ export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose:
         </FadeIn>
       )}
 
-      <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
+      <ThrowSheet target={throwTo} onGifts={dock.giftTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
       {dock.layer}
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
       <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />

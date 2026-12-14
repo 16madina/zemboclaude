@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import { Sheet } from './LiveKit';
 import { ThrowGrid } from '../games/GameThrows';
 import { useMoves } from '../games/gameSync';
@@ -98,9 +99,14 @@ export function useTalkAbsences({
 }
 
 /** « Lancer sur Awa » : la grille d'objets (marteau, œuf, âne, couronne…), comme à la Table */
-export function ThrowSheet({ target, onClose, onThrow }: { target: { uid: string; name: string } | null; onClose: () => void; onThrow: (uid: string, kind: string) => void }) {
+export function ThrowSheet({ target, onClose, onThrow, onGifts }: { target: { uid: string; name: string } | null; onClose: () => void; /** ouvre le tiroir des cadeaux pour cette personne */ onGifts?: (name: string) => void; onThrow: (uid: string, kind: string) => void }) {
   return (
     <Sheet open={!!target} onClose={onClose} title={target?.name ?? ''} subtitle="Sur scène">
+      {target && onGifts && (
+        <Pressable onPress={() => (onClose(), onGifts(target.name))} style={styles.gift} accessibilityRole="button">
+          <Text style={styles.giftText}>🎁  Envoyer un cadeau</Text>
+        </Pressable>
+      )}
       {target && (
         <ThrowGrid
           name={target.name}
@@ -115,3 +121,8 @@ export function ThrowSheet({ target, onClose, onThrow }: { target: { uid: string
     </Sheet>
   );
 }
+
+const styles = StyleSheet.create({
+  gift: { height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(243,210,122,0.5)', backgroundColor: 'rgba(212,175,55,0.14)' },
+  giftText: { color: '#F3D27A', fontSize: 15, fontWeight: '800' },
+});

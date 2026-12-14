@@ -33,7 +33,9 @@ import { GuestPrepare, useGuestReady } from '../live/GuestPrepare';
 import { useGhost } from '../live/essai/ghost';
 import { AskRow } from '../live/inviteUp';
 import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
-import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
+import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
+import { PlayerSheet } from '../games/PlayerSheet';
+import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
 import {
@@ -54,7 +56,6 @@ import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
 import { WithReport, type LiveOver } from '../live/LiveReport';
 import { LiveChat, TINTS, tap, type LiveMsg } from '../talk/LiveKit';
 import { showMenu } from '../lib/safety';
-import { throwImage } from '../table/ThrowFx';
 import { LiveEndedScreen } from '../live/LiveEnded';
 import { useStage } from '../live/stage';
 import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mood } from './engine';
@@ -583,7 +584,9 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
   };
   const throws = useGameThrows(room, me, pseudo);
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
-  const [throwOpen, setThrowOpen] = useState(false);
+  // la photo touchée : cadeau, lancer, applaudir, profil
+  const [focus, setFocus] = useState<string | null>(null);
+  const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [deck, setDeck] = useState(false);
   const [hearts, setHearts] = useState(0);
   const lastChat = msgs[msgs.length - 1]?.id;
@@ -687,7 +690,6 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     ) : (
       <>
         {isHost && !demo && <BarButton icon="people-outline" label="Demandes et places" badge={st.requests.length} onPress={() => setDeck(true)} />}
-        {gifts && <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />}
       </>
     ),
   });
@@ -723,6 +725,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
           speaking={demo ? talker === id : media.speakers().has(id === me ? 'me' : id)}
           crown={!!reign && reign.uid === id}
           dim={!!m && m.stage === 'roundEnd' && m.justOut.includes(id)}
+          onPress={id === me ? undefined : () => (tap(), setFocus(id))}
           {...extra}
         />
     );
@@ -944,9 +947,9 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     if (p.kind === 'buzz') return p.q ? g.content.questionById(p.q.id)?.answer : null;
     return p.def ? g.content.definitionById(p.def.id)?.answer : null;
   })();
-  // Série d'Or et Face-à-face : l'écran est plein, la bulle passe un instant sur les commentaires
-  // (Grand Buzz : pas de bulle, la question est sur le mur et le narrateur parle)
-  const captionBottom = view !== 'buzz' && playing ? f.chatBottom + 6 : f.chatBottom + f.chatH + 4;
+  // la bulle de l'animateur a sa place à elle, au-dessus des commentaires (jamais dessus) ; pas pendant une question ou
+  // une définition, qui occupent cette place (Grand Buzz : pas de bulle, la question est sur le mur)
+  const captionOn = !!m && view !== 'buzz' && f.captionH > 0 && !['champion', 'roundIntro', 'roundEnd'].includes(m.stage) && !(p?.kind === 'serie' && p.phase === 'running');
 
   return (
     <View style={styles.root}>
@@ -1065,8 +1068,8 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
       )}
 
       {/* ── ce que dit l'animateur ── */}
-      {m && view !== 'buzz' && m.stage !== 'champion' && m.stage !== 'roundIntro' && m.stage !== 'roundEnd' && (
-        <View style={[styles.caption, { bottom: captionBottom, width: width - 96 }]} pointerEvents="none">
+      {captionOn && (
+        <View style={[styles.caption, { bottom: f.chatBottom + f.chatH + 4, width: width - 24 }]} pointerEvents="none">
           <HostCaption host={host} text={shownLine?.text ?? null} at={shownLine?.at ?? 0} muted={muteAi} />
         </View>
       )}
@@ -1140,7 +1143,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
           <>
             {dock.mod.notice}
             <View style={{ flexShrink: 1, overflow: 'hidden', justifyContent: 'flex-end' }}>
-              <LiveChat msgs={msgs} max={3} {...dock.chat} style={{ width: '100%', paddingHorizontal: 0 }} />
+              <LiveChat msgs={msgs} max={4} {...dock.chat} style={{ width: '100%', paddingHorizontal: 0, paddingLeft: 0, marginBottom: 0 }} />
             </View>
           </>
         )}
@@ -1151,13 +1154,17 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
       <View style={[styles.bar, { bottom: kb ? kb - insets.bottom + 8 : 0 }]}>{dock.bar}</View>
 
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
-      <ThrowPicker
-        open={throwOpen}
-        onClose={() => setThrowOpen(false)}
-        gold={GOLD}
-        targets={onScene.map((id) => ({ id, uid: id, name: nameOf(id), photo: candOf(id)?.photo ?? '', real: !candOf(id)?.bot }))}
-        onThrow={(uid, kind) => throws.throwAt(uid, kind)}
+      <PlayerSheet
+        player={focus ? { name: nameOf(focus), photo: candOf(focus)?.photo, uid: candOf(focus)?.bot ? undefined : focus } : null}
+        stats={focus && m ? [`${score(focus)} ${score(focus) > 1 ? 'points' : 'point'} dans cette manche`, 'Sur scène en direct'] : ['Sur scène en direct']}
+        about="Candidat du Défi des Champions"
+        onClose={() => setFocus(null)}
+        onGifts={focus && gifts && !demo ? () => dock.giftTo(nameOf(focus)) : undefined}
+        onThrow={focus && gifts ? (kind) => throws.throwAt(focus, kind) : undefined}
+        onApplaud={() => [0, 1, 2, 3, 4].forEach((k) => setTimeout(() => dock.fly('👏'), k * 110))}
+        onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}
       />
+      <UserProfile target={profileOf} onClose={() => setProfileOf(null)} overLive />
       {dock.layer}
       <GuestPrepare
         open={guest.open && !ended}

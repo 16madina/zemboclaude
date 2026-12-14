@@ -108,6 +108,11 @@ export function useLiveDock(o: DockOptions) {
     setGiftFor(null);
     setSheet('gifts');
   };
+  /** un cadeau pour la personne dont on a touché la photo (sa fiche se ferme d'abord) */
+  const giftTo = (name: string) => {
+    setGiftFor({ name });
+    setTimeout(() => setSheet('gifts'), 260);
+  };
 
   const mod = useModeration(room, o.isHost, {
     off: o.ended,
@@ -189,8 +194,7 @@ export function useLiveDock(o: DockOptions) {
     <View style={styles.buttons}>
       {ask && <BarButton icon="person-add-outline" label={asked ? 'Ma demande est en attente' : ask.title} on={asked} dot={asked} onPress={openAsk} />}
       {o.tools}
-      {/* l'hôte ne s'envoie pas de rose : il a la modération à la place */}
-      {mod.can && o.isHost && !o.tight && <BarButton icon="shield-checkmark-outline" label="Modération" onPress={() => mod.openPanel()} />}
+      {/* la modération est dans les trois points, pas ici (décision de Madina) */}
       {!o.isHost && !o.noRose && !o.noGifts && !o.tight && <BarButton emoji="🌹" label="Envoyer une rose" onPress={rose} />}
       {!o.noGifts && !o.tight && <BarButton emoji="🎁" label="Cadeaux" onPress={openGifts} />}
       {!o.tight && <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />}
@@ -324,6 +328,7 @@ export function useLiveDock(o: DockOptions) {
     openInvite,
     openShare,
     openGifts,
+    giftTo,
     openMore: () => setSheet('more'),
     /** ouvre le panneau « demander à participer » (place vide touchée, par exemple) */
     openAsk,

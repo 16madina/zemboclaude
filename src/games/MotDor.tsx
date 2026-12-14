@@ -44,11 +44,10 @@ import { useEssai } from '../live/essai/mode';
 import { PlayerSheet } from './PlayerSheet';
 import { fillSeats, realFirst } from './seats';
 import { hourText } from '../live/mod/words';
-import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
+import { GameThrowLayer, useGameThrows } from './GameThrows';
 import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
 import { LiveReport, type LiveOver } from '../live/LiveReport';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
-import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
 import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
 import { Avatar, usePublicProfile } from '../lib/profiles';
@@ -376,7 +375,6 @@ function Game({
   // ── les places : réservées à un ami ou ouvertes ──
   const toUid = (id: string) => (id === 'me' ? myUid : id);
   // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
-  const [throwOpen, setThrowOpen] = useState(false);
   // partager le live (amis, applis, signaler) et choisir des émojis pour le chat
   // la case (caméra) de chaque joueur, par uid : l'objet lancé vole jusqu'à elle
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
@@ -1418,7 +1416,6 @@ function Game({
         {follower && !meOnStage ? null : (
           <BarButton icon="people-outline" label="Liste d’attente" badge={realHost ? queue.filter((x) => x.status === 'waiting').length : 0} onPress={() => setDrawer(true)} />
         )}
-        <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
       </>
     ),
     more: [
@@ -1750,13 +1747,6 @@ function Game({
           }}
         />
       )}
-      <ThrowPicker
-        open={throwOpen}
-        onClose={() => setThrowOpen(false)}
-        gold={GOLD}
-        targets={stage.filter((p) => !p.me).map((p) => ({ id: p.id, uid: toUid(p.id), name: nameOf(p), photo: p.photo, real: !!p.real }))}
-        onThrow={(uid, kind) => throws.throwAt(uid, kind)}
-      />
 
       {/* ── écrans par-dessus ── */}
       {phase === 'lobby' && follower && (
@@ -2027,6 +2017,7 @@ function Game({
         }
         gifts={GIFTS}
         actions={!training}
+        onGifts={focus && !focus.me ? () => dock.giftTo(nameOf(focus)) : undefined}
         onThrow={focus && !focus.me ? (kind) => throws.throwAt(toUid(focus.id), kind) : undefined}
         onClose={() => setFocus(null)}
         onGift={(g) => {

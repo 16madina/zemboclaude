@@ -95,6 +95,7 @@ export function SeatMenuSheet({
   onQuit,
   onBan,
   onProfile,
+  onGifts,
 }: {
   live: TableLive;
   seatN: number | null;
@@ -104,6 +105,8 @@ export function SeatMenuSheet({
   onBan: (who: { uid: string; name: string }) => void;
   /** ouvre le vrai profil d'une vraie personne (pour l'ajouter en ami) */
   onProfile?: (uid: string, name: string) => void;
+  /** ouvre le tiroir des cadeaux pour cette personne */
+  onGifts?: (name: string) => void;
 }) {
   const seat = live.seats.find((s) => s.n === seatN);
   const host = live.role === 'host' || live.role === 'demo';
@@ -141,6 +144,15 @@ export function SeatMenuSheet({
             ))}
           </View>
         </>
+      )}
+      {!mine && seat?.name && onGifts && (
+        <MenuRow
+          label="🎁 Envoyer un cadeau"
+          onPress={() => {
+            onClose();
+            onGifts(seat.name ?? '');
+          }}
+        />
       )}
       {/* la parole : l'hôte la donne, l'invité assis la demande */}
       {host && seat && !seat.host && !mine && live.giveFloor && (
