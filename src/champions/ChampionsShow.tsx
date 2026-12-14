@@ -955,8 +955,10 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
       ) : (
         <StudioBackdrop flash={flash} floorY={f.playBottom - boxHeight(boxW)} wallTop={view === 'buzz' ? layoutBuzz(screen, 4).wallTop : undefined} tone={view} />
       )}
+      {/* toucher le décor envoie un cœur. Surtout pas de zIndex : cette couche doit rester DERRIÈRE la scène,
+          sinon elle prend les touches des thèmes (Série d'Or) et de « Prendre la main » (Face-à-face) */}
       <Pressable
-        style={[styles.abs, { left: 0, top: f.playTop, width, height: Math.max(0, f.playBottom - f.playTop - 10), zIndex: 5 }]}
+        style={[styles.abs, { left: 0, top: f.playTop, width, height: Math.max(0, f.playBottom - f.playTop - 10) }]}
         onPress={() => (setHearts((n) => n + 1), dock.liked())}
       />
 

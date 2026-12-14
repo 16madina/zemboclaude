@@ -15,6 +15,8 @@ import { makeContent } from '../content';
 import { normalize } from '../../answer';
 import { marked, step, type Content } from '../director';
 import { MATCH_RULES } from '../rules';
+import { cues } from '../narration';
+import { readFileSync } from 'node:fs';
 
 const Q = (i: number) => QUESTIONS[i];
 const R = MATCH_RULES;
@@ -655,4 +657,25 @@ test('banque de définitions : identifiants uniques, 4 indices, la réponse n’
     for (const clue of d.clues.slice(0, 3)) assert.ok(!normalize(clue).includes(answer), `${d.id} : « ${clue} »`);
     for (const a of d.accept) assert.match(a, /^[a-z0-9 ]+$/, `${d.id} : variante « ${a} » à écrire en minuscules sans accents`);
   }
+});
+
+test('Série d’Or : chaque question est lue ; après une réponse, la voix laisse la précédente et lit la nouvelle', () => {
+  const base = newMatch(['a', 'b', 'c'], 'g', 0);
+  const at = (play: ReturnType<typeof serieStart>): Match => ({ ...base, stage: 'play', round: 2, play });
+  const s0 = serieOffer(newSerie(['c', 'b', 'a'], 2, 40), ['geo'], 12, 0);
+  const s1 = serieStart(s0, Q(10), 0);
+  const s2 = serieAnswer(s1, 'ok', Q(10), Q(11), 2000);
+  const said = (x: Match, y: Match) => cues(x, y, (id) => id ?? '', () => 'Géographie').filter((c) => c.read || c.stop !== undefined);
+  assert.deepEqual(said(at(s0), at(s1)), [{ read: Q(10).text }]);
+  assert.deepEqual(said(at(s1), at(s2)), [{ stop: null }, { read: Q(11).text }]);
+  assert.deepEqual(said(at(s2), at(serieTick(s2, 40_000))), [{ stop: null }]);
+});
+
+test('la couche des cœurs reste derrière la scène (sinon elle prend les touches des thèmes et de la main)', () => {
+  const src = readFileSync(new URL('../../ChampionsShow.tsx', `file://${__filename}`), 'utf8');
+  const i = src.indexOf('dock.liked())');
+  assert.ok(i > 0);
+  const layer = src.slice(src.lastIndexOf('<Pressable', i), i);
+  assert.ok(!layer.includes('zIndex'), 'pas de zIndex sur la couche des cœurs');
+  assert.ok(i < src.indexOf("view === 'buzz' ? renderBuzz()"), 'elle est dessinée avant la scène');
 });

@@ -93,7 +93,13 @@ export function cues(prev: Match | null, m: Match, nameOf: (id: string | null | 
     if (b.phase === 'ready' && serieCurrent(b) && (!pa || pa.phase === 'pick' || pa.turn !== b.turn || prev.stage !== m.stage)) {
       out.push({ ev: 'serieTurn', vars: { name: nameOf(serieCurrent(b)), theme: themeLabel(m), seconds: m.rules.serie.seconds }, delay: afterPicks });
     }
-    if (b.phase === 'running' && b.q && (!pa || pa.qNo !== b.qNo || pa.phase !== 'running')) out.push({ read: b.q.text });
+    if (b.phase === 'running' && b.q && (!pa || pa.qNo !== b.qNo || pa.phase !== 'running')) {
+      // il a déjà répondu : la voix laisse la question d'avant et lit la nouvelle, avec le texte à l'écran
+      if (pa?.phase === 'running' && pa.turn === b.turn) out.push({ stop: null });
+      out.push({ read: b.q.text });
+    }
+    // temps écoulé pendant une lecture : la voix s'arrête aussi
+    if (pa?.phase === 'running' && b.phase === 'turnEnd') out.push({ stop: null });
     if (pa?.phase === 'running' && b.phase === 'turnEnd') {
       const who = serieCurrent(pa);
       out.push({ ev: 'serieEnd', vars: { name: nameOf(who), score: who ? (b.scores[who] ?? 0) : 0 } });
