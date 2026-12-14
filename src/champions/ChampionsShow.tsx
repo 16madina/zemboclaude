@@ -36,6 +36,7 @@ import { fakeOf, fakePhoto, fakeRoom, isFake } from '../live/essai/people';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
 import { PlayerSheet } from '../games/PlayerSheet';
 import { STORE } from '../lib/edition';
+import { VoiceConsent, useVoiceChoice } from './voiceConsent';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { CameraFeed, useLiveMedia } from '../live/media';
 import { AVATAR_ID, HOST_TOPIC, sayCmd, type HostCmd } from './hostLink';
@@ -115,6 +116,8 @@ type Remote = {
   names: Record<string, string>;
   buzzKey: string | null;
   locked: string[];
+  /** joueurs qui ont accepté la reconnaissance vocale */
+  voiceOk?: string[];
   sentAt: number;
 };
 
@@ -312,6 +315,14 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     };
   }, [cfg.host]);
 
+  // ── l'accord pour la voix (voiceConsent.tsx) : sans un « oui », ni la voix ni le pseudo d'une vraie personne ne partent ──
+  const myVoice = useVoiceChoice(demo || ghost ? null : me);
+  const [voiceOk, setVoiceOk] = useState<Record<string, boolean>>({});
+  const mayHear = (uid: string) => (uid === me ? myVoice.value === 'yes' : voiceOk[uid] === true);
+  const seatNo = useRef(new Map<string, number>());
+  const spokenName = (id: string | null | undefined) =>
+    !id || demo || botOf(id) || isFake(id) || mayHear(id) ? nameOf(id) : `Candidat ${seatNo.current.get(id) ?? ''}`.trim();
+
   // ── la partie (côté hôte) ──
   const [reign, setReign] = useState<Reign | null>(null);
   // l'hôte assis sur scène joue comme les autres ; départ automatique quand les 4 places sont prises
@@ -329,12 +340,13 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     onStage: st.stage.filter(Boolean) as string[],
     // l'hôte qui joue ne tranche pas les réponses « presque » justes (il est candidat)
     autoJudge: hostSeated,
-    nameOf,
+    nameOf: spokenName,
+    onVoice: (uid, ok) => setVoiceOk((v) => (v[uid] === ok ? v : { ...v, [uid]: ok })),
     cue,
     // tant que le narrateur n'a pas fini sa phrase (ou commencé à lire la question), la partie attend
     busy: () => askedSeq.current > voiceSettled.current(),
     speechSeq: speech.length ? speech[speech.length - 1].seq : 0,
-    extra: { host: cfg.host, title: cfg.title, gifts: giftsOn, queue: seatsOpen, hideFinal, hostPlays: hostSeated, startsAt: autoAt, seats: 4, line, speech, hostMuted, names },
+    extra: { host: cfg.host, title: cfg.title, gifts: giftsOn, queue: seatsOpen, hideFinal, hostPlays: hostSeated, startsAt: autoAt, seats: 4, line, speech, hostMuted, names, voiceOk: Object.keys(voiceOk).filter((u) => voiceOk[u]) },
   });
   const m: Match | null = isHost ? g.m : (remote?.m ?? null);
   const muteAi = isHost ? hostMuted : !!remote?.hostMuted;
@@ -391,8 +403,31 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     if (r === 'late') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
   };
   const seq = useRef(0);
+  // (le numéro suit l'heure : quelqu'un qui quitte puis revient continue d'être entendu)
+  const nextSeq = () => (seq.current = Math.max(seq.current + 1, Date.now()));
+  const voiceFlag = myVoice.value ? { voice: myVoice.value === 'yes' } : {};
   const send = (move: Record<string, unknown>) => {
-    if (follow && m) void sendMove(follow.room, { seq: ++seq.current, key: answerKey(m), ...move });
+    if (follow && m) void sendMove(follow.room, { seq: nextSeq(), key: answerKey(m), ...voiceFlag, ...move });
+  };
+  // mon choix est dit à l'hôte dès que je suis sur scène, et redit tant que sa partie ne le montre pas
+  const followRoom = follow?.room ?? null;
+  const told = (remote?.voiceOk ?? []).includes(me);
+  useEffect(() => {
+    if (!followRoom || !onStageMe || !myVoice.value || (remote && told === (myVoice.value === 'yes'))) return;
+    const say = () => void sendMove(followRoom, { seq: nextSeq(), voice: myVoice.value === 'yes' }).catch(() => {});
+    say();
+    const t = setInterval(say, 10000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followRoom, onStageMe, myVoice.value, told, !remote]);
+  /** je commence à taper ma réponse : je garde la parole */
+  const typing = useRef('');
+  const startTyping = () => {
+    const k = m ? answerKey(m) : '';
+    if (!k || typing.current === k) return;
+    typing.current = k;
+    if (isHost) g.markSpoke(me);
+    else send({ typing: true });
   };
   // l'hôte (démo, ou hôte qui joue) fait tourner la partie sur son téléphone : ses réponses y vont directement
   const answerChoice = (c: string) => (isHost ? g.answerChoice(me, c) : send({ choice: c }));
@@ -437,6 +472,7 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         'Il faut 4 joueurs',
         `${ids.length}/4 sur scène. Touche une place libre pour inviter quelqu’un ou ajouter un candidat virtuel.`,
       );
+    ids.forEach((id, i) => seatNo.current.set(id, i + 1));
     hostCmd.current({ type: 'enter' });
     g.start(ids, reign && ids.includes(reign.uid) ? reign : null);
   };
@@ -525,12 +561,12 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
     const hints = item
       ? [item.answer, ...item.accept, ...(pl.kind === 'buzz' && pl.q?.kind === 'qcm' ? (pl.q.choices ?? []) : [])].filter((t, i, all) => t && all.indexOf(t) === i).slice(0, 10)
       : [];
-    if ((pl.kind === 'buzz' || pl.kind === 'duel') && pl.phase === 'answer' && pl.floor && !botOf(pl.floor)) {
+    if ((pl.kind === 'buzz' || pl.kind === 'duel') && pl.phase === 'answer' && pl.floor && !botOf(pl.floor) && mayHear(pl.floor)) {
       return { u: pl.floor, k: `${m.game}-${pl.kind}-${pl.kind === 'buzz' ? pl.qNo : pl.defNo}-${pl.attempt}-${pl.floor}`, hints };
     }
     if (pl.kind === 'serie' && pl.phase === 'running' && pl.q) {
       const u = serieCurrent(pl);
-      if (u && !botOf(u)) return { u, k: `${m.game}-serie-${pl.turn}-${pl.qNo}`, hints };
+      if (u && !botOf(u) && mayHear(u)) return { u, k: `${m.game}-serie-${pl.turn}-${pl.qNo}`, hints };
     }
     return null;
   })();
@@ -1077,11 +1113,14 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
         <View style={[styles.actionZone, { bottom: kb ? kb + 8 : f.chatBottom + 4 }]}>
           {myTurnText ? (
             <View style={styles.answerBox}>
-              <Text style={styles.answerTitle}>{p?.kind === 'serie' ? 'Réponds vite !' : demo || typedOnly ? 'Tape ta réponse' : 'Réponds à voix haute (ou tape-la)'}</Text>
+              <Text style={styles.answerTitle}>{p?.kind === 'serie' ? 'Réponds vite !' : demo || typedOnly || myVoice.value !== 'yes' ? 'Tape ta réponse' : 'Réponds à voix haute (ou tape-la)'}</Text>
               <View style={styles.answerRow}>
                 <TextInput
                   value={myAnswer}
-                  onChangeText={setMyAnswer}
+                  onChangeText={(t) => {
+                    setMyAnswer(t);
+                    if (t) startTyping();
+                  }}
                   autoFocus
                   placeholder="Ta réponse…"
                   placeholderTextColor="rgba(255,255,255,0.45)"
@@ -1172,6 +1211,8 @@ function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; fo
           st.leave().catch(() => {});
         }}
       />
+      {/* avant la première réponse à voix haute : l'accord de la personne */}
+      <VoiceConsent open={!demo && !ghost && onStageMe && !ended && myVoice.value === null && (isHost || guest.ready)} onChoose={myVoice.choose} />
       {isHost && (
         <Deck
           open={deck}

@@ -692,3 +692,16 @@ test('mise en page : les commentaires ne recouvrent jamais le jeu', () => {
     assert.ok(q <= chatTop, `${name} : la question reste au-dessus des commentaires (${q} / ${chatTop})`);
   }
 });
+
+test('voix : sans l’accord de la personne, ni sa voix ni son pseudo ne partent au service d’intelligence artificielle', () => {
+  const src = readFileSync(new URL('../../ChampionsShow.tsx', `file://${__filename}`), 'utf8');
+  // qui écouter : chaque vraie personne doit avoir accepté
+  const i = src.indexOf('const listenTarget');
+  const target = src.slice(i, src.indexOf('useSpokenAnswers(', i));
+  assert.equal(target.split('!botOf(').length - 1, 2);
+  assert.equal(target.split('mayHear(').length - 1, 2, 'chaque personne écoutée passe par mayHear');
+  // le nom prononcé par le narrateur : jamais le pseudo sans accord ; sans réponse, c'est non
+  assert.ok(src.includes('nameOf: spokenName,'));
+  assert.ok(/mayHear = \(uid: string\) => \(uid === me \? myVoice\.value === 'yes' : voiceOk\[uid\] === true\)/.test(src));
+});
+

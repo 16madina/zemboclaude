@@ -50,7 +50,10 @@ type Params = {
   autoJudge?: boolean;
   /** candidats sur scène (live) : un candidat qui la quitte sort de la partie */
   onStage: string[];
+  /** le nom que le narrateur prononce (envoyé au service de voix) : jamais le pseudo de quelqu'un qui n'a pas accepté */
   nameOf: (id: string | null | undefined) => string;
+  /** un joueur dit s'il accepte que sa voix et son pseudo passent par le service d'intelligence artificielle */
+  onVoice?: (uid: string, ok: boolean) => void;
   cue: HostCue;
   /** le narrateur a encore quelque chose à dire : la partie attend (chronomètres, lecture, candidats virtuels) */
   busy?: () => boolean;
@@ -273,8 +276,11 @@ export function useHostMatch(p: Params) {
   useEffect(() => setPending(null), [m?.play?.phase]);
 
   useMoves(p.active ? p.liveRoom : null, (mv) => {
+    if (typeof mv.voice === 'boolean') p.onVoice?.(mv.uid, mv.voice);
     const x = ref.current;
     if (!x || mv.key !== answerKey(x)) return;
+    // il commence à taper : il garde la parole, comme s'il avait commencé à parler
+    if (mv.typing === true) return markSpoke(mv.uid);
     if (typeof mv.choice === 'string') answerChoice(mv.uid, mv.choice);
     else if (typeof mv.pick === 'string' && mv.pick in CATEGORY_LABEL) choose(mv.uid, mv.pick as Category);
     else if (mv.hand === 'take' || mv.hand === 'leave') chooseHand(mv.uid, mv.hand === 'take');

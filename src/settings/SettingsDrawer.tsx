@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { colors } from '../theme';
+import { useVoiceChoice } from '../champions/voiceConsent';
 import { db } from '../lib/firebase';
 import { useSession } from '../lib/session';
 import { ageOf, MIN_AGE } from '../lib/age';
@@ -119,6 +120,7 @@ export function SettingsDrawer({
 
           <Section title="Confidentialité et sécurité">
             <DmSetting />
+            <VoiceSetting />
             <AgeInfo />
           </Section>
 
@@ -215,6 +217,26 @@ function DmSetting() {
         })}
       </View>
       <Text style={styles.help}>{DM_HELP[pref]}</Text>
+    </View>
+  );
+}
+
+/** Voix et pseudo envoyés au service d'intelligence artificielle du Défi des Champions (voir champions/voiceConsent.tsx) */
+function VoiceSetting() {
+  const { user } = useSession();
+  const { value, choose } = useVoiceChoice(user?.uid);
+  return (
+    <View style={styles.block}>
+      <View style={[styles.blockHead, { justifyContent: 'space-between' }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+          <Ionicons name="mic-outline" size={21} color={colors.text} />
+          <Text style={[styles.rowText, { flex: 1 }]}>Réponses à voix haute</Text>
+        </View>
+        <Switch value={value === 'yes'} onValueChange={(on) => choose(on ? 'yes' : 'no')} trackColor={{ true: colors.gold, false: '#4A4854' }} accessibilityLabel="Réponses à voix haute dans le Défi des Champions" />
+      </View>
+      <Text style={styles.help}>
+        Dans le Défi des Champions, quelques secondes de ta voix et ton pseudo sont envoyés à l’intelligence artificielle de Microsoft (Azure). Éteint : rien n’est envoyé, tu tapes tes réponses.
+      </Text>
     </View>
   );
 }
