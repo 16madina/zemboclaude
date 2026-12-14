@@ -17,7 +17,7 @@ export type TableGeom = {
 export function tableGeom(W: number, H: number, topInset: number, bottomInset: number): TableGeom {
   const side = 46; // marge pour que les bulles des côtés mordent sur le bord
   const top = topInset + 112; // sous l'en-tête
-  const bottom = H - bottomInset - 256; // la place du bas reste au-dessus des commentaires
+  const bottom = H - bottomInset - 270; // la place du bas reste au-dessus des commentaires
   const w = W - side * 2;
   const h = bottom - top;
   return { x: side, y: top, w, h, r: w / 2, cx: W / 2, cy: top + h / 2, rail: 20, track: 24 };
