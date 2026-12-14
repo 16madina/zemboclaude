@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSafety } from '../lib/safety';
-import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { padBottom } from '../lib/keyboard';
 import { colors, goldGradient } from '../theme';
+import { WithReport } from '../live/LiveReport';
 import {
   ChatInput,
   GiftGrid,
@@ -80,7 +81,7 @@ export function MicroOuvert({ open, onClose, config }: { open: boolean; onClose:
   return (
     <LiveSlide open={open}>
       {/* live réel dès qu'on est connecté ; sinon (mode test sans compte) la démonstration */}
-      {user ? <MicroReal onClose={onClose} config={config ?? undefined} /> : <MicroLive onClose={onClose} />}
+      {user ? <WithReport onClose={onClose}>{(end) => <MicroReal onClose={onClose} onEnd={end} config={config ?? undefined} />}</WithReport> : <MicroLive onClose={onClose} />}
     </LiveSlide>
   );
 }

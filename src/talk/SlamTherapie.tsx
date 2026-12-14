@@ -4,14 +4,14 @@ import {
   Animated,
   Easing,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
   useWindowDimensions,
-  type GestureResponderEvent, Keyboard
+  type GestureResponderEvent,
+  Keyboard,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
+import { WithReport } from '../live/LiveReport';
 import { AUTO, CHAT0, QUEUE0, REQUESTS0, SLAM_STAGE, STAGE0, TINTS, avatarOf, fmtDur, moodOf, type SlamMsg, type Slot } from './slamData';
 import { LyricsPanel } from './LyricsPanel';
 import { useSession } from '../lib/session';
@@ -53,7 +54,7 @@ export function SlamTherapie({ open, onClose, config }: { open: boolean; onClose
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: '#000', transform: [{ translateY: y }] }]}>
       {/* live réel dès qu'on est connecté ; sinon (mode test sans compte) la démonstration */}
-      {user ? <SlamReal onClose={onClose} config={config ?? undefined} /> : <SlamLive onClose={onClose} />}
+      {user ? <WithReport onClose={onClose}>{(end) => <SlamReal onClose={onClose} onEnd={end} config={config ?? undefined} />}</WithReport> : <SlamLive onClose={onClose} />}
     </Animated.View>
   );
 }

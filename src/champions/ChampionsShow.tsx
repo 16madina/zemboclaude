@@ -22,7 +22,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, goldGradient } from '../theme';
+import { colors } from '../theme';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
 import { useFriendList } from '../games/GameSetup';
@@ -36,6 +36,7 @@ import {
   DEFAULT_RULES as LIVE_RULES,
   HOST_GONE_MS,
   sendLiveMessage,
+  type LiveReply,
   setLiveComments,
   useHostOnAir,
   useHostSilence,
@@ -45,12 +46,11 @@ import {
   type CommentsMode,
   type OnAirLive,
 } from '../live/onair';
-import { useChatAccess } from '../live/chatAccess';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
-import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
+import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { WithReport, type LiveOver } from '../live/LiveReport';
+import { LiveChat, TINTS, type LiveMsg } from '../talk/LiveKit';
+import { throwImage } from '../table/ThrowFx';
+import { LiveEndedScreen } from '../live/LiveEnded';
 import { useStage } from '../live/stage';
 import { DEFAULT_CONFIG, type ChampConfig, type HostId, type Mood } from './engine';
 import { HOSTS, MOOD_OF, lineFor, type HostEvent } from './hosts';
@@ -130,14 +130,14 @@ export function ChampionsShow({ start, follow, onClose }: { start: ChampStart | 
   const open = !!start || !!follow;
   return (
     <Modal visible={open} animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{open && <Stage start={start} follow={follow ?? null} onClose={onClose} />}</SafeAreaProvider>
+      <SafeAreaProvider>{open && <WithReport onClose={onClose}>{(end) => <Stage start={start} follow={follow ?? null} onClose={onClose} onEnd={end} />}</WithReport>}</SafeAreaProvider>
     </Modal>
   );
 }
 
 /** La partie elle-même, sans fenêtre autour (le formulaire de départ l'affiche à sa place, sans repasser par l'accueil) */
 export function ChampionsStage({ start, onClose }: { start: ChampStart; onClose: () => void }) {
-  return <Stage start={start} follow={null} onClose={onClose} />;
+  return <WithReport onClose={onClose}>{(end) => <Stage start={start} follow={null} onClose={onClose} onEnd={end} />}</WithReport>;
 }
 
 /** Une horloge qui avance (chronomètres, lecture mot à mot) */
@@ -151,7 +151,7 @@ function useNow(active: boolean, every = 200) {
   return now;
 }
 
-function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: OnAirLive | null; onClose: () => void }) {
+function Stage({ start, follow, onClose, onEnd }: { start: ChampStart | null; follow: OnAirLive | null; onClose: () => void; onEnd: (o: LiveOver) => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { user, profile } = useSession();
@@ -162,8 +162,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const cfg: ChampConfig = start ?? DEFAULT_CONFIG;
 
   // ── salle du live ──
-  const [hostEnded, setHostEnded] = useState(false);
-  const liveRoom = isHost && !demo && user && !hostEnded ? `champions-${user.uid}` : null;
+  const liveRoom = isHost && !demo && user ? `champions-${user.uid}` : null;
   const followAir = useOnAirLive(follow?.room ?? null);
   const [pulse, setPulse] = useState(0);
   const silent = useHostSilence(follow ? followAir : null, pulse);
@@ -336,8 +335,6 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
   const narrating = narrator.speaking;
   const gifts = isHost ? giftsOn : (remote?.gifts ?? true);
   const queueOn = isHost ? seatsOpen : st.open;
-  // qui peut écrire dans le chat (réglé par l'hôte dans la régie)
-  const chatAccess = useChatAccess(followAir, isHost);
   const playing = !!m && (m.stage === 'play' || m.stage === 'tiebreak');
   const now = useNow(!!m && m.stage !== 'champion', 150);
   const hostNow = isHost ? now : now - skew.current;
@@ -455,10 +452,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       { text: 'Terminer', onPress: g.end },
     ]);
   // (démo : on laisse la régie se fermer d'abord ; deux fenêtres fermées au même instant laissent un écran noir sur iPhone)
-  const leave = () => (isHost && liveRoom ? confirmEndLive(() => setHostEnded(true)) : void setTimeout(onClose, 450));
-  useEffect(() => {
-    if (hostEnded) onClose();
-  }, [hostEnded, onClose]);
+  const leave = () => (demo ? void setTimeout(onClose, 450) : dock.quit());
 
   // ── live : mise à l'antenne, caméras, micros ──
   const onAir = useHostOnAir('champions', {
@@ -530,7 +524,6 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
   // ── chat, cadeaux, partage ──
   const feed = useLiveChatFeed(room, 20);
-  const mod = useModeration(room, isHost, { off: demo });
   const [demoChat, setDemoChat] = useState<{ id: string; pseudo: string; text: string }[]>([]);
   useEffect(() => {
     if (!demo) return;
@@ -544,7 +537,8 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     }, 5200);
     return () => clearInterval(t);
   }, [demo, cfg.host]);
-  const chat = (demo ? demoChat : feed).slice(-3);
+  const realMsgs = useChatMsgs(feed);
+  const msgs: LiveMsg[] = demo ? demoChat.map((x, i) => ({ id: x.id, user: x.pseudo, text: x.text, tint: TINTS[i % TINTS.length] })) : realMsgs;
   const hideFinalNow = isHost ? hideFinal : (remote?.hideFinal ?? true);
   const chatHidden =
     hideFinalNow &&
@@ -552,22 +546,16 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
     m?.play?.kind === 'duel' &&
     m.play.players.includes(me) &&
     ['top', 'clue', 'answer', 'handover'].includes(m.play.phase);
-  const [draft, setDraft] = useState('');
-  const [emoji, setEmoji] = useState(false);
-  const sendChat = () => {
-    const t = draft.trim();
-    if (!t) return;
-    setDraft('');
+  const sendChat = (t: string, reply?: LiveReply) => {
     if (demo) setDemoChat((c) => [...c.slice(-6), { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, pseudo: pseudo || 'Toi', text: t }]);
-    else if (room) void sendLiveMessage(room, pseudo, t).catch(() => {});
+    else if (room) void sendLiveMessage(room, pseudo, t, reply).catch(() => {});
   };
   const throws = useGameThrows(room, me, pseudo);
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
-  const [giftOpen, setGiftOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [throwOpen, setThrowOpen] = useState(false);
   const [deck, setDeck] = useState(false);
   const [hearts, setHearts] = useState(0);
-  const lastChat = chat[chat.length - 1]?.id;
+  const lastChat = msgs[msgs.length - 1]?.id;
   useEffect(() => {
     if (lastChat) setHearts((n) => n + 1);
   }, [lastChat]);
@@ -625,6 +613,42 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
           : 'buzz';
   const viewers = isHost ? onAir.viewers : (followAir?.viewers ?? 0);
   const amCandidate = demo || onStageMe;
+
+  /** ma place dans la partie : « Monter », « Participer », ou ma demande envoyée */
+  const buzzing = amPlayer && playing && p?.kind === 'buzz' && (demo || onStageMe);
+  const dock = useLiveDock({
+    room: demo ? null : room,
+    isHost,
+    hostUid: isHost ? me : (follow?.uid ?? ''),
+    hostName: isHost ? pseudo : (follow?.pseudo ?? ''),
+    title: isHost ? cfg.title || 'Le Défi des Champions' : follow?.title || 'Le Défi des Champions',
+    start: follow,
+    media,
+    onSend: sendChat,
+    onClose,
+    onEnd,
+    inviteText: 'à jouer au Défi des Champions',
+    // Grand Buzz et départages : le gros bouton BUZZ du candidat prend la place des cadeaux
+    tight: buzzing,
+    noGifts: !gifts,
+    tools: buzzing ? (
+      p.floor === me ? null : (
+        <BuzzButton state={canBuzz ? 'open' : lockedList.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'} onPress={() => void pressBuzz()} />
+      )
+    ) : (
+      <>
+        {!isHost && queueOn && !onStageMe && (
+          <BarButton
+            icon={st.role === 'requested' ? 'time-outline' : 'person-add-outline'}
+            label={st.role === 'requested' ? 'Annuler ma demande' : 'Participer'}
+            on={st.role === 'requested'}
+            onPress={() => joinStage()}
+          />
+        )}
+        {gifts && <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />}
+      </>
+    ),
+  });
 
   if (ended) return <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />;
 
@@ -891,7 +915,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
       )}
       <Pressable
         style={[styles.abs, { left: 0, top: f.playTop, width, height: Math.max(0, f.playBottom - f.playTop - 10), zIndex: 5 }]}
-        onPress={() => setHearts((n) => n + 1)}
+        onPress={() => (setHearts((n) => n + 1), dock.liked())}
       />
 
 
@@ -924,11 +948,7 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
             onPress={() =>
               isHost
                 ? setDeck(true)
-                : Alert.alert('Le Défi des Champions', undefined, [
-                    { text: 'Partager le live', onPress: () => setShareOpen(true) },
-                    { text: 'Quitter le live', style: 'destructive', onPress: onClose },
-                    { text: 'Annuler', style: 'cancel' },
-                  ])
+                : dock.openMore()
             }
             hitSlop={8}
             style={styles.more}
@@ -1070,111 +1090,31 @@ function Stage({ start, follow, onClose }: { start: ChampStart | null; follow: O
 
       {/* ── commentaires ── */}
       <View style={[styles.chat, { bottom: f.chatBottom, height: f.chatH, width: width - 96 }]} pointerEvents="box-none">
-        {!chatHidden && mod.notice}
-        {chatHidden && <Text style={styles.chatHidden}>💬 Commentaires masqués pendant la définition</Text>}
-        {!chatHidden && chat.map((x) => (
-          <Pressable key={x.id} style={styles.chatRow} onPress={() => 'uid' in x && mod.openMsg({ id: x.id, uid: x.uid as string, user: x.pseudo, text: x.text })}>
-            <Avatar uid={'uid' in x ? (x.uid as string) : undefined} name={x.pseudo || '?'} size={24} />
-            <Text style={styles.chatLine} numberOfLines={1}>
-              <Text style={styles.chatWho}>{x.pseudo}{'uid' in x && mod.mods.has(x.uid as string) && <ModBadge />} </Text> {x.text}
-            </Text>
-          </Pressable>
-        ))}
+        {chatHidden ? (
+          <Text style={styles.chatHidden}>💬 Commentaires masqués pendant la définition</Text>
+        ) : (
+          <>
+            {dock.mod.notice}
+            <View style={{ flexShrink: 1, overflow: 'hidden', justifyContent: 'flex-end' }}>
+              <LiveChat msgs={msgs} max={3} {...dock.chat} style={{ width: '100%', paddingHorizontal: 0 }} />
+            </View>
+          </>
+        )}
       </View>
       <Hearts beat={hearts} style={{ right: 18, bottom: insets.bottom + 70 }} />
 
-      {/* ── barre du bas ── */}
-      <View style={[styles.bar, { bottom: kb, paddingBottom: kb ? 8 : insets.bottom + 6 }]}>
-        <Pressable onPress={() => setShareOpen(true)} style={styles.barBtn} accessibilityLabel="Partager">
-          <Ionicons name="arrow-redo-outline" size={22} color="#fff" />
-        </Pressable>
-        {!chatAccess.canChat ? (
-          <View style={[styles.input, { opacity: 0.8 }]}>
-            <Text style={styles.chatClosed} numberOfLines={2}>
-              {chatAccess.note}
-            </Text>
-          </View>
-        ) : (
-        <View style={styles.input}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Écrire un commentaire…"
-            placeholderTextColor="rgba(255,255,255,0.6)"
-            style={styles.inputText}
-            onSubmitEditing={sendChat}
-            returnKeyType="send"
-          />
-          {draft.trim() ? (
-            <Pressable onPress={() => (Keyboard.dismiss(), sendChat())} hitSlop={6}>
-              <LinearGradient colors={goldGradient} style={styles.send}>
-                <Ionicons name="send" size={14} color="#1D1405" />
-              </LinearGradient>
-            </Pressable>
-          ) : (
-            <Pressable onPress={() => setEmoji(true)} hitSlop={6} accessibilityLabel="Émojis">
-              <Ionicons name="happy-outline" size={23} color="rgba(255,255,255,0.85)" />
-            </Pressable>
-          )}
-        </View>
-        )}
-        {!isHost && queueOn && !onStageMe && (
-          <Pressable
-            onPress={() => joinStage()}
-            style={[styles.joinBtn, st.role === 'requested' && { backgroundColor: 'rgba(255,255,255,0.15)' }]}
-          >
-            <Text style={[styles.joinText, st.role === 'requested' && { color: '#fff' }]}>
-              {st.role === 'requested' ? 'Demande envoyée' : !m && st.stage.some((x) => !x) ? 'Monter' : 'Participer'}
-            </Text>
-          </Pressable>
-        )}
-        {/* Grand Buzz et départages : le gros bouton BUZZ du candidat, à la place du cadeau */}
-        {amCandidate && amPlayer && playing && p?.kind === 'buzz' ? (
-          p.floor === me ? null : (
-            <BuzzButton
-              state={canBuzz ? 'open' : lockedList.includes(me) ? 'locked' : buzzBtn.state === 'late' ? 'late' : 'closed'}
-              onPress={() => void pressBuzz()}
-            />
-          )
-        ) : (
-          gifts && (
-            <Pressable onPress={() => setGiftOpen(true)} style={styles.gift} accessibilityLabel="Cadeaux">
-              <LinearGradient colors={['#2A2F7A', '#10133F']} style={styles.giftIn}>
-                <Ionicons name="gift" size={30} color={GOLD} />
-              </LinearGradient>
-            </Pressable>
-          )
-        )}
-      </View>
+      {/* ── barre du bas, commune à tous les lives ── */}
+      <View style={[styles.bar, { bottom: kb ? kb - insets.bottom + 8 : 0 }]}>{dock.bar}</View>
 
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
       <ThrowPicker
-        open={giftOpen}
-        onClose={() => setGiftOpen(false)}
+        open={throwOpen}
+        onClose={() => setThrowOpen(false)}
         gold={GOLD}
         targets={onScene.map((id) => ({ id, uid: id, name: nameOf(id), photo: candOf(id)?.photo ?? '', real: !candOf(id)?.bot }))}
         onThrow={(uid, kind) => throws.throwAt(uid, kind)}
       />
-      <EmojiSheet
-        open={emoji}
-        draft={draft}
-        gold={GOLD}
-        onClose={() => setEmoji(false)}
-        onPick={(e) => setDraft((d) => d + e)}
-        onBack={() => setDraft((d) => dropLast(d))}
-        onSend={() => (sendChat(), setEmoji(false))}
-      />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={room}
-        hostUid={isHost ? me : (follow?.uid ?? '')}
-        hostPseudo={isHost ? pseudo : (follow?.pseudo ?? '')}
-        title="Le Défi des Champions"
-        gold={GOLD}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
+      {dock.layer}
       {isHost && (
         <Deck
           open={deck}

@@ -1,43 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { showMenu, useSafety } from '../lib/safety';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { showMenu } from '../lib/safety';
+import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import {
-  ChatInput,
-  GiftGrid,
-  LiveBadge,
-  LiveChat,
-  OptionRow,
-  Pill,
-  ShareRow,
-  Sheet,
-  SideAction,
-  TINTS,
-  Toast,
-  liveStyles as L,
-  tap,
-  useFloaters,
-  useToast,
-  type LiveMsg,
-} from './LiveKit';
-import { BarItem, GIFTS, Hand, REACTIONS, SUBJECT, Wave, clock, microStyles as styles } from './MicroOuvert';
+import { LiveBadge, LiveChat, Pill, Sheet, SideAction, Toast, liveStyles as L, tap, useToast } from './LiveKit';
+import { BarItem, Hand, REACTIONS, SUBJECT, Wave, clock, microStyles as styles } from './MicroOuvert';
 import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
-import { Initial } from '../live/LiveViewer';
-import { GIFTS as GIFTS_ON } from '../lib/features';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
-import { showLiveInfo, useChatAccess } from '../live/chatAccess';
-import { padBottom, useKeyboardOpen } from '../lib/keyboard';
-import { InviteSheet } from '../live/InviteSheet';
+import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive, type TalkConfig } from '../live/onair';
+import { showLiveInfo } from '../live/chatAccess';
+import { useKeyboardOpen } from '../lib/keyboard';
 import { useStage } from '../live/stage';
 import { setFollow, useFollows } from '../post/social';
 import { Avatar } from '../lib/profiles';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
+import { BarButton, useChatMsgs, useLiveDock } from '../live/LiveDock';
+import type { LiveOver } from '../live/LiveReport';
+import type { Extra } from '../live/mod/Moderation';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { AwayBadge } from '../games/presence';
 import { throwImage } from '../table/ThrowFx';
@@ -58,13 +39,11 @@ export function MicroViewer({ live, onClose }: { live: OnAirLive | null; onClose
   );
 }
 
-export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
+export function MicroReal({ onClose, onEnd, hostRoom, start, config }: { onClose: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const T = insets.top;
-  const fly = useFloaters();
   const toast = useToast();
-  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const kbOpen = useKeyboardOpen();
   const { profile } = useSession();
   const me = auth.currentUser?.uid ?? '';
@@ -89,7 +68,6 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
   const subject = (isHost ? config?.title : air?.title || start?.title) || SUBJECT;
-  const chatAccess = useChatAccess(air ?? start, isHost);
   const liveRules = air?.rules || config?.rules || '';
   const aboutLive = () => showLiveInfo(subject, air?.description ?? config?.description, liveRules);
   const role: Role = stage.role === 'host' ? 'host' : stage.role === 'stage' ? 'guest' : 'viewer';
@@ -127,18 +105,10 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 30);
-  const safety = useSafety();
-  const mod = useModeration(room, isHost);
-  const msgs: LiveMsg[] = useMemo(
-    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me, real: true })),
-    [feed, me],
-  );
-  const send = (t: string) => {
-    if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => {});
+  const msgs = useChatMsgs(feed);
+  const send = (t: string, reply?: LiveReply) => {
+    if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => toast.show('Message non envoyé'));
   };
-
-  // ── partager le live (amis, réseaux, signaler) ──
-  const [shareOpen, setShareOpen] = useState(false);
 
   // ── lancers (œuf, âne, couronne…) sur l'hôte ou les invités, comme à la Table ──
   const throws = useGameThrows(room, me, pseudo);
@@ -203,7 +173,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
   const kick = (uid: string, name: string | null) =>
     showMenu(name ?? 'Invité', [
       { label: 'Faire descendre de la scène', onPress: () => lower(uid, name) },
-      { label: 'Exclure du live', destructive: true, onPress: () => setTimeout(() => mod.askBan({ uid, name: name ?? 'Invité' }), 350) },
+      { label: 'Exclure du live', destructive: true, onPress: () => setTimeout(() => dock.mod.askBan({ uid, name: name ?? 'Invité' }), 350) },
     ]);
   const lower = (uid: string, name: string | null) => {
     run(stage.remove(uid));
@@ -225,30 +195,43 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
     toast.show('Tu es redescendu·e 👁 Spectateur');
   };
 
-  const reportLive = () => safety.report({ type: 'live', ref: room ?? 'openmic', uid: stage.hostUid, pseudo: hostName });
-  const moreItems =
+  const more: Extra[] =
     role === 'host'
-      ? [
-          { emoji: '🙋', title: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, action: () => setSheet('places') },
-          { emoji: '✋', title: 'Demandes de montée', sub: 'Spectateurs qui veulent une place', badge: stage.requests.length, action: () => setSheet('rise') },
-          { emoji: '🛡', title: 'Modération', sub: 'Modérateurs, sourdines, exclus, filtres', action: () => mod.openPanel() },
-          { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList },
-          { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
-          { emoji: '⏹', title: 'Terminer le live', sub: 'Fermer le Micro Ouvert pour tout le monde', action: onClose, danger: true },
-        ]
+      ? [{ icon: 'seat-outline', label: 'Gérer les places', sub: `4 places max · ${freeSlots} libre(s)`, onPress: () => setSheet('places') }]
       : role === 'guest'
-        ? [
-            { emoji: '↗', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: () => setSheet('invite') },
-            { emoji: '🚪', title: 'Quitter la scène', sub: 'Redevenir spectateur et libérer ta place', action: leaveStage },
-            { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
-            { emoji: '📄', title: 'Règles', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
-          ]
-        : [
-            { emoji: '↗', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: () => setSheet('invite') },
-            { emoji: '🚫', title: 'Signaler le live', sub: 'Prévenir la modération Zembo', action: reportLive },
-            { emoji: '📄', title: 'Règles de la communauté', sub: liveRules || 'Respect • Pas de jugement • Bonne vibe ✨', action: aboutLive },
-            { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
-          ];
+        ? [{ icon: 'arrow-down-circle-outline', label: 'Quitter la scène', sub: 'Redevenir spectateur et libérer ta place', onPress: leaveStage }]
+        : [];
+  const dock = useLiveDock({
+    room,
+    isHost,
+    hostUid: stage.hostUid,
+    hostName,
+    title: subject,
+    start,
+    media,
+    onSend: send,
+    ended,
+    onClose,
+    onEnd,
+    more,
+    inviteText: 'à ton Micro Ouvert',
+    // l'hôte voit qui veut monter ; un spectateur demande à monter
+    tools:
+      role === 'host' ? (
+        <BarButton icon="people-outline" label="Demandes de montée" badge={stage.requests.length} onPress={() => setSheet('rise')} />
+      ) : role === 'viewer' ? (
+        <BarButton
+          icon={riseAsked ? 'time-outline' : 'person-add-outline'}
+          label={riseAsked ? 'Annuler ma demande' : 'Demander à monter'}
+          on={riseAsked}
+          onPress={() => {
+            if (!riseAsked) return askRise();
+            run(stage.cancelRequest());
+            toast.show('Demande annulée');
+          }}
+        />
+      ) : null,
+  });
 
   const stageH = Math.round(width * 0.82);
   const tileW = (width - 12 * 2 - 6 * 3) / 4;
@@ -276,8 +259,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={(e) => {
-            tap();
-            fly.add('❤️', e.nativeEvent.locationX, e.nativeEvent.locationY + T + 88);
+            dock.like(e.nativeEvent.locationX, e.nativeEvent.locationY + T + 88);
           }}
         />
         {/* pastille hôte */}
@@ -322,10 +304,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
               <Ionicons name="eye" size={11} color={colors.text} />
               <Text style={L.pillText}>{isHost ? hostAir.viewers : (air?.viewers ?? 0)}</Text>
             </Pill>
-            <Pressable onPress={() => setSheet('more')} style={L.round} hitSlop={6}>
-              <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
-            </Pressable>
-            <Pressable onPress={onClose} style={L.round} hitSlop={6}>
+            <Pressable onPress={dock.quit} style={L.round} hitSlop={6}>
               <Ionicons name="close" size={17} color={colors.text} />
             </Pressable>
           </View>
@@ -401,33 +380,19 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
 
       {/* colonne droite */}
       <View style={[styles.actions, { top: T + 96 }]}>
-        <SideAction icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
         {throwTargets.length > 0 && <SideAction icon="ellipse" image={throwImage('tomato')} label="Lancer" onPress={() => setThrowPick(true)} />}
-        {role === 'viewer' && (
-          <SideAction
-            icon="hand-right"
-            accent={riseAsked ? '#5A5146' : '#2EC4A6'}
-            label={riseAsked ? 'Annuler' : 'Monter'}
-            onPress={() => {
-              if (riseAsked) {
-                run(stage.cancelRequest());
-                toast.show('Demande annulée');
-              } else askRise();
-            }}
-          />
-        )}
         {role === 'guest' && <SideAction icon="hand-right" accent={myHand ? colors.gold : '#2EC4A6'} label={myHand ? 'Main levée' : 'Parler'} onPress={toggleMyHand} />}
-        {GIFTS_ON && <SideAction icon="Z" label="Zems" gold onPress={() => setSheet('gifts')} />}
       </View>
 
       {/* chat + saisie + barre du bas */}
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
-        {mod.notice}
-        <LiveChat msgs={msgs} max={5} onPress={mod.openMsg} onLongPress={mod.openMsg} mods={mod.mods} />
-        {chatAccess.canChat ? <ChatInput ref={input} onSend={send} /> : <Text style={chatClosedStyle}>{chatAccess.note}</Text>}
+        {!kbOpen && dock.mod.notice}
+        <View style={{ maxHeight: 190, overflow: 'hidden', justifyContent: 'flex-end' }}>
+          <LiveChat msgs={msgs} max={5} {...dock.chat} />
+        </View>
         {role !== 'viewer' && !kbOpen && (
-          <View style={[styles.bar, { paddingBottom: padBottom(insets.bottom, 18, 6) }]}>
-            <BarItem icon="log-out-outline" label={role === 'host' ? 'Quitter' : 'Quitter la scène'} onPress={() => (role === 'guest' ? leaveStage() : onClose())} />
+          <View style={[styles.bar, { paddingBottom: 8 }]}>
+            <BarItem icon="log-out-outline" label={role === 'host' ? 'Quitter' : 'Quitter la scène'} onPress={() => (role === 'guest' ? leaveStage() : dock.quit())} />
             <BarItem
               icon={micOn && !mutedByHost ? 'mic' : 'mic-off'}
               label="Mic"
@@ -461,27 +426,16 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
             </Pressable>
             <BarItem icon="camera-reverse" label="Retourner" onPress={() => void media.flipCamera()} />
             <BarItem icon="happy" label="Réactions" onPress={() => setSheet('react')} />
-            <BarItem icon="ellipsis-horizontal" label="Plus" onPress={() => setSheet('more')} />
           </View>
         )}
+        {dock.bar}
       </KeyboardAvoidingView>
 
-      {fly.layer}
       <GameThrowLayer events={throws.events} tileOf={tileOf} />
       <Toast text={toast.text} top={T + 96} />
       <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
       <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(uid, kind) => throws.throwAt(uid, kind)} gold={colors.gold} />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={room}
-        hostUid={stage.hostUid || (isHost ? me : '')}
-        hostPseudo={hostName}
-        title="Micro Ouvert"
-        gold={colors.gold}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
+      {dock.layer}
 
       {/* demandes de parole et de montée (hôte) */}
       <Sheet
@@ -524,8 +478,6 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         )}
       </Sheet>
 
-      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} what="à ton Micro Ouvert" />
-
       <Sheet open={sheet === 'react'} onClose={close} title="Réactions">
         <View style={styles.reactGrid}>
           {REACTIONS.map((e) => (
@@ -533,7 +485,7 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
               key={e}
               onPress={() => {
                 tap();
-                fly.add(e);
+                dock.fly(e);
               }}
               style={styles.react}
             >
@@ -541,34 +493,6 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
             </Pressable>
           ))}
         </View>
-      </Sheet>
-
-      <Sheet open={sheet === 'gifts'} onClose={close} title="Envoyer des Zems" subtitle="Les Zems arrivent bientôt sur Zembo">
-        <GiftGrid
-          gifts={GIFTS}
-          onPick={(g) => {
-            close();
-            fly.add(g.emoji, undefined, undefined, true);
-            send(`a envoyé ${g.emoji} ${g.name}`);
-          }}
-        />
-      </Sheet>
-
-      <Sheet open={sheet === 'more'} onClose={close} title={`Options du live · ${ROLE_LABEL[role]}`}>
-        {moreItems.map((it) => (
-          <OptionRow
-            key={it.title}
-            emoji={it.emoji}
-            title={it.title}
-            sub={it.sub}
-            badge={'badge' in it ? it.badge : undefined}
-            danger={'danger' in it ? it.danger : undefined}
-            onPress={() => {
-              close();
-              setTimeout(it.action, 220);
-            }}
-          />
-        ))}
       </Sheet>
 
       <Sheet open={sheet === 'places'} onClose={close} title="Gérer les places" subtitle={`4 places maximum sur scène · ${freeSlots} libre(s)`}>
@@ -627,31 +551,6 @@ export function MicroReal({ onClose, hostRoom, start, config }: { onClose: () =>
         {stage.requests.length === 0 && <Text style={L.sub}>Aucune demande pour le moment.</Text>}
       </Sheet>
 
-      {ended && (
-        <View style={endStyles.wrap}>
-          <View style={endStyles.card}>
-            <Avatar uid={stage.hostUid} name={hostName} size={60} />
-            <Text style={endStyles.title}>Le live est terminé</Text>
-            <Text style={endStyles.text}>Merci d’être passé·e au Micro Ouvert de {hostName} !</Text>
-            <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>
-              <LinearGradient colors={goldGradient} style={endStyles.btn}>
-                <Text style={endStyles.btnText}>Fermer</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      )}
     </View>
   );
 }
-
-const endStyles = StyleSheet.create({
-  wrap: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center', padding: 30 },
-  card: { alignSelf: 'stretch', alignItems: 'center', gap: 10, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 24 },
-  title: { color: colors.text, fontSize: 20, fontWeight: '900' },
-  text: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginBottom: 8 },
-  btn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText: { color: colors.bg, fontWeight: '800', fontSize: 15 },
-});
-
-const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingVertical: 10 };

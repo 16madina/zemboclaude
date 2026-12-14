@@ -1,50 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSafety } from '../lib/safety';
-import {
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  type GestureResponderEvent, Keyboard
-} from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { SLAM_STAGE, TINTS, fmtDur, moodOf, type Slot } from './slamData';
+import { SLAM_STAGE, fmtDur, moodOf, type Slot } from './slamData';
 import { LyricsPanel } from './LyricsPanel';
 import { melodyFile } from './melodies';
-import { QueueDrawer, RequestSheet, SlamActionSheet, musicOf, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
+import { QueueDrawer, RequestSheet, musicOf, tap, type SlamRequest } from './SlamSheets';
 import { kindOf } from './slamData';
 import { showMenu } from '../lib/safety';
-import { Action, BottomCard, COUNTDOWN, CountNumber, FadeIn, GiftFly, TimerRing, slamStyles as styles } from './SlamTherapie';
+import { Action, BottomCard, COUNTDOWN, CountNumber, FadeIn, TimerRing, slamStyles as styles } from './SlamTherapie';
 import { useSession } from '../lib/session';
 import { auth } from '../lib/firebase';
 import { CameraFeed, useLiveMedia } from '../live/media';
-import { Initial } from '../live/LiveViewer';
-import { GIFTS } from '../lib/features';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive, type TalkConfig } from '../live/onair';
-import { showLiveInfo, useChatAccess } from '../live/chatAccess';
+import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive, type TalkConfig } from '../live/onair';
+import { showLiveInfo } from '../live/chatAccess';
 import { useStage, type Perf, type QueueSlot } from '../live/stage';
 import { StageMic } from './StageMic';
 import { useKeyboardOpen } from '../lib/keyboard';
-import { InviteSheet } from '../live/InviteSheet';
 import { useMicSpot } from './micTracking';
 import { LiveSubtitles, useLiveSubtitles } from './LiveSubtitles';
 import { filterText } from '../lib/moderation';
 import { Avatar } from '../lib/profiles';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { useChatMsgs, useLiveDock } from '../live/LiveDock';
+import type { LiveOver } from '../live/LiveReport';
+import { LiveChat } from './LiveKit';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
 import { AwayBadge } from '../games/presence';
 import { throwImage } from '../table/ThrowFx';
@@ -53,8 +36,6 @@ import { ThrowSheet, useTalkAbsences } from './TalkExtras';
 // Mic d'Or Thérapie en vrai : une scène ouverte où chacun passe à son tour, devant tout le monde.
 // L'hôte accepte les demandes et lance les passages ; le décompte, le chrono, la mélodie et les paroles
 // sont les mêmes pour tous (calculés depuis l'heure de début du passage).
-
-type Heart = { id: number; x: number; y: number; v: Animated.Value };
 
 /** Numéro stable pour l'affichage (les panneaux de la file utilisent des numéros) */
 const idOf = (uid: string) => {
@@ -74,7 +55,7 @@ export function SlamViewer({ live, onClose }: { live: OnAirLive | null; onClose:
   );
 }
 
-export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
+export function SlamReal({ onClose, onEnd, hostRoom, start, config }: { onClose: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: TalkConfig }) {
   const insets = useSafeAreaInsets();
   const T = insets.top;
   const { profile } = useSession();
@@ -99,9 +80,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   const air = useOnAirLive(room);
   const ended = !isHost && air === null;
   const liveTitle = (isHost ? config?.title : air?.title || start?.title) || 'Des mots pour guérir';
-  const chatAccess = useChatAccess(air ?? start, isHost);
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
-  const safety = useSafety();
 
   // ── le passage en cours, calculé depuis son heure de début ──
   const perf = stage.perf;
@@ -214,26 +193,25 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
   // ── chat réel ──
   const feed = useLiveChatFeed(room, 20);
-  const mod = useModeration(room, isHost);
-  const msgs = useMemo(
-    () => feed.map((m, i) => ({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text, tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], me: m.uid === me })),
-    [feed, me],
-  );
-  const [draft, setDraft] = useState('');
+  const msgs = useChatMsgs(feed);
   const kbOpen = useKeyboardOpen();
-  const say = (t: string) => {
-    if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => {});
+  const say = (t: string, reply?: LiveReply) => {
+    if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => showToast('Message non envoyé'));
   };
-  const send = () => {
-    const t = draft.trim();
-    if (!t) return;
-    tap();
-    say(t);
-    setDraft('');
-  };
-  // partager le live (amis, réseaux, signaler) et choisir des émojis pour le chat
-  const [shareOpen, setShareOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
+  const dock = useLiveDock({
+    room,
+    isHost,
+    hostUid: stage.hostUid,
+    hostName,
+    title: liveTitle,
+    start,
+    media,
+    onSend: say,
+    ended,
+    onClose,
+    onEnd,
+    inviteText: 'à ton Mic d’Or Thérapie',
+  });
 
   // ── lancers (œuf, âne, couronne…) sur la personne au mic ou l'hôte, comme à la Table ──
   const throws = useGameThrows(room, me, pseudo);
@@ -298,28 +276,16 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
   }, [myPos, perf]);
 
   // ── petites choses du live ──
-  const [hearts, setHearts] = useState<Heart[]>([]);
   const [drawer, setDrawer] = useState(false);
-  const [sheet, setSheet] = useState<SlamSheetKind>(null);
-  const [giftFly, setGiftFly] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const showToast = (t: string) => {
     setToast(t);
     setTimeout(() => setToast((x) => (x === t ? null : x)), 2000);
   };
   const run = (p: Promise<unknown>) => void p.catch(() => showToast('Action impossible pour le moment'));
-  const onSceneTap = (e: GestureResponderEvent) => {
-    tap();
-    const h: Heart = { id: Date.now() + Math.random(), x: e.nativeEvent.locationX, y: e.nativeEvent.locationY, v: new Animated.Value(0) };
-    setHearts((hs) => [...hs.slice(-12), h]);
-    Animated.timing(h.v, { toValue: 1, duration: 1100, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() =>
-      setHearts((hs) => hs.filter((k) => k.id !== h.id)),
-    );
-  };
+  const onSceneTap = (e: GestureResponderEvent) => dock.like(e.nativeEvent.locationX, e.nativeEvent.locationY);
 
   const [hostSheet, setHostSheet] = useState<'host' | 'music' | 'lyrics' | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
   /** L'hôte reprend le mic lui-même (entre deux passages) */
   const hostTakeMic = (r: SlamRequest) => {
     setHostSheet(null);
@@ -397,25 +363,6 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       {/* micro de studio Zembo devant la personne au mic (vu par tout le monde) */}
       <StageMic visible={micFx} spot={micSpot} />
       <Pressable style={StyleSheet.absoluteFill} onPress={onSceneTap} />
-      {hearts.map((h) => (
-        <Animated.Text
-          key={h.id}
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: h.x - 18,
-            top: h.y - 18,
-            fontSize: 36,
-            opacity: h.v.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }),
-            transform: [
-              { translateY: h.v.interpolate({ inputRange: [0, 1], outputRange: [0, -110] }) },
-              { scale: h.v.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0.4, 1.2, 1] }) },
-            ],
-          }}
-        >
-          ❤️
-        </Animated.Text>
-      ))}
 
       {/* en-tête */}
       <View style={[styles.header, { top: T + 4 }]} pointerEvents="box-none">
@@ -440,13 +387,7 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
           <Ionicons name="people" size={11} color={colors.text} />
           <Text style={styles.pillText}>{isHost ? hostAir.viewers : (air?.viewers ?? 0)}</Text>
         </View>
-        <Pressable onPress={() => setInviteOpen(true)} hitSlop={8} style={styles.round} accessibilityLabel="Inviter des amis">
-          <Ionicons name="person-add-outline" size={15} color={colors.text} />
-        </Pressable>
-        <Pressable onPress={() => setSheet('menu')} hitSlop={8} style={styles.round}>
-          <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
-        </Pressable>
-        <Pressable onPress={onClose} hitSlop={8} style={styles.round}>
+        <Pressable onPress={dock.quit} hitSlop={8} style={styles.round}>
           <Ionicons name="close" size={17} color={colors.text} />
         </Pressable>
       </View>
@@ -600,7 +541,6 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
 
       {/* colonne d'actions */}
       <View style={[styles.actions, { bottom: insets.bottom + 76 }]}>
-        <Action icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
         {/* lancer quelque chose sur la personne au mic (ou sur l'hôte quand c'est moi au mic) */}
         {(bigUid !== me || (perf && perf.uid === me && stage.hostUid !== me)) && (
           <Pressable
@@ -641,45 +581,15 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         {(isHost || imOnStage) && (
           <Action icon={myCam ? 'videocam' : 'videocam-off'} label="Caméra" onPress={() => setMyCam((c) => !c)} />
         )}
-        {GIFTS && <Action icon="gift" label="Cadeau" color={colors.gold} onPress={() => setSheet('gift')} />}
-        {GIFTS && (
-          <Pressable
-            onPress={() => {
-              tap();
-              setSheet('zems');
-            }}
-            style={styles.actionItem}
-          >
-            <LinearGradient colors={goldGradient} style={styles.zemsBtn}>
-              <Text style={styles.zemsZ}>Z</Text>
-            </LinearGradient>
-            <Text style={styles.actionLabel}>Zems</Text>
-          </Pressable>
-        )}
       </View>
 
       {/* chat + saisie */}
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         {/* sous-titres en direct, au-dessus des commentaires */}
         <LiveSubtitles subs={subs} visible={!!perf && subsOn} />
-        {mod.notice}
-        <View style={styles.chat} pointerEvents="box-none">
-          {msgs.slice(-4).map((m, i, arr) => (
-            <Pressable
-              key={m.id}
-              onPress={() => mod.openMsg(m)}
-              delayLongPress={350}
-              style={[styles.msg, { opacity: Math.max(0.25, 1 - (arr.length - 1 - i) * 0.13) }]}
-            >
-              <View style={styles.msgAv}>
-                <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
-              </View>
-              <Text style={styles.msgText}>
-                <Text style={{ color: m.tint, fontWeight: '800' }}>{m.user}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
-                {m.text}
-              </Text>
-            </Pressable>
-          ))}
+        {!kbOpen && dock.mod.notice}
+        <View style={{ maxHeight: 190, overflow: 'hidden', justifyContent: 'flex-end', marginRight: 70 }}>
+          <LiveChat msgs={msgs} max={4} {...dock.chat} />
         </View>
         {/* la personne au mic peut finir plus tôt ; l'hôte peut arrêter un passage */}
         {perf && !counting && (imOnStage || isHost) && !kbOpen && (
@@ -695,47 +605,9 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
             </LinearGradient>
           </Pressable>
         )}
-        {chatAccess.canChat ? (
-          <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-            <View style={styles.input}>
-              <Pressable
-                onPress={() => {
-                  input.current?.blur();
-                  setEmojiOpen(true);
-                }}
-                hitSlop={6}
-                accessibilityLabel="Émojis"
-              >
-                <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
-              </Pressable>
-              <TextInput
-                ref={input}
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Écris un message…"
-                placeholderTextColor="rgba(255,255,255,0.55)"
-                style={styles.inputText}
-                onSubmitEditing={send}
-                returnKeyType="send"
-                selectionColor={colors.gold}
-                maxLength={200}
-              />
-              {/* comme à la Table : la flèche d'envoi apparaît quand on a écrit quelque chose */}
-              {!!draft.trim() && (
-                <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
-                  <LinearGradient colors={goldGradient} style={styles.sendIn}>
-                    <Ionicons name="send" size={14} color="#1D1405" />
-                  </LinearGradient>
-                </Pressable>
-              )}
-            </View>
-          </View>
-        ) : (
-          <Text style={[chatClosedStyle, { paddingBottom: Math.max(insets.bottom, 10) }]}>{chatAccess.note}</Text>
-        )}
+        {dock.bar}
       </KeyboardAvoidingView>
 
-      {giftFly && <GiftFly key={giftFly} emoji={giftFly} />}
       <GameThrowLayer events={throws.events} tileOf={tileOf} />
 
       {/* fin de passage */}
@@ -813,31 +685,8 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
       )}
 
       <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={room}
-        hostUid={stage.hostUid || (isHost ? me : '')}
-        hostPseudo={hostName}
-        title="Mic d’Or Thérapie"
-        gold={colors.gold}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
-      <EmojiSheet
-        open={emojiOpen}
-        draft={draft}
-        gold={colors.gold}
-        onClose={() => setEmojiOpen(false)}
-        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
-        onBack={() => setDraft((d) => dropLast(d))}
-        onSend={() => {
-          send();
-          setEmojiOpen(false);
-        }}
-      />
+      {dock.layer}
       <RequestSheet visible={flow === 'request'} onClose={() => setFlow(null)} onSubmit={submitRequest} />
-      <InviteSheet room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à ton Mic d’Or Thérapie" />
       <RequestSheet visible={hostSheet === 'host'} mode="host" onClose={() => setHostSheet(null)} onSubmit={hostTakeMic} />
       <RequestSheet
         visible={hostSheet === 'lyrics'}
@@ -905,53 +754,9 @@ export function SlamReal({ onClose, hostRoom, start, config }: { onClose: () => 
         }}
         onSeeAll={() => showToast(`File complète : ${stage.queue.length + requestSlots.length} personnes`)}
       />
-      <SlamActionSheet
-        kind={sheet}
-        onClose={() => setSheet(null)}
-        performer={perfName}
-        onToast={showToast}
-        onQuit={onClose}
-        onReport={isHost ? undefined : () => safety.report({ type: 'live', ref: room ?? 'slam', uid: stage.hostUid, pseudo: hostName })}
-        onGift={(g) => {
-          tap();
-          setSheet(null);
-          setGiftFly(g.emoji);
-          setTimeout(() => setGiftFly(null), 1800);
-          say(`a envoyé ${g.emoji} ${g.name}`);
-        }}
-        onZems={(a) => {
-          tap();
-          setSheet(null);
-          say(`a envoyé ${a} Zems ✨`);
-        }}
-      />
-
-      {ended && (
-        <View style={endStyles.wrap}>
-          <View style={endStyles.card}>
-            <Avatar uid={stage.hostUid} name={hostName} size={60} />
-            <Text style={endStyles.title}>Le live est terminé</Text>
-            <Text style={endStyles.text}>Merci d’être passé·e au Mic d’Or Thérapie de {hostName} !</Text>
-            <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>
-              <LinearGradient colors={goldGradient} style={endStyles.btn}>
-                <Text style={endStyles.btnText}>Fermer</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      )}
     </View>
   );
 }
-
-const endStyles = StyleSheet.create({
-  wrap: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center', padding: 30 },
-  card: { alignSelf: 'stretch', alignItems: 'center', gap: 10, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 24 },
-  title: { color: colors.text, fontSize: 20, fontWeight: '900' },
-  text: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginBottom: 8 },
-  btn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText: { color: colors.bg, fontWeight: '800', fontSize: 15 },
-});
 
 /** zone du visage de la personne en grand (cible des lancers, badge « Absent ») */
 const bigTileStyle = { position: 'absolute' as const, left: '25%' as const, right: '25%' as const, top: '22%' as const, height: 200, borderRadius: 20, overflow: 'hidden' as const };
@@ -965,8 +770,6 @@ const throwBtnStyle = {
   borderWidth: 1,
   borderColor: 'rgba(243,194,74,0.6)',
 };
-
-const chatClosedStyle = { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '700' as const, textAlign: 'center' as const, paddingHorizontal: 16, paddingTop: 8 };
 
 const micPill = {
   flexDirection: 'row' as const,

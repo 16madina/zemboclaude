@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,22 +7,16 @@ import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
 import { useSession } from '../lib/session';
 import { Avatar } from '../lib/profiles';
-import { showMenu, useSafety } from '../lib/safety';
 import { useKeyboardOpen } from '../lib/keyboard';
-import { GIFTS } from '../lib/features';
 import { CameraFeed, useLiveMedia } from '../live/media';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
-import { showLiveInfo, useChatAccess } from '../live/chatAccess';
+import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from '../live/onair';
+import { showLiveInfo } from '../live/chatAccess';
 import { useStage } from '../live/stage';
-import { InviteSheet } from '../live/InviteSheet';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { useChatMsgs, useLiveDock } from '../live/LiveDock';
+import { WithReport, type LiveOver } from '../live/LiveReport';
 import { useFollows } from '../post/social';
-import { FadeIn, LiveBadge, Pill, Sheet, TINTS, Toast, tap, useFloaters, useToast } from '../talk/LiveKit';
+import { FadeIn, LiveBadge, LiveChat, Pill, Sheet, Toast, tap, useFloaters, useToast } from '../talk/LiveKit';
 import { CountNumber } from '../talk/SlamTherapie';
-import { SlamActionSheet } from '../talk/SlamSheets';
 import { useKaraokeCatalog } from './catalog';
 import { deviceTerritory } from './catalog/MusicCatalogService';
 import { modeName } from './KaraokeSetup';
@@ -50,7 +44,7 @@ export function KaraokeLive({ config, onClose }: { config: KaraokeRoomConfig | n
   return (
     <Modal visible={!!config} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <SafeAreaProvider>
-        <View style={{ flex: 1, backgroundColor: '#000' }}>{config && <KaraokeRoom config={config} onClose={onClose} />}</View>
+        <View style={{ flex: 1, backgroundColor: '#000' }}>{config && <WithReport onClose={onClose}>{(end) => <KaraokeRoom config={config} onClose={onClose} onEnd={end} />}</WithReport>}</View>
       </SafeAreaProvider>
     </Modal>
   );
@@ -58,7 +52,7 @@ export function KaraokeLive({ config, onClose }: { config: KaraokeRoomConfig | n
 
 type Picking = 'sing' | 'ask' | 'choose' | null;
 
-export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () => void; hostRoom?: string; start?: OnAirLive; config?: KaraokeRoomConfig }) {
+export function KaraokeRoom({ onClose, onEnd, hostRoom, start, config }: { onClose: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: KaraokeRoomConfig }) {
   const insets = useSafeAreaInsets();
   const T = insets.top;
   const { profile } = useSession();
@@ -67,7 +61,6 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
   const isHost = !hostRoom;
   const room = hostRoom ?? (me ? roomOf('karaoke', me) : null);
   const catalog = useKaraokeCatalog(me);
-  const safety = useSafety();
 
   // ── briques communes des lives ──
   const stage = useStage(room, { host: isHost, slots: 2, pseudo, capacity: 3 });
@@ -86,7 +79,6 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
   const ended = !isHost && air === null;
   const viewers = isHost ? hostAir.viewers : (air?.viewers ?? 0);
   const liveTitle = (isHost ? config?.title : air?.title || start?.title) || 'Karaoké Live';
-  const chatAccess = useChatAccess(air ?? start, isHost);
 
   // ── état de la salle ──
   const session = useKaraokeSession({ room, isHost, me, pseudo, config, viewers, territory: deviceTerritory() });
@@ -130,20 +122,11 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
 
   // ── chat ──
   const feed = useLiveChatFeed(room, 30);
-  const mod = useModeration(room, isHost);
-  const [draft, setDraft] = useState('');
+  const msgs = useChatMsgs(feed);
   const [chatBig, setChatBig] = useState(false);
   const kbOpen = useKeyboardOpen();
-  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const say = (t: string) => {
-    if (room && pseudo) sendLiveMessage(room, pseudo, t).catch(() => {});
-  };
-  const send = () => {
-    const t = draft.trim();
-    if (!t) return;
-    tap();
-    say(t);
-    setDraft('');
+  const say = (t: string, reply?: LiveReply) => {
+    if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => toast.show('Message non envoyé'));
   };
   const chatters = useMemo(() => {
     const by = new Map<string, Singer>();
@@ -154,11 +137,26 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
   // ── applaudissements et réactions : légers, envoyés par la salle vidéo ──
   const floaters = useFloaters();
   const toast = useToast();
-  const react = (emoji: string, gift = false) => {
+  const dock = useLiveDock({
+    room,
+    isHost,
+    hostUid,
+    hostName,
+    title: liveTitle,
+    start,
+    media,
+    onSend: say,
+    ended,
+    onClose,
+    onEnd,
+    inviteText: 'à son Karaoké Live',
+  });
+  const react = (emoji: string) => {
     tap();
     floaters.add(emoji);
-    media.sendData(FX_TOPIC, { e: emoji, g: gift });
-    if (isHost && live) session.applaud(emoji === '👏' ? 1 : 0, gift ? 1 : 0);
+    media.sendData(FX_TOPIC, { e: emoji, g: false });
+    if (emoji === '❤️') dock.liked();
+    if (isHost && live) session.applaud(emoji === '👏' ? 1 : 0, 0);
   };
   const fx = useRef({ live, session, add: floaters.add });
   useEffect(() => {
@@ -180,10 +178,6 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
   const [picking, setPicking] = useState<Picking>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const [giftOpen, setGiftOpen] = useState(false);
   const [battlePick, setBattlePick] = useState<Singer[] | null>(null);
 
   // ── ma place dans la file ──
@@ -304,24 +298,7 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           <Ionicons name="people" size={11} color={colors.text} />
           <Text style={styles.pillText}>{viewers}</Text>
         </Pill>
-        <Pressable onPress={() => setInviteOpen(true)} hitSlop={8} style={styles.round} accessibilityLabel="Inviter des amis">
-          <Ionicons name="person-add-outline" size={15} color={colors.text} />
-        </Pressable>
-        <Pressable
-          onPress={() =>
-            showMenu('Karaoké Live', [
-              { label: '↗️ Partager le live', onPress: () => setShareOpen(true) },
-              ...(mod.can ? [{ label: '🛡 Modération', onPress: () => setTimeout(() => mod.openPanel(), 350) }] : []),
-              ...(isHost ? [] : [{ label: '🚩 Signaler le live', onPress: () => safety.report({ type: 'live', ref: room ?? 'karaoke', uid: hostUid, pseudo: hostName }) }]),
-            ])
-          }
-          hitSlop={8}
-          style={styles.round}
-          accessibilityLabel="Plus"
-        >
-          <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
-        </Pressable>
-        <Pressable onPress={onClose} hitSlop={8} style={styles.round} accessibilityLabel="Fermer">
+        <Pressable onPress={dock.quit} hitSlop={8} style={styles.round} accessibilityLabel="Fermer">
           <Ionicons name="close" size={17} color={colors.text} />
         </Pressable>
       </View>
@@ -423,7 +400,6 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
             </Text>
             <View style={styles.stats}>
               <Text style={styles.stat}>👏 {last.applause}</Text>
-              {GIFTS && <Text style={styles.stat}>🎁 {last.gifts}</Text>}
             </View>
             {last.singer.uid !== me && (
               <Pressable onPress={() => react('👏')} style={styles.ghost}>
@@ -584,17 +560,9 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           <LyricsView title={perf.song.title} artist={perf.song.artist} frame={frame} positionMs={positionMs} durationMs={play.player.durationMs || perf.song.durationMs} hasLyrics={!!play.lyrics?.lines.length} note={lyricsNote} />
         )}
 
-        {mod.notice}
+        {!kbOpen && dock.mod.notice}
         <View style={styles.chat} pointerEvents="box-none">
-          {feed.slice(chatBig ? -7 : -2).map((m, i, arr) => (
-            <Pressable key={m.id} onPress={() => mod.openMsg({ id: m.id, uid: m.uid, user: m.pseudo, text: m.text })} style={[styles.msg, { opacity: Math.max(0.35, 1 - (arr.length - 1 - i) * 0.12) }]}>
-              <Avatar uid={m.uid} name={m.pseudo} size={20} />
-              <Text style={styles.msgText} numberOfLines={chatBig ? 3 : 1}>
-                <Text style={{ color: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length], fontWeight: '800' }}>{m.pseudo}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
-                {m.text}
-              </Text>
-            </Pressable>
-          ))}
+          <LiveChat msgs={msgs} max={chatBig ? 7 : 2} {...dock.chat} style={{ paddingHorizontal: 0 }} />
           {feed.length > 2 && (
             <Pressable onPress={() => (tap(), setChatBig((v) => !v))} hitSlop={8} style={styles.chatToggle} accessibilityLabel={chatBig ? 'Réduire les commentaires' : 'Agrandir les commentaires'}>
               <Ionicons name={chatBig ? 'chevron-down' : 'chevron-up'} size={13} color={colors.text} />
@@ -631,31 +599,11 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
             {!isHost && !amSinger && !!mine && <Act icon="time" label={myPos ? `#${myPos}` : 'En attente'} onPress={() => setQueueOpen(true)} />}
             {state?.mode !== 'solo' && <Act icon="list" label="File" badge={isHost ? queue.filter((e) => e.status === 'requested').length : waiting(queue).length} onPress={() => setQueueOpen(true)} />}
             {!amSinger && REACTIONS.map((e) => <Act key={e} emoji={e} label={e === '👏' ? 'Bravo' : ''} onPress={() => react(e)} />)}
-            {GIFTS && !amSinger && live && <Act icon="gift" label="Cadeau" onPress={() => setGiftOpen(true)} />}
             {!amSinger && live && <Act icon={musicMuted ? 'volume-mute' : 'volume-high'} label="Musique" on={!musicMuted} onPress={() => (setMusicMuted((v) => !v), toast.show(musicMuted ? 'Musique remise' : 'Musique coupée pour toi (les paroles continuent)'))} />}
-            <Act icon="arrow-redo" label="Partager" onPress={() => setShareOpen(true)} />
           </ScrollView>
         )}
 
-        {chatAccess.canChat ? (
-          <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-            <View style={styles.input}>
-              <Pressable onPress={() => (input.current?.blur(), setEmojiOpen(true))} hitSlop={6} accessibilityLabel="Émojis">
-                <Ionicons name="happy-outline" size={19} color="rgba(255,255,255,0.75)" />
-              </Pressable>
-              <TextInput ref={input} value={draft} onChangeText={setDraft} placeholder="Écris un message…" placeholderTextColor="rgba(255,255,255,0.55)" style={styles.inputText} onSubmitEditing={send} returnKeyType="send" selectionColor={colors.gold} maxLength={200} />
-              {!!draft.trim() && (
-                <Pressable onPress={() => (Keyboard.dismiss(), send())} hitSlop={6} accessibilityLabel="Envoyer">
-                  <LinearGradient colors={goldGradient} style={styles.sendIn}>
-                    <Ionicons name="send" size={14} color="#1D1405" />
-                  </LinearGradient>
-                </Pressable>
-              )}
-            </View>
-          </View>
-        ) : (
-          <Text style={[styles.chatClosed, { paddingBottom: Math.max(insets.bottom, 10) }]}>{chatAccess.note}</Text>
-        )}
+        {dock.bar}
       </KeyboardAvoidingView>
 
       <Toast text={toast.text} top={T + 96} />
@@ -704,23 +652,7 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
           </LinearGradient>
         </Pressable>
       </Sheet>
-      <SlamActionSheet
-        kind={giftOpen ? 'gift' : null}
-        onClose={() => setGiftOpen(false)}
-        performer={perf?.singer.pseudo ?? hostName}
-        onToast={toast.show}
-        onQuit={onClose}
-        onGift={(g) => {
-          setGiftOpen(false);
-          react(g.emoji, true);
-          say(`a envoyé ${g.emoji} ${g.name}`);
-        }}
-        onZems={() => setGiftOpen(false)}
-      />
-      <InviteSheet room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à son Karaoké Live" />
-      <LiveShareSheet open={shareOpen} onClose={() => setShareOpen(false)} room={room} hostUid={hostUid || (isHost ? me : '')} hostPseudo={hostName} title="Karaoké Live" gold={colors.gold} onModerate={mod.can ? () => mod.openPanel() : undefined} />
-      {mod.layer}
-      <EmojiSheet open={emojiOpen} draft={draft} gold={colors.gold} onClose={() => setEmojiOpen(false)} onPick={(e) => setDraft((d) => (d + e).slice(0, 200))} onBack={() => setDraft((d) => dropLast(d))} onSend={() => (send(), setEmojiOpen(false))} />
+      {dock.layer}
       <SongPicker
         open={!!picking}
         onClose={() => setPicking(null)}
@@ -730,20 +662,6 @@ export function KaraokeRoom({ onClose, hostRoom, start, config }: { onClose: () 
         action={picking === 'ask' && !isHost ? 'Demander' : 'Choisir'}
       />
 
-      {ended && (
-        <View style={styles.endWrap}>
-          <View style={styles.card}>
-            <Avatar uid={hostUid} name={hostName} size={60} />
-            <Text style={styles.cardTitle}>Le live est terminé</Text>
-            <Text style={styles.cardSub}>Merci d’être passé·e au Karaoké Live de {hostName} !</Text>
-            <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>
-              <LinearGradient colors={goldGradient} style={styles.cta}>
-                <Text style={styles.ctaText}>Fermer</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      )}
     </View>
   );
 }

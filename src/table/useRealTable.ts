@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useSession } from '../lib/session';
 import { useLiveMedia } from '../live/media';
-import { roomOf, sendLiveMessage, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
+import { roomOf, sendLiveMessage, type LiveReply, useHostOnAir, useLiveChatFeed, useOnAirLive, useWatching } from '../live/onair';
 import { useStage } from '../live/stage';
 import { addDoc, collection, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
@@ -123,15 +123,15 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   const chat: ChatMsg[] = useMemo(
     () =>
       [
-        ...feed.map((m) => ({ id: m.id, uid: m.uid, name: m.pseudo, text: m.text, time: '', real: true, at: m.at })),
+        ...feed.map((m) => ({ id: m.id, uid: m.uid, name: m.pseudo, text: m.text, time: '', real: true, at: m.at, reply: m.reply })),
         ...notes,
       ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
     [feed, notes],
   );
 
   const say = useCallback(
-    (text: string) => {
-      if (room && pseudo) sendLiveMessage(room, pseudo, text).catch(() => {});
+    (text: string, reply?: LiveReply) => {
+      if (room && pseudo) sendLiveMessage(room, pseudo, text, reply).catch(() => {});
     },
     [room, pseudo],
   );
@@ -209,6 +209,7 @@ export function useRealTable(config: TableConfig, hostRoom?: string): TableLive 
   return {
     room: room ?? undefined,
     stopped: hostAir.stopped,
+    media,
     config: { title: config.title, capacity: (stage.stage.length + 1) as TableConfig['capacity'] },
     friendsOnly: stage.seating.friends,
     canRequest: isHost || stage.canRequest,

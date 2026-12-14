@@ -5,14 +5,12 @@ import {
   Easing,
   KeyboardAvoidingView,
   PanResponder,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
-  useWindowDimensions, Keyboard
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,13 +18,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { hx, useQuiet } from '../live/quiet';
 import { useSfx } from './sfx';
-import { padBottom, useKeyboardOpen } from '../lib/keyboard';
-import { GIFTS as GIFTS_ON } from '../lib/features';
-import { useSafety } from '../lib/safety';
+import { padBottom } from '../lib/keyboard';
 import { useGone } from '../live/commentState';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goldGradient } from '../theme';
-import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
+import { FadeIn, LiveChat, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
 import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
@@ -35,21 +31,16 @@ import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
-import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
-import { LiveSummary, useLiveRecap } from '../live/LiveSummary';
+import { recapRows, useLiveRecap } from '../live/LiveSummary';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
-import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
-import { Initial } from '../live/LiveViewer';
 import { isWord } from './engine';
 import { mapKeys, publishGame, sendMove, toLocal, toShared, useGameState, useMoves } from './gameSync';
-import { Backdrop, RoundGold } from './LettresDor';
+import { Backdrop } from './LettresDor';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
+import { LiveReport, type LiveOver } from '../live/LiveReport';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
@@ -264,7 +255,6 @@ function Game({
   useQuiet(quiet);
   // follower : on suit la partie d'un autre (son téléphone est l'arbitre) ; sinon c'est nous l'hôte
   const follower = !!follow;
-  const safety = useSafety();
   const myUid = auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
@@ -276,7 +266,6 @@ function Game({
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 4200);
   const floaters = useFloaters();
   const [soundOn, setSoundOn] = useState(true);
-  const kbOpen = useKeyboardOpen();
   const sfx = useSfx(soundOn && !muted);
 
   // ── la scène ──
@@ -288,7 +277,6 @@ function Game({
   const [focus, setFocus] = useState<P | null>(null); // fiche d'un joueur (cadeau, applaudir, profil)
   // vrai profil d'un vrai joueur (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
   const training = mode === 'training';
   const duo = mode === 'duo';
   const amis = mode === 'amis';
@@ -357,11 +345,7 @@ function Game({
   const [requestsOpen, setRequestsOpen] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const [joined, setJoined] = useState<number | null>(null); // fenêtre « tu es à la Xe place »
-  const [menuOpen, setMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [giftOpen, setGiftOpen] = useState(false);
-  const [draft, setDraft] = useState('');
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [chatH, setChatH] = useState(120);
 
   const len = LEVELS[levelIdx];
@@ -374,8 +358,6 @@ function Game({
   // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
   const [throwOpen, setThrowOpen] = useState(false);
   // partager le live (amis, applis, signaler) et choisir des émojis pour le chat
-  const [shareOpen, setShareOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   // la case (caméra) de chaque joueur, par uid : l'objet lancé vole jusqu'à elle
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
   const tileRef = (id: string) => (r: React.ComponentRef<typeof View> | null) => {
@@ -403,8 +385,8 @@ function Game({
   const [camReady, setCamReady] = useState(false);
   const [myMic, setMyMic] = useState(true);
   // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
-  const [hostEnded, setHostEnded] = useState(false);
-  const liveRoom = !hostEnded && !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
+  const [over, setOver] = useState<LiveOver | null>(null);
+  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && phase !== 'lobby' && auth.currentUser ? `motdor-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -415,10 +397,6 @@ function Game({
   const ended = follower && !quiet && (followAir === null || silent > HOST_GONE_MS);
   const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
-  // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
-  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
-  // appui long sur un message : exclure (hôte), signaler, bloquer
-  const mod = useModeration(sharedRoom, realHost, { off: quiet });
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
@@ -443,7 +421,7 @@ function Game({
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => {
       recap.current.messages += 1;
-      chat.push(m.pseudo, m.text, false, m.uid, m.id);
+      chat.push(m.pseudo, m.text, false, m.uid, m.id, quoted(m));
     },
     onGone: (ids) => chat.drop(ids),
   });
@@ -1313,7 +1291,7 @@ function Game({
     for (const m of feed) {
       if (seenMsgs.current.has(m.id)) continue;
       seenMsgs.current.add(m.id);
-      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid, m.id);
+      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid, m.id, quoted(m));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feed]);
@@ -1362,22 +1340,38 @@ function Game({
     });
   };
 
-  // ── réactions du live ──
-  const sendComment = () => {
-    // insultes masquées avant l'affichage et l'envoi
-    const t = filterText(draft.trim());
-    if (!t) return;
-    tap();
-    chat.push(profile?.pseudo ?? 'Toi', t, true);
-    onAir.send(t);
-    if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t).catch(() => {});
-    setDraft('');
-  };
-  const replyTo = (user: string) => {
-    tap();
-    setDraft(`@${user} `);
-    inputRef.current?.focus();
-  };
+  const dock = useLiveDock({
+    room: sharedRoom,
+    isHost: realHost,
+    hostUid: follower ? follow!.uid : myUid,
+    hostName: follower ? follow!.pseudo : (profile?.pseudo ?? ''),
+    title: 'Mot d’Or',
+    start: follow,
+    media,
+    off: quiet,
+    ended,
+    onClose,
+    onEnd: setOver,
+    recap: () => recapRows(recap.current, 'Mots trouvés', false),
+    inviteText: 'à jouer à Mot d’Or',
+    onSend: (raw, reply) => {
+      // insultes masquées avant l'affichage et l'envoi
+      const t = filterText(raw);
+      chat.push(profile?.pseudo ?? 'Toi', t, true, myUid || undefined, undefined, reply && { user: reply.pseudo, text: reply.text });
+      onAir.send(t, reply);
+      if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t, reply).catch(() => {});
+    },
+    tools: (
+      <>
+        <BarButton icon="people-outline" label="Liste d’attente" onPress={() => setDrawer(true)} />
+        <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
+      </>
+    ),
+    more: [
+      { icon: soundOn ? 'volume-high' : 'volume-off', label: soundOn ? 'Couper les effets sonores' : 'Remettre les effets sonores', onPress: () => setSoundOn((x) => !x) },
+      { icon: 'book-open-variant', label: 'Règles du jeu', onPress: () => setRulesOpen(true) },
+    ],
+  });
 
   // ── mise en page ──
   const boardInner = width - 24 - 4 - 20;
@@ -1387,7 +1381,7 @@ function Game({
   const maxTileH = Math.max(34, Math.min(46, Math.floor((height - 590) / 6.2)));
   const tileH = Math.min(maxTileH, Math.max(30, tileW));
   const camW = (width - 24 - 3 * 8) / 4;
-  const chatRows = Math.max(myTurn ? 0 : 2, Math.floor((chatH - 6) / 27)); // pendant ton tour, pas de ligne coupée sous le clavier
+  const chatRows = Math.max(1, Math.ceil(chatH / 46)); // pendant ton tour, pas de ligne coupée sous le clavier
   const timeTotal = turnTime(len, level);
   const clock = phase === 'turn' ? timeLeft : phase === 'intro' ? timeTotal : phase === 'turnEnd' ? timeLeft : timeTotal;
   const champStreak = champion ? (streaks[champion] ?? 1) : 0;
@@ -1433,7 +1427,7 @@ function Game({
       {/* ── en-tête ── */}
       {!quiet && (
       <View style={[styles.header, { paddingTop: T - 2 }]}>
-        <Pressable onPress={leaveLive} hitSlop={8} style={styles.roundBtn}>
+        <Pressable onPress={dock.quit} hitSlop={8} style={styles.roundBtn}>
           <Ionicons name="chevron-back" size={19} color="#fff" />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 10 }}>
@@ -1458,25 +1452,6 @@ function Game({
             )}
           </View>
         </View>
-        {!training && (
-          <Pressable onPress={() => setDrawer(true)} hitSlop={6} style={styles.queueBtn}>
-            <Ionicons name="people" size={15} color={GOLD} />
-            <Text style={styles.queueBtnText}>Jouer</Text>
-          </Pressable>
-        )}
-        {!training && (
-          <Pressable
-            onPress={() => (sharedRoom ? setInviteOpen(true) : toast.show('Lance un vrai live pour inviter tes amis'))}
-            hitSlop={8}
-            style={[styles.roundBtn, { marginLeft: 8 }]}
-            accessibilityLabel="Inviter des amis"
-          >
-            <Ionicons name="person-add-outline" size={16} color="#fff" />
-          </Pressable>
-        )}
-        <Pressable onPress={() => setMenuOpen(true)} hitSlop={8} style={[styles.roundBtn, { marginLeft: 8 }]}>
-          <Ionicons name="ellipsis-horizontal" size={17} color="#fff" />
-        </Pressable>
       </View>
 
       )}
@@ -1660,48 +1635,17 @@ function Game({
           </View>
           <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
             <View style={styles.chat}>
-              {(training ? [] : chat.msgs.slice(-chatRows)).map((m) => (
-                <View key={m.id} style={styles.msg}>
-                  <Image source={faceOf(m.user, 60)} style={styles.msgAv} />
-                  <Text style={styles.msgName} numberOfLines={1}>
-                    {m.user}
-                  </Text>
-                  <Text style={styles.msgText} numberOfLines={1}>
-                    {m.text}
-                  </Text>
-                </View>
-              ))}
+              {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
             </View>
           </View>
         </>
       ) : (
         <>
           <Progress levelIdx={levelIdx} started={phase !== 'lobby'} />
-          {mod.notice}
+          {!training && dock.mod.notice}
           <View style={styles.chatWrap} onLayout={(e) => setChatH(e.nativeEvent.layout.height)}>
             <View style={styles.chat}>
-              {(training ? [] : chat.msgs.slice(-chatRows)).map((m) => {
-                const mention = m.text.match(/^@\S+/)?.[0];
-                return (
-                  <View key={m.id} style={styles.msg}>
-                    <Pressable onPress={() => !m.me && replyTo(m.user)} onLongPress={() => mod.openMsg(m)} delayLongPress={350} disabled={m.me} hitSlop={4} style={styles.msgWho}>
-                      {m.uid ? (
-                        <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
-                      ) : (
-                        <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: GOLD }]} />
-                      )}
-                      <Text style={[styles.msgName, m.me && { color: GOLD }]} numberOfLines={1}>
-                        {m.user}
-                        {!!m.uid && mod.mods.has(m.uid) && <ModBadge />}
-                      </Text>
-                    </Pressable>
-                    <Text style={styles.msgText} numberOfLines={1}>
-                      {mention ? <Text style={{ color: GOLD, fontWeight: '900' }}>{mention}</Text> : null}
-                      {mention ? m.text.slice(mention.length) : m.text}
-                    </Text>
-                  </View>
-                );
-              })}
+              {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
             </View>
           </View>
         </>
@@ -1713,103 +1657,12 @@ function Game({
           <Text style={styles.trainBarText}>🎯 Entraînement contre l’ordinateur · niveau {LEVEL_LABEL[level]}</Text>
         </View>
       ) : (
-        <KeyboardAvoidingView behavior="position">
-          <View style={[styles.bottomBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
-            <View style={styles.comment}>
-              {/* 😊 à gauche (les émojis), le texte, puis l'envoi à droite */}
-              <Pressable
-                onPress={() => {
-                  inputRef.current?.blur();
-                  setEmojiOpen(true);
-                }}
-                hitSlop={6}
-                accessibilityLabel="Émojis"
-              >
-                <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
-              </Pressable>
-              <TextInput
-                ref={inputRef}
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Écrire un commentaire…"
-                placeholderTextColor="rgba(255,255,255,0.6)"
-                style={styles.commentInput}
-                onSubmitEditing={sendComment}
-                returnKeyType="send"
-                selectionColor={GOLD}
-              />
-              {!!draft.trim() && (
-                <Pressable onPress={() => (Keyboard.dismiss(), sendComment())} hitSlop={6} style={styles.sendBtn}>
-                  <Ionicons name="send" size={15} color={INK} />
-                </Pressable>
-              )}
-            </View>
-            {!kbOpen && (
-              <RoundGold
-                onPress={() => {
-                  tap();
-                  setThrowOpen(true);
-                }}
-              >
-                <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
-              </RoundGold>
-            )}
-            {GIFTS_ON && !kbOpen && (
-              <RoundGold onPress={() => setGiftOpen(true)}>
-                <Text style={{ fontSize: 20 }}>🎁</Text>
-              </RoundGold>
-            )}
-            {GIFTS_ON && !kbOpen && (
-            <RoundGold
-              onPress={() => {
-                tap();
-                floaters.add('🌹', width - 70, T + 560);
-                toast.show('Tu as envoyé une rose 🌹');
-              }}
-            >
-              <Text style={{ fontSize: 20 }}>🌹</Text>
-            </RoundGold>
-            )}
-            {/* partager le live : mes amis, WhatsApp, SMS… et signaler */}
-            {!kbOpen && (
-              <RoundGold
-                onPress={() => {
-                  tap();
-                  setShareOpen(true);
-                }}
-              >
-                <Ionicons name="arrow-redo" size={20} color="#fff" />
-              </RoundGold>
-            )}
-          </View>
-        </KeyboardAvoidingView>
+        <KeyboardAvoidingView behavior="position">{dock.bar}</KeyboardAvoidingView>
       )}
 
       {floaters.layer}
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={sharedRoom}
-        hostUid={follower ? follow!.uid : myUid}
-        hostPseudo={follower ? follow!.pseudo : (profile?.pseudo ?? '')}
-        title="Mot d’Or"
-        gold={GOLD}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
-      <EmojiSheet
-        open={emojiOpen}
-        draft={draft}
-        gold={GOLD}
-        onClose={() => setEmojiOpen(false)}
-        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
-        onBack={() => setDraft((d) => dropLast(d))}
-        onSend={() => {
-          sendComment();
-          setEmojiOpen(false);
-        }}
-      />
+      {!quiet && dock.layer}
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}
@@ -1944,7 +1797,7 @@ function Game({
             </Pressable>
           )}
           {!follower && (
-            <Pressable onPress={leaveLive} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
+            <Pressable onPress={dock.quit} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
               <Text style={styles.quit}>Terminer le live</Text>
             </Pressable>
           )}
@@ -1978,7 +1831,7 @@ function Game({
             setStage([]);
             go('lobby');
           }}
-          onClose={follower ? onClose : leaveLive}
+          onClose={follower ? onClose : dock.quit}
         />
       )}
 
@@ -2013,44 +1866,6 @@ function Game({
         }}
       />
 
-      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Mot d’Or" subtitle="Réglages du live">
-        <MenuRow
-          icon={soundOn ? 'volume-high' : 'volume-mute'}
-          text={soundOn ? 'Effets sonores : activés' : 'Effets sonores : coupés'}
-          onPress={() => {
-            tap();
-            setSoundOn((s) => !s);
-          }}
-        />
-        <MenuRow
-          icon="book-outline"
-          text="Règles du jeu"
-          onPress={() => {
-            setMenuOpen(false);
-            setTimeout(() => setRulesOpen(true), 250);
-          }}
-        />
-        <MenuRow
-          icon="people-outline"
-          text="Liste d’attente"
-          onPress={() => {
-            setMenuOpen(false);
-            setTimeout(() => setDrawer(true), 250);
-          }}
-        />
-        {(follower || preview) && (
-          <MenuRow
-            icon="flag-outline"
-            text="Signaler le live"
-            danger
-            onPress={() => {
-              setMenuOpen(false);
-              setTimeout(() => safety.report({ type: 'live', ref: follow?.room ?? 'demo-motdor', uid: follow?.uid, pseudo: follow?.pseudo }), 300);
-            }}
-          />
-        )}
-        <MenuRow icon="close-circle-outline" text="Terminer le live" danger onPress={onClose} />
-      </Sheet>
 
       <Sheet open={rulesOpen} onClose={() => setRulesOpen(false)} title="Règles de Mot d’Or" subtitle="Trouve ton mot en 6 essais">
         <Text style={styles.rules}>
@@ -2066,16 +1881,6 @@ function Game({
         </Text>
       </Sheet>
 
-      <Sheet open={giftOpen} onClose={() => setGiftOpen(false)} title="Envoyer un cadeau" subtitle="Soutiens tes joueurs préférés">
-        <GiftGrid
-          gifts={GIFTS}
-          onPick={(g) => {
-            setGiftOpen(false);
-            floaters.add(g.emoji, undefined, undefined, true);
-            toast.show(`${g.emoji} ${g.name} envoyé !`);
-          }}
-        />
-      </Sheet>
       {joined != null && (
         <View style={[StyleSheet.absoluteFill, styles.popWrap]}>
           <FadeIn style={styles.pop}>
@@ -2097,7 +1902,6 @@ function Game({
         </View>
       )}
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
-      <InviteSheet room={sharedRoom} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à jouer à Mot d’Or" />
       <PlayerSheet
         player={focus ? { ...focus, uid: focus.real && !focus.me ? focus.id : undefined } : null}
         onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}
@@ -2142,8 +1946,11 @@ function Game({
           </Text>
         </View>
       )}
-      {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
-      {hostEnded && <LiveSummary recap={recap.current} game="Mot d’Or" roundsLabel="Mots trouvés" answers={false} onClose={onClose} />}
+      {!!over && (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 200 }]}>
+          <LiveReport live={over} onClose={onClose} />
+        </View>
+      )}
     </View>
   );
 }
@@ -2310,15 +2117,6 @@ function Progress({ levelIdx, started }: { levelIdx: number; started: boolean })
         })}
       </View>
     </View>
-  );
-}
-
-function MenuRow({ icon, text, onPress, danger }: { icon: keyof typeof Ionicons.glyphMap; text: string; onPress: () => void; danger?: boolean }) {
-  return (
-    <Pressable onPress={onPress} style={styles.menuRow}>
-      <Ionicons name={icon} size={20} color={danger ? RED : GOLD} />
-      <Text style={[styles.menuText, danger && { color: RED }]}>{text}</Text>
-    </Pressable>
   );
 }
 

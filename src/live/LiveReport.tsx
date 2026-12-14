@@ -17,7 +17,7 @@ import { airedOn, average, grouped, lasted } from './reportText';
 // Les cadeaux, les Zems et les rediffusions ne sont pas ouverts : on l'écrit, on n'invente aucun chiffre.
 
 /** Le live qui vient de finir ; `startedAt` : l'heure du serveur, pour retrouver sa séance ; `from`, `to` : l'heure du téléphone */
-export type LiveOver = { room: string; title: string; startedAt: number; from: number; to: number };
+export type LiveOver = { room: string; title: string; startedAt: number; from: number; to: number; /** chiffres propres au format (parties gagnées…) */ extra?: { label: string; value: string }[] };
 type Numbers = { unique: number; peak: number; likes: number; comments: number; shares: number; followers: number; guests: number };
 type MciName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -64,6 +64,12 @@ function useNumbers(live: LiveOver): Numbers | null | 'late' {
     };
   }, [live]);
   return n;
+}
+
+/** Un live et, quand l'hôte le termine, son bilan à la place (le live se ferme pour de bon : salle quittée, accueil mis à jour) */
+export function WithReport({ onClose, children }: { onClose: () => void; children: (end: (o: LiveOver) => void) => ReactNode }) {
+  const [over, setOver] = useState<LiveOver | null>(null);
+  return over ? <LiveReport live={over} onClose={onClose} /> : children(setOver);
 }
 
 export function LiveReport({ live, onClose }: { live: LiveOver; onClose: () => void }) {
@@ -145,6 +151,20 @@ export function LiveReport({ live, onClose }: { live: LiveOver; onClose: () => v
           <Tile icon="account-plus" label="Nouveaux abonnés" value={show(n?.followers, true)} />
         </View>
         {numbers === 'late' && <Text style={styles.late}>Les chiffres n’ont pas pu être lus. Ils restent gardés par Zembo.</Text>}
+
+        {!!live.extra?.length && (
+          <>
+            <Section icon="controller-classic" title="Ta partie" />
+            <Card style={{ paddingHorizontal: 14 }}>
+              {live.extra.map((r, i) => (
+                <View key={r.label} style={[styles.row, styles.rowSmall, !i && { borderTopWidth: 0 }]}>
+                  <Text style={styles.rowLabel}>{r.label}</Text>
+                  <Text style={styles.rowValue}>{r.value}</Text>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
 
         <LinearGradient colors={['rgba(176,108,30,0.55)', 'rgba(64,40,12,0.8)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.gains}>
           <View style={styles.gain}>
@@ -314,6 +334,7 @@ const styles = StyleSheet.create({
   doneText: { color: INK, fontSize: 18, fontWeight: '900' },
 
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(243,210,122,0.25)' },
+  rowSmall: { paddingVertical: 8 },
   rowLabel: { color: colors.text, fontSize: 14.5, fontWeight: '600' },
   rowValue: { color: GOLD, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
 });

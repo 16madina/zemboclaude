@@ -1,15 +1,13 @@
-import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
-import { GIFTS, THROWS, photoUrl } from './data';
+import { THROWS, photoUrl } from './data';
 import { throwImage } from './ThrowFx';
 import { useSafety } from '../lib/safety';
 import type { TableLive } from './useTableLive';
-import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
 
 // Panneaux qui montent du bas : spectateurs, demandes, cadeaux, menu d'un invité
@@ -86,39 +84,6 @@ export function QueueSheet({ live, visible, onClose }: { live: TableLive; visibl
         ))}
         {live.queue.length === 0 && <Text style={styles.hint}>Aucune demande pour le moment.</Text>}
       </ScrollView>
-    </Sheet>
-  );
-}
-
-export function GiftSheet({ live, visible, onClose, onGift }: { live: TableLive; visible: boolean; onClose: () => void; onGift: (e: string) => void }) {
-  const [zems, setZems] = useState(850);
-  return (
-    <Sheet visible={visible} onClose={onClose} title="CADEAUX">
-      <Text style={styles.hint}>
-        Offre un cadeau à la table · Solde : <Text style={{ color: colors.goldLight, fontWeight: '800' }}>{zems} Zems</Text>
-      </Text>
-      <View style={styles.giftGrid}>
-        {GIFTS.map((gift) => {
-          const ok = zems >= gift.cost;
-          return (
-            <Pressable
-              key={gift.name}
-              disabled={!ok}
-              onPress={() => {
-                setZems((z) => z - gift.cost);
-                live.say(`a offert ${gift.name} ${gift.emoji} à la table`, true);
-                onGift(gift.emoji);
-                onClose();
-              }}
-              style={[styles.gift, !ok && { opacity: 0.4 }]}
-            >
-              <Text style={{ fontSize: 30 }}>{gift.emoji}</Text>
-              <Text style={styles.giftName}>{gift.name}</Text>
-              <Text style={styles.giftCost}>{gift.cost} Zems</Text>
-            </Pressable>
-          );
-        })}
-      </View>
     </Sheet>
   );
 }

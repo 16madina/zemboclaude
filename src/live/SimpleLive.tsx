@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,23 +9,19 @@ import { colors, goldGradient } from '../theme';
 import { auth } from '../lib/firebase';
 import { useKeyboardOpen } from '../lib/keyboard';
 import { Avatar } from '../lib/profiles';
-import { useSafety } from '../lib/safety';
+
 import { useSession } from '../lib/session';
 import { AwayBadge } from '../games/presence';
 import { FILTERS } from '../post/edit';
 import { setFollow, useFollows } from '../post/social';
-import { ChatInput, LiveBadge, LiveChat, LiveSlide, OptionRow, Pill, Sheet, TINTS, Toast, liveStyles as L, tap, useFloaters, useToast, type LiveMsg } from '../talk/LiveKit';
+import { LiveBadge, LiveChat, LiveSlide, OptionRow, Pill, Sheet, Toast, liveStyles as L, tap, useToast } from '../talk/LiveKit';
 import { useTalkAbsences } from '../talk/TalkExtras';
-import { useChatAccess } from './chatAccess';
-import { InviteSheet } from './InviteSheet';
-import { LiveEndedScreen } from './LiveEnded';
-import { LiveReport, type LiveOver } from './LiveReport';
-import { LiveShareSheet } from './LiveShareSheet';
+import { BarButton, useChatMsgs, useLiveDock } from './LiveDock';
+import { WithReport, type LiveOver } from './LiveReport';
 import { AUDIO_SEATS, AudioStage } from './AudioStage';
 import { duoAct, duoError, useDuoAsks, useDuoRepair } from './duo';
 import { DuoAskSheet, DuoInviteSheet } from './DuoSheets';
 import { DuoStage, type DuoSide } from './DuoStage';
-import { GiftDrawer } from './GiftDrawer';
 import { LiveCountdown } from './LiveCountdown';
 import { GuestPrepare } from './GuestPrepare';
 import {
@@ -52,9 +48,8 @@ import { MY_LOOK, seenAsPublic, useMyLook, type MyLook } from './nativeLook';
 import { FloatCam, MyScreen, ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
 import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
-import { useReacts } from './reacts';
 import type { MciName } from './mod/api';
-import { useModeration, type Extra, type Target } from './mod/Moderation';
+import type { Extra, Target } from './mod/Moderation';
 import { useStage } from './stage';
 
 // « Lancer un live » : le live normal, comme sur TikTok.
@@ -64,8 +59,6 @@ import { useStage } from './stage';
 //    dans la disposition choisie par l'hôte (LiveLayout).
 
 const VIDEO_SEATS = MAX_GUESTS;
-/** une rose envoyée : elle s'envole sur tous les téléphones du live (gratuit, rien n'est enregistré) */
-const ROSE_TOPIC = 'zembo-rose';
 /** Micro et caméra d'un invité : couper tout de suite, ou demander (rallumer à sa place n'est pas possible) */
 const GUEST_ROWS: Record<GuestAction, { icon: MciName; label: string; sub: string }> = {
   mute: { icon: 'microphone-off', label: 'Couper son micro', sub: 'Personne ne l’entend plus ; il peut toujours écrire' },
@@ -89,10 +82,7 @@ export function SimpleLive({ open, onClose, onGame }: { open: boolean; onClose: 
 
 function HostFlow({ onClose, onGame }: { onClose: () => void; onGame: (g: GameId) => void }) {
   const [config, setConfig] = useState<LiveConfig | null>(null);
-  // terminé : le live se ferme pour de bon (salle quittée, retiré de l'accueil), et son bilan prend sa place
-  const [over, setOver] = useState<LiveOver | null>(null);
-  if (over) return <LiveReport live={over} onClose={onClose} />;
-  return config ? <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} onEnd={setOver} /> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
+  return config ? <WithReport onClose={onClose}>{(end) => <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} onEnd={end} />}</WithReport> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
 }
 
 // ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
@@ -103,10 +93,9 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const T = insets.top;
-  const fly = useFloaters();
   const toast = useToast();
   const kbOpen = useKeyboardOpen();
-  const safety = useSafety();
+
   const { profile } = useSession();
   const me = auth.currentUser?.uid ?? '';
   const pseudo = profile?.pseudo ?? '';
@@ -118,7 +107,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   const rehearsal = !!config?.rehearsal;
   // l'hôte passe à l'antenne à la fin du décompte (3, 2, 1) : avant, personne n'est prévenu et le live n'apparaît nulle part
   const [live, setLive] = useState(!isHost);
-  const [liveFrom, setLiveFrom] = useState(0);
   const hostAir = useHostOnAir('live', {
     active: isHost && !rehearsal && live,
     title: config?.title ?? '',
@@ -203,8 +191,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       .finally(() => setFollowBusy(false));
   };
   useWatching(isHost || ended || !allowed ? null : room);
-  // mes likes et mes partages, comptés dans le bilan de l'hôte
-  const reacts = useReacts(rehearsal || ended || !allowed ? null : room);
   const media = useLiveMedia(ended || !allowed ? null : room, {
     publish: onAir,
     // pendant un partage d'écran, ma caméra continue hors de Zembo dans le mini lecteur ; si l'iPhone la coupe,
@@ -304,18 +290,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHost]);
-  const addFloater = useRef(fly.add);
-  useEffect(() => {
-    addFloater.current = fly.add;
-  });
-  useEffect(() => subscribe(ROSE_TOPIC, () => addFloater.current('🌹')), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const lastRose = useRef(0);
-  const sendRose = () => {
-    if (Date.now() - lastRose.current < 250) return;
-    lastRose.current = Date.now();
-    fly.add('🌹');
-    media.sendData(ROSE_TOPIC, 1);
-  };
   const speakers = media.speakers();
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
   // l'écran partagé par l'hôte (le live à deux passe devant)
@@ -334,33 +308,11 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
 
   // ── commentaires ──
   const feed = useLiveChatFeed(room, 30);
-  const access = useChatAccess(air ?? start, isHost);
-  const msgs: LiveMsg[] = useMemo(
-    () =>
-      feed.map((m, i) => ({
-        id: m.id,
-        uid: m.uid,
-        user: m.pseudo,
-        text: m.text,
-        tint: m.uid === me ? colors.gold : TINTS[(i + 1) % TINTS.length],
-        me: m.uid === me,
-        real: true,
-        reply: m.reply && { user: m.reply.uid === me ? 'toi' : m.reply.pseudo, text: m.reply.text },
-      })),
-    [feed, me],
-  );
+  const msgs = useChatMsgs(feed);
   const send = (t: string, reply?: LiveReply) => {
     if (rehearsal) return toast.show('Répétition : les commentaires sont coupés');
     if (room && pseudo) sendLiveMessage(room, pseudo, t, reply).catch(() => toast.show('Message non envoyé'));
   };
-  // répondre à un commentaire : le champ s'ouvre avec le commentaire choisi au-dessus
-  const [replyTo, setReplyTo] = useState<LiveReply | null>(null);
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const startReply = (r: LiveReply) => {
-    setReplyTo(r);
-    setTimeout(() => inputRef.current?.focus(), 60);
-  };
-
   // un invité qui perd le réseau ou prend un appel garde sa place 2 minutes
   const awayEnds = useTalkAbsences({
     isHost,
@@ -396,24 +348,12 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageKey]);
 
-  const [sheet, setSheet] = useState<'guests' | 'invite' | 'more' | 'gifts' | 'duo' | null>(null);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [sheet, setSheet] = useState<'guests' | 'duo' | null>(null);
   const close = () => setSheet(null);
   // en répétition, personne ne peut entrer : ni invitation, ni partage
   const alone = () => {
     if (rehearsal) toast.show('Répétition : tu es hors antenne, personne ne peut entrer');
     return rehearsal;
-  };
-  /** depuis le menu « Plus » : il se ferme, puis l'action se fait (`cam` : il faut que la caméra soit allumée) */
-  const fromMore = (action: () => void, cam = false) => {
-    close();
-    setTimeout(() => (cam && !camOn ? toast.show('Allume d’abord ta caméra') : action()), 260);
-  };
-  const openInvite = () => {
-    if (!alone()) setSheet('invite');
-  };
-  const openShare = () => {
-    if (!alone()) setShareOpen(true);
   };
   const run = (p: Promise<unknown>) => void p.catch(() => toast.show('Action impossible pour le moment'));
 
@@ -492,8 +432,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     promote(saidYes.uid, saidYes.pseudo || 'Invité');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saidYes?.uid]);
-  // à qui va le cadeau : la personne touchée, sinon l'hôte
-  const [giftFor, setGiftFor] = useState<{ name: string; gift?: string } | null>(null);
   const [mayAsk] = useState(() => makeAskLimit());
   const ask = (uid: string, name: string, what: AskWhat) => {
     if (!mayAsk(uid, what)) return toast.show(`Tu viens de demander à ${name} : laisse-lui un instant`);
@@ -603,23 +541,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     run(stage.leave());
     toast.show(audio ? 'Tu écoutes maintenant' : 'Tu n’es plus à l’écran');
   };
-  const askClose = () => {
-    if (!isHost) return onClose();
-    if (rehearsal) return onClose();
-    Alert.alert('Terminer le live ?', 'Le live s’arrête pour tout le monde.', [
-      { text: 'Continuer', style: 'cancel' },
-      {
-        text: 'Terminer',
-        style: 'destructive',
-        onPress: () => {
-          if (!onEnd || !room || !liveFrom) return onClose();
-          // `startedAt` : l'heure posée par le serveur, pour retrouver le bilan de ce live
-          onEnd({ room, title: config?.title || (audio ? 'Live audio' : 'Live'), startedAt: air?.startedAt ?? 0, from: liveFrom, to: Date.now() });
-        },
-      },
-    ]);
-  };
-
   // ── qui est affiché où (disposition choisie par l'hôte) ──
   type Person = { uid: string; me: boolean; name: string; mic: boolean; speaking: boolean; host: boolean };
   const hostPerson: Person = {
@@ -720,53 +641,79 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       { icon: 'arrow-down-circle-outline', label: 'Faire descendre', sub: 'La personne redevient spectatrice', onPress: () => bringDown(p.uid) },
     ];
   };
-  const mod = useModeration(room, isHost, {
-    off: rehearsal || ended,
+  const dock = useLiveDock({
+    room,
+    isHost,
+    hostUid: stage.hostUid,
+    hostName,
+    title,
+    start,
+    media,
+    onSend: send,
+    noRose: audio,
+    alone,
+    rehearsal,
+    ended,
+    onClose,
+    onEnd,
     extra: extras,
-    onReply: access.canChat ? (p) => p.said && startReply({ id: p.said.id, uid: p.uid, pseudo: p.name, text: p.said.text }) : undefined,
-    onGift: (p, gift) => {
-      setGiftFor({ name: p.name, gift });
-      setSheet('gifts');
-    },
+    // à droite du champ (maquette) : le micro, les invités, puis la rose, les cadeaux, le partage et les trois points
+    tools: (
+      <>
+        {audio && onAir && (
+          <BarButton
+            icon={micOn && !mutedByHost ? 'mic' : 'mic-off'}
+            label={micOn && !mutedByHost ? 'Couper mon micro' : 'Ouvrir mon micro'}
+            on={micOn && !mutedByHost}
+            off={!micOn || mutedByHost}
+            onPress={toggleMic}
+          />
+        )}
+        {role === 'host' && <BarButton icon="people-outline" label="Invités" badge={audio ? raised.length : stage.requests.length} onPress={() => setSheet('guests')} />}
+        {role === 'viewer' && stage.canRequest && !duo && (
+          <BarButton
+            icon={audio ? (asked ? 'hand-left' : 'hand-left-outline') : asked ? 'time-outline' : 'person-add-outline'}
+            label={audio ? (asked ? 'Baisser la main' : 'Lever la main pour parler') : asked ? 'Annuler ma demande' : 'Demander à monter'}
+            on={asked}
+            onPress={askRise}
+          />
+        )}
+        {role === 'guest' && !audio && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
+        {role === 'guest' && audio && (
+          <BarButton icon={handUp ? 'hand-left' : 'hand-left-outline'} label={handUp ? 'Baisser la main' : 'Lever la main'} on={handUp} onPress={() => run(stage.raiseHand(!handUp))} />
+        )}
+      </>
+    ),
+    more: audio && role === 'guest' ? [{ icon: 'arrow-down-circle-outline', label: 'Descendre', sub: 'Tu restes dans le live pour écouter', onPress: leaveStage }] : [],
+    moreTop:
+      onAir && !audio
+        ? (leave) => {
+            /** `cam` : il faut que la caméra soit allumée */
+            const then = (action: () => void, cam = false) => leave(() => (cam && !camOn ? toast.show('Allume d’abord ta caméra') : action()));
+            return (
+              <LookTools
+                look={look}
+                host={isHost}
+                mic={micOn && !mutedByHost}
+                cam={camOn && !camBlocked}
+                onMic={toggleMic}
+                onCam={() => (camBlocked ? then(() => toast.show('L’hôte a coupé ta caméra')) : setCamOn((v) => !v))}
+                onTool={(t) =>
+                  (t === 'beauty' || t === 'background' || t === 'green') && !lookAvailable
+                    ? then(() => toast.show(Platform.OS === 'ios' ? 'Cette retouche demande la nouvelle version de l’app' : 'Cette retouche arrive bientôt sur Android'))
+                    : then(() => setTool(t), true)
+                }
+                onFlip={() => then(() => void media.flipCamera().then((ok) => !ok && toast.show('L’autre caméra n’a pas pu s’ouvrir')), true)}
+                mine={myLook}
+                sharing={sharing}
+                onScreen={() => then(shareScreen)}
+              />
+            );
+          }
+        : undefined,
   });
+  const { mod, openInvite } = dock;
   const openPerson = (uid: string, name: string) => mod.open({ uid, name });
-  // à droite du champ (maquette) : invités, rose, cadeau, partage, trois points
-  const buttons = (
-    <View style={styles.buttons}>
-      {audio && onAir && (
-        <BarButton
-          icon={micOn && !mutedByHost ? 'mic' : 'mic-off'}
-          label={micOn && !mutedByHost ? 'Couper mon micro' : 'Ouvrir mon micro'}
-          on={micOn && !mutedByHost}
-          off={!micOn || mutedByHost}
-          onPress={toggleMic}
-        />
-      )}
-      {role === 'host' && <BarButton icon="people-outline" label="Invités" badge={audio ? raised.length : stage.requests.length} onPress={() => setSheet('guests')} />}
-      {role === 'viewer' && stage.canRequest && !duo && (
-        <BarButton
-          icon={audio ? (asked ? 'hand-left' : 'hand-left-outline') : asked ? 'time-outline' : 'person-add-outline'}
-          label={audio ? (asked ? 'Baisser la main' : 'Lever la main pour parler') : asked ? 'Annuler ma demande' : 'Demander à monter'}
-          on={asked}
-          onPress={askRise}
-        />
-      )}
-      {role === 'guest' && !audio && <BarButton icon="log-out-outline" label="Descendre" onPress={leaveStage} />}
-      {role === 'guest' && audio && (
-        <BarButton
-          icon={handUp ? 'hand-left' : 'hand-left-outline'}
-          label={handUp ? 'Baisser la main' : 'Lever la main'}
-          on={handUp}
-          onPress={() => run(stage.raiseHand(!handUp))}
-        />
-      )}
-      {!audio && <BarButton emoji="🌹" label="Envoyer une rose" onPress={sendRose} />}
-      <BarButton emoji="🎁" label="Cadeaux" onPress={() => (setGiftFor(null), setSheet('gifts'))} />
-      <BarButton icon="arrow-redo-outline" label="Partager" onPress={openShare} />
-      <BarButton icon="ellipsis-horizontal" label="Plus d’options" onPress={() => setSheet('more')} />
-    </View>
-  );
-
   return (
     <View style={styles.root}>
       {/* en grand : l'hôte, ou l'invité agrandi ; en grille, chacun a sa case */}
@@ -790,9 +737,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={(e) => {
-          tap();
-          fly.add('❤️', e.nativeEvent.locationX, e.nativeEvent.locationY);
-          if (!isHost) reacts.add('likes');
+          dock.like(e.nativeEvent.locationX, e.nativeEvent.locationY);
         }}
       />
 
@@ -845,7 +790,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           <Ionicons name="eye" size={12} color={colors.text} />
           <Text style={L.pillText}>{air?.viewers ?? 0}</Text>
         </Pill>
-        <Pressable onPress={askClose} style={L.round} hitSlop={8} accessibilityRole="button" accessibilityLabel={isHost ? 'Terminer le live' : 'Quitter le live'}>
+        <Pressable onPress={dock.quit} style={L.round} hitSlop={8} accessibilityRole="button" accessibilityLabel={isHost ? 'Terminer le live' : 'Quitter le live'}>
           <Ionicons name="close" size={19} color={colors.text} />
         </Pressable>
       </View>
@@ -961,7 +906,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
       <KeyboardAvoidingView behavior="padding" style={[styles.bottom, kbOpen && (own || !!cells || rest.length + empty > 0) && styles.bottomDark]} pointerEvents="box-none">
         {!kbOpen && !!mod.notice && <View style={!own && !cells && rest.length + empty > 0 && { marginRight: tileW + 8 }}>{mod.notice}</View>}
         <View style={[styles.comments, { height: chatH - (mod.notice && !kbOpen ? 46 : 0) }, !own && !kbOpen && !cells && rest.length + empty > 0 && { marginRight: tileW + 18 }]} pointerEvents="box-none">
-          <LiveChat msgs={msgs} max={8} stacked style={styles.chat} onLongPress={mod.openMsg} onPress={mod.openMsg} mods={mod.mods} />
+          <LiveChat msgs={msgs} max={8} style={styles.chat} {...dock.chat} />
         </View>
         <View onLayout={(e) => setBottomH(e.nativeEvent.layout.height)}>
           {!kbOpen && !!tool && (
@@ -1004,44 +949,10 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
               </Text>
             </Pressable>
           )}
-          {access.canChat ? (
-            <>
-              {!!replyTo && (
-                <View style={styles.reply}>
-                  <Ionicons name="arrow-undo" size={15} color={colors.goldLight} />
-                  <Text style={styles.replyText} numberOfLines={1}>
-                    <Text style={{ color: colors.goldLight, fontWeight: '800' }}>{`Réponse à ${replyTo.pseudo}  `}</Text>
-                    {replyTo.text}
-                  </Text>
-                  <Pressable onPress={() => setReplyTo(null)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Ne plus répondre">
-                    <Ionicons name="close" size={18} color="rgba(255,255,255,0.75)" />
-                  </Pressable>
-                </View>
-              )}
-              <ChatInput
-                ref={inputRef}
-                onSend={(t) => {
-                  send(t, replyTo ?? undefined);
-                  setReplyTo(null);
-                }}
-                placeholder={replyTo ? 'Ta réponse…' : 'Commenter…'}
-                smileyEnd
-                right={kbOpen ? null : buttons}
-              />
-            </>
-          ) : (
-            <View style={[styles.closedRow, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-              <Text style={styles.closed} numberOfLines={2}>
-                {access.note}
-              </Text>
-              {buttons}
-            </View>
-          )}
+          {dock.bar}
         </View>
       </KeyboardAvoidingView>
 
-      {fly.layer}
-      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${giftFor?.name ?? hostName}`} first={giftFor?.gift} />
       <Toast text={toast.text} top={own ? T + 62 + ownH - (audio ? 8 : -10) : T + 70} />
 
       <DuoInviteSheet open={sheet === 'duo'} onClose={close} guests={guests.length} waiting={duoAsks.waiting} refused={duoAsks.refused} say={toast.show} />
@@ -1153,72 +1064,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           toast.show(late ? 'Ta place a été rendue : tu peux redemander à monter' : 'Tu restes spectateur');
         }}
       />
-      <InviteSheet room={room} open={sheet === 'invite'} onClose={close} onInvited={() => reacts.add('shares')} what={isHost ? 'à ton live' : 'à ce live'} />
-      <Sheet open={sheet === 'more'} onClose={close} title="Options du live">
-        {onAir && !audio && (
-          <LookTools
-            look={look}
-            host={isHost}
-            mic={micOn && !mutedByHost}
-            cam={camOn && !camBlocked}
-            onMic={toggleMic}
-            onCam={() => (camBlocked ? fromMore(() => toast.show('L’hôte a coupé ta caméra')) : setCamOn((v) => !v))}
-            onTool={(t) =>
-              (t === 'beauty' || t === 'background' || t === 'green') && !lookAvailable
-                ? fromMore(() => toast.show(Platform.OS === 'ios' ? 'Cette retouche demande la nouvelle version de l’app' : 'Cette retouche arrive bientôt sur Android'))
-                : fromMore(() => setTool(t), true)
-            }
-            onFlip={() => fromMore(() => void media.flipCamera().then((ok) => !ok && toast.show('L’autre caméra n’a pas pu s’ouvrir')), true)}
-            mine={myLook}
-            sharing={sharing}
-            onScreen={() => fromMore(shareScreen)}
-          />
-        )}
-        {(isHost
-          ? [
-              { emoji: '🛡', title: 'Modération', sub: 'Modérateurs, sourdines, exclus, filtres', action: () => !alone() && mod.openPanel(), danger: false },
-              { emoji: '🚫', title: 'Comptes bloqués', sub: 'Voir et débloquer les comptes que tu as bloqués', action: safety.openBlockedList, danger: false },
-              { emoji: '⏹', title: 'Terminer le live', sub: 'Il s’arrête pour tout le monde', action: askClose, danger: true },
-            ]
-          : [
-              ...(mod.can ? [{ emoji: '🛡', title: 'Modération', sub: 'Tu es modérateur de ce live', action: () => mod.openPanel(), danger: false }] : []),
-              ...(audio && role === 'guest' ? [{ emoji: '⬇️', title: 'Descendre', sub: 'Tu restes dans le live pour écouter', action: leaveStage, danger: false }] : []),
-              { emoji: '👋', title: 'Inviter des amis', sub: 'Ils reçoivent ton invitation et arrivent dans le live', action: openInvite, danger: false },
-              {
-                emoji: '🚩',
-                title: 'Signaler le live',
-                sub: 'Prévenir la modération Zembo',
-                action: () => safety.report({ type: 'live', ref: room ?? 'live', uid: stage.hostUid, pseudo: hostName }),
-                danger: false,
-              },
-              { emoji: '🚪', title: 'Quitter', sub: 'Sortir du live', action: onClose, danger: true },
-            ]
-        ).map((it) => (
-          <OptionRow
-            key={it.title}
-            emoji={it.emoji}
-            title={it.title}
-            sub={it.sub}
-            danger={it.danger}
-            onPress={() => {
-              close();
-              setTimeout(it.action, 240);
-            }}
-          />
-        ))}
-      </Sheet>
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={room}
-        hostUid={stage.hostUid || (isHost ? me : '')}
-        hostPseudo={hostName}
-        title={title}
-        gold={colors.gold}
-        onShared={() => reacts.add('shares')}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
+      {dock.layer}
 
       {!ended && !allowed && settled && (
         <View style={styles.gate}>
@@ -1240,13 +1086,11 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           </Pressable>
         </View>
       )}
-      {ended && <LiveEndedScreen host={hostName} onClose={onClose} />}
       {isHost && (
         <LiveCountdown
           rehearsal={rehearsal}
           onCancel={onCancel ?? onClose}
           onLive={() => {
-            setLiveFrom(Date.now());
             setLive(true);
             // « Multi-invités » : le panneau des invités s'ouvre une fois en direct
             if (config?.mode === 'multi' && !rehearsal) setTimeout(() => setSheet('guests'), 1500);
@@ -1254,41 +1098,6 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
         />
       )}
     </View>
-  );
-}
-
-function BarButton({
-  icon,
-  emoji,
-  label,
-  onPress,
-  on,
-  off,
-  badge,
-}: {
-  icon?: keyof typeof Ionicons.glyphMap;
-  emoji?: string;
-  label: string;
-  onPress: () => void;
-  on?: boolean;
-  /** coupé : en rouge */ off?: boolean;
-  badge?: number;
-}) {
-  return (
-    <Pressable
-      onPress={() => (tap(), onPress())}
-      hitSlop={4}
-      style={({ pressed }) => [styles.barBtn, pressed && { transform: [{ scale: 0.88 }] }]}
-      accessibilityRole="button"
-      accessibilityLabel={badge ? `${label}, ${badge} demande(s)` : label}
-    >
-      {emoji ? <Text style={styles.barEmoji}>{emoji}</Text> : <Ionicons name={icon} size={25} color={off ? '#FF8A80' : on ? colors.goldLight : '#fff'} style={styles.barIcon} />}
-      {!!badge && (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge}</Text>
-        </View>
-      )}
-    </Pressable>
   );
 }
 

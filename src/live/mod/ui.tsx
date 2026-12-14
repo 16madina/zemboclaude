@@ -29,7 +29,7 @@ export function Glass({ children, style }: { children: ReactNode; style?: ViewSt
   return <View style={[styles.glass, style]}>{children}</View>;
 }
 
-export function Row({ icon, label, sub, right, red, on, onPress }: { icon?: MciName; label: string; sub?: string; right?: ReactNode; red?: boolean; on?: boolean; onPress?: () => void }) {
+export function Row({ icon, label, sub, right, red, on, badge, onPress }: { icon?: MciName; label: string; sub?: string; right?: ReactNode; red?: boolean; on?: boolean; /** nombre en attente */ badge?: number; onPress?: () => void }) {
   return (
     <Pressable onPress={onPress && (() => (tap(), onPress()))} disabled={!onPress} style={({ pressed }) => [styles.row, on && styles.rowOn, pressed && { opacity: 0.6 }]} accessibilityRole={onPress ? 'button' : undefined}>
       {icon && <MaterialCommunityIcons name={icon} size={23} color={red ? M.red : M.gold} />}
@@ -37,6 +37,11 @@ export function Row({ icon, label, sub, right, red, on, onPress }: { icon?: MciN
         <Text style={[styles.label, red && { color: M.red }]}>{label}</Text>
         {!!sub && <Text style={styles.sub}>{sub}</Text>}
       </View>
+      {!!badge && (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{badge}</Text>
+        </View>
+      )}
       {right}
     </Pressable>
   );
@@ -180,6 +185,8 @@ const styles = StyleSheet.create({
   glass: { borderRadius: 16, backgroundColor: M.glass, borderWidth: 1, borderColor: M.line, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 50, paddingHorizontal: 14, paddingVertical: 8 },
   rowOn: { backgroundColor: 'rgba(217,184,93,0.12)' },
+  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, backgroundColor: M.gold, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { color: M.ink, fontSize: 12, fontWeight: '900' },
   label: { color: M.text, fontSize: 14.5, fontWeight: '700' },
   sub: { color: M.dim, fontSize: 12.5, lineHeight: 17 },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 48, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: M.line, backgroundColor: M.glass },

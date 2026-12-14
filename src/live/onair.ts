@@ -397,8 +397,8 @@ export function useHostOnAir(
     }
   }, [msgs, uid]);
 
-  const send = (text: string) => {
-    if (room) void sendLiveMessage(room, opts.pseudo ?? '', text).catch(() => {});
+  const send = (text: string, reply?: LiveReply) => {
+    if (room) void sendLiveMessage(room, opts.pseudo ?? '', text, reply).catch(() => {});
   };
 
   // la modération Zembo a arrêté ce live : l'écran du live se ferme (voir `stopped`)

@@ -23,7 +23,7 @@ import { minutesText } from './words';
 /** La personne touchée ; `said` : son commentaire, si c'est lui qu'on a touché */
 export type Target = Who & { said?: { id: string; text: string } };
 /** Une action propre au format (inviter à monter, couper son micro…) */
-export type Extra = { icon: MciName; label: string; sub?: string; red?: boolean; onPress: () => void };
+export type Extra = { icon: MciName; label: string; sub?: string; red?: boolean; badge?: number; onPress: () => void };
 type View_ =
   | { k: 'person'; t: Target }
   | { k: 'mute' | 'ban' | 'name'; t: Who }

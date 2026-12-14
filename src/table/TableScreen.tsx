@@ -1,42 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View, Keyboard
-} from 'react-native';
-import { Image } from 'expo-image';
+import { Animated, Easing, KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, goldGradient } from '../theme';
-import { REACTIONS, photoUrl, type ChatMsg, type TableConfig } from './data';
+import { colors } from '../theme';
+import { type TableConfig } from './data';
 import { ThrowFx, useThrowHaptics } from './ThrowFx';
 import { seatPoints, tableGeom } from './layout';
 import { TableCanvas } from './TableCanvas';
 import { SeatBubble, SeatHand, seatSize } from './SeatBubble';
 import { useTableLive, type TableLive } from './useTableLive';
 import { useRealTable } from './useRealTable';
-import { GiftSheet, QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
-import { GIFTS } from '../lib/features';
-import { useKeyboardOpen } from '../lib/keyboard';
+import { QueueSheet, SeatMenuSheet, SpectatorsSheet } from './TableSheets';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
-import { InviteSheet } from '../live/InviteSheet';
 import { useSession } from '../lib/session';
 import type { OnAirLive } from '../live/onair';
-import { Initial } from '../live/LiveViewer';
-import { Avatar } from '../lib/profiles';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration, type Moderation } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { BarButton, chatMsg, useLiveDock, type LiveDock } from '../live/LiveDock';
+import { WithReport, type LiveOver } from '../live/LiveReport';
+import { LiveChat, type LiveMsg } from '../talk/LiveKit';
+import { auth } from '../lib/firebase';
 
 // Affiché par-dessus l'app, avec une glissade depuis le bas
 export function TableScreen({ config, onClose }: { config: TableConfig | null; onClose: () => void }) {
@@ -68,7 +50,7 @@ const INPUT_H = 50;
 export function TableRoom({ config, onClose, hostRoom }: { config: TableConfig; onClose: () => void; hostRoom?: string }) {
   const { user } = useSession();
   // live réel dès qu'on est connecté ; sinon (mode test sans compte) la table de démonstration
-  return user ? <RealTableRoom config={config} onClose={onClose} hostRoom={hostRoom} /> : <DemoTableRoom config={config} onClose={onClose} />;
+  return user ? <WithReport onClose={onClose}>{(end) => <RealTableRoom config={config} onClose={onClose} onEnd={end} hostRoom={hostRoom} />}</WithReport> : <DemoTableRoom config={config} onClose={onClose} />;
 }
 
 /** `feed` : aperçu dans le fil d'accueil (seulement la table et ses invités) */
@@ -87,9 +69,9 @@ export function DemoTableRoom({
   return <TableView live={live} onClose={onClose} feed={feed} />;
 }
 
-function RealTableRoom({ config, onClose, hostRoom }: { config: TableConfig; onClose: () => void; hostRoom?: string }) {
+function RealTableRoom({ config, onClose, onEnd, hostRoom }: { config: TableConfig; onClose: () => void; onEnd: (o: LiveOver) => void; hostRoom?: string }) {
   const live = useRealTable(config, hostRoom);
-  return <TableView live={live} onClose={onClose} />;
+  return <TableView live={live} onClose={onClose} onEnd={onEnd} />;
 }
 
 /** Entrer comme spectateur dans la table d'un autre membre (depuis l'accueil) */
@@ -103,7 +85,7 @@ export function TableViewer({ live, onClose }: { live: OnAirLive | null; onClose
   );
 }
 
-function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => void; feed?: boolean }) {
+function TableView({ live, onClose, onEnd, feed }: { live: TableLive; onClose: () => void; onEnd?: (o: LiveOver) => void; feed?: boolean }) {
   const config = live.config;
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
@@ -119,11 +101,8 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
   const [menuSeat, setMenuSeat] = useState<number | null>(null);
   // vrai profil d'une personne à la table (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [sheet, setSheet] = useState<'spectators' | 'queue' | 'gift' | null>(null);
-  const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
+  const [sheet, setSheet] = useState<'spectators' | 'queue' | null>(null);
   const host = live.role === 'host' || live.role === 'demo';
-  const mod = useModeration(live.real ? live.room : null, live.role === 'host', { off: feed });
 
   // place libre : l'hôte ouvre les demandes ; un spectateur demande à s'asseoir
   const onEmptySeat = () => {
@@ -138,7 +117,30 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
     else if (live.role === 'requested') live.cancelRequest?.();
     else if (live.raiseHand) live.raiseHand(); // assis : je lève (ou baisse) la main pour demander la parole
   };
-  const handLabel = live.role === 'viewer' ? (live.canRequest === false ? '💛 Entre amis' : 'Monter') : live.role === 'requested' ? 'Annuler' : live.role === 'stage' ? (live.myHand ? 'Main levée' : 'Parler') : null;
+  const hostSeat = live.seats.find((x) => x.host);
+  const dock = useLiveDock({
+    room: live.real ? (live.room ?? null) : null,
+    isHost: live.role === 'host',
+    hostUid: hostSeat?.uid ?? '',
+    hostName: hostSeat?.name ?? 'Hôte',
+    title: config.title,
+    media: live.media,
+    onSend: live.say,
+    ended: live.ended,
+    off: feed,
+    onClose,
+    onEnd,
+    inviteText: 'à s’asseoir à ta Zembo Table',
+    onInvited: live.addInvited,
+    // l'hôte voit qui veut s'asseoir ; un spectateur demande une place ; une personne assise lève la main
+    tools: host ? (
+      <BarButton icon="people-outline" label="Demandes" badge={live.queue.length} onPress={onHand} />
+    ) : live.role === 'stage' ? (
+      <BarButton icon={live.myHand ? 'hand-left' : 'hand-left-outline'} label={live.myHand ? 'Baisser la main' : 'Demander la parole'} on={live.myHand} onPress={onHand} />
+    ) : (
+      <BarButton icon={live.role === 'requested' ? 'time-outline' : 'person-add-outline'} label={live.role === 'requested' ? 'Annuler ma demande' : 'Demander une place'} on={live.role === 'requested'} onPress={onHand} />
+    ),
+  });
 
   return (
     <View style={styles.root}>
@@ -190,7 +192,7 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       {/* en-tête (masqué dans l'aperçu du fil d'accueil) */}
       {!feed && (
       <LinearGradient colors={['rgba(5,3,2,0.9)', 'rgba(5,3,2,0)']} style={[styles.header, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
-        <Pressable onPress={onClose} style={styles.quit} hitSlop={8}>
+        <Pressable onPress={dock.quit} style={styles.quit} hitSlop={8}>
           <Ionicons name="chevron-down" size={18} color={colors.goldLight} />
           <Text style={styles.quitText}>Quitter</Text>
         </Pressable>
@@ -206,23 +208,9 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
             </Text>
           </View>
         </View>
-        {!!live.room && (
-          <Pressable onPress={() => setInviteOpen(true)} style={[styles.headBtn, styles.headBtnRound]} hitSlop={6} accessibilityLabel="Inviter des amis">
-            <Ionicons name="person-add" size={15} color={colors.goldLight} />
-          </Pressable>
-        )}
         <Pressable onPress={() => setSheet('spectators')} style={styles.headBtn} hitSlop={6}>
           <Ionicons name="eye" size={15} color={colors.goldLight} />
           <Text style={styles.headBtnText}>{live.viewers}</Text>
-        </Pressable>
-        <Pressable onPress={onHand} style={[styles.headBtn, !handLabel && styles.headBtnRound, (live.role === 'requested' || (live.role === 'stage' && live.myHand)) && styles.headBtnOn]} hitSlop={6}>
-          <Ionicons name="hand-left" size={16} color={live.role === 'requested' || live.myHand ? colors.bg : colors.goldLight} />
-          {!!handLabel && <Text style={[styles.headBtnText, (live.role === 'requested' || (live.role === 'stage' && live.myHand)) && { color: colors.bg }]}>{handLabel}</Text>}
-          {host && live.queue.length > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{live.queue.length}</Text>
-            </View>
-          )}
         </Pressable>
       </LinearGradient>
       )}
@@ -233,8 +221,6 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
         </View>
       )}
 
-      {burst && <GiftBurst key={burst.key} emoji={burst.emoji} x={g.cx} y={g.cy} onDone={() => setBurst(null)} />}
-
       {/* lancers : l'objet part d'en bas (les spectateurs) et vole jusqu'à la bulle visée */}
       {live.throws.map((e) => {
         const i = live.seats.findIndex((x) => x.n === e.n);
@@ -243,231 +229,38 @@ function TableView({ live, onClose, feed }: { live: TableLive; onClose: () => vo
       })}
 
       {/* commentaires + saisie, par-dessus le bas de la table */}
-      {!feed && <LiveFooter live={live} onGift={() => setSheet('gift')} mod={mod} />}
+      {!feed && <LiveFooter live={live} dock={dock} />}
 
       <SpectatorsSheet live={live} visible={sheet === 'spectators'} onClose={() => setSheet(null)} />
       <QueueSheet live={live} visible={sheet === 'queue'} onClose={() => setSheet(null)} />
-      <GiftSheet live={live} visible={sheet === 'gift'} onClose={() => setSheet(null)} onGift={(emoji) => setBurst({ key: Date.now(), emoji })} />
-      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={onClose} onBan={mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
-      {mod.layer}
+      <SeatMenuSheet live={live} seatN={menuSeat} onClose={() => setMenuSeat(null)} onQuit={dock.quit} onBan={dock.mod.askBan} onProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })} />
+      {!feed && dock.layer}
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
-      <InviteSheet room={live.room ?? null} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à s’asseoir à ta Zembo Table" onInvited={live.addInvited} />
 
-      {live.ended && (
-        <View style={styles.endWrap}>
-          <View style={styles.endCard}>
-            <Text style={styles.endTitle}>La table est terminée</Text>
-            <Text style={styles.endText}>L’hôte a fermé sa Zembo Table. Merci d’être passé·e !</Text>
-            <Pressable onPress={onClose} style={{ alignSelf: 'stretch' }}>
-              <LinearGradient colors={goldGradient} style={styles.endBtn}>
-                <Text style={styles.endBtnText}>Fermer</Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      )}
     </View>
   );
 }
 
-// ─── Bas de l'écran : commentaires qui défilent + barre de saisie ─────────
-function LiveFooter({ live, onGift, mod }: { live: TableLive; onGift: () => void; mod: Moderation }) {
-  const insets = useSafeAreaInsets();
-  const [draft, setDraft] = useState('');
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  // partager le live : mes amis, les réseaux, signaler / bloquer
-  const [shareOpen, setShareOpen] = useState(false);
-  const hostSeat = live.seats.find((x) => x.host);
-  // pendant la saisie : seul le champ remonte avec le clavier
-  const kbOpen = useKeyboardOpen();
-  const [floats, setFloats] = useState<{ id: number; e: string; x: number }[]>([]);
-  const recent = useMemo(() => [...live.chat].reverse().slice(0, 30), [live.chat]);
-
-  const send = () => {
-    const t = draft.trim();
-    if (!t) return;
-    live.say(t);
-    setDraft('');
-    setEmojiOpen(false);
-  };
-  const react = () => {
-    const id = Date.now() + Math.random();
-    const e = REACTIONS[Math.floor(Math.random() * REACTIONS.length)];
-    setFloats((f) => [...f.slice(-12), { id, e, x: Math.random() * 40 - 20 }]);
-  };
-
+// ─── Bas de l'écran : les commentaires, puis la barre commune à tous les lives ─────────
+function LiveFooter({ live, dock }: { live: TableLive; dock: LiveDock }) {
+  const me = auth.currentUser?.uid ?? '';
+  const msgs: LiveMsg[] = useMemo(
+    () =>
+      live.chat.slice(-12).map((m, i) =>
+        m.real && m.uid && !m.system
+          ? chatMsg({ id: m.id, uid: m.uid, pseudo: m.name, text: m.text, at: m.at ?? 0, reply: m.reply }, me, i)
+          : { id: m.id, user: m.name, text: m.text, tint: colors.goldLight, system: m.system },
+      ),
+    [live.chat, me],
+  );
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.footer} pointerEvents="box-none">
-      {/* commentaires : les plus récents en bas, les anciens s'effacent vers le haut */}
-      {mod.notice}
+      {!dock.kbOpen && dock.mod.notice}
       <View style={styles.chatBox} pointerEvents="box-none">
-        {/* les derniers messages, empilés vers le bas : le plus récent juste au-dessus du champ */}
-        {[...recent.slice(0, 8)].reverse().map((m, i, arr) => (
-          <ChatLine key={m.id} m={m} fade={Math.max(0.2, 1 - (arr.length - 1 - i) * 0.2)} mod={mod} />
-        ))}
+        <LiveChat msgs={msgs} max={6} {...dock.chat} style={{ paddingLeft: 2 }} />
       </View>
-
-      {/* réactions qui montent à droite */}
-      <View pointerEvents="none" style={styles.floatZone}>
-        {floats.map((f) => (
-          <FloatEmoji key={f.id} e={f.e} x={f.x} onDone={() => setFloats((all) => all.filter((x) => x.id !== f.id))} />
-        ))}
-      </View>
-
-      <EmojiSheet
-        open={emojiOpen}
-        draft={draft}
-        gold={colors.gold}
-        onClose={() => setEmojiOpen(false)}
-        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
-        onBack={() => setDraft((d) => dropLast(d))}
-        onSend={send}
-      />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={live.real ? (live.room ?? null) : null}
-        hostUid={hostSeat?.uid ?? ''}
-        hostPseudo={hostSeat?.name ?? ''}
-        title="Zembo Table"
-        gold={colors.gold}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-
-      <View style={[styles.inputRow, { paddingBottom: insets.bottom + 6 }]}>
-        <View style={styles.inputBox}>
-          <Pressable onPress={() => setEmojiOpen(true)} hitSlop={6} style={styles.inputIcon} accessibilityLabel="Émojis">
-            <Ionicons name="happy-outline" size={20} color="rgba(255,255,255,0.75)" />
-          </Pressable>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Écris ton message…"
-            placeholderTextColor="rgba(255,255,255,0.55)"
-            style={styles.input}
-            onSubmitEditing={send}
-            returnKeyType="send"
-          />
-          {draft.trim() ? (
-            <Pressable onPress={() => (Keyboard.dismiss(), send())}>
-              <LinearGradient colors={goldGradient} style={styles.sendBtn}>
-                <Ionicons name="send" size={14} color={colors.bg} />
-              </LinearGradient>
-            </Pressable>
-          ) : null}
-        </View>
-        {GIFTS && !kbOpen && (
-          <Pressable onPress={onGift} style={styles.roundBtn}>
-            <LinearGradient colors={goldGradient} style={styles.roundFill}>
-              <Ionicons name="gift" size={20} color={colors.bg} />
-            </LinearGradient>
-          </Pressable>
-        )}
-        {!kbOpen && (
-          <Pressable onPress={react} style={styles.roundBtn}>
-            <View style={[styles.roundFill, styles.roundDark]}>
-              <Ionicons name="heart" size={20} color={colors.gold} />
-            </View>
-          </Pressable>
-        )}
-        {/* partager le live : mes amis, Facebook, WhatsApp… et signaler */}
-        {!kbOpen && (
-          <Pressable onPress={() => setShareOpen(true)} style={styles.roundBtn} accessibilityLabel="Partager le live">
-            <View style={[styles.roundFill, styles.roundDark]}>
-              <Ionicons name="arrow-redo" size={20} color={colors.gold} />
-            </View>
-          </Pressable>
-        )}
-      </View>
+      <View style={styles.inputRow}>{dock.bar}</View>
     </KeyboardAvoidingView>
-  );
-}
-
-function ChatLine({ m, fade, mod }: { m: ChatMsg; fade: number; mod: Moderation }) {
-  if (m.system) {
-    return (
-      <View style={[styles.sysLine, { opacity: fade }]}>
-        <Text style={styles.sysText}>
-          {m.name !== 'Zembo' && <Text style={{ fontWeight: '800' }}>{m.name} </Text>}
-          {m.text}
-        </Text>
-      </View>
-    );
-  }
-  return (
-    <Pressable onPress={() => mod.openMsg({ id: m.id, uid: m.uid, user: m.name, text: m.text })} style={[styles.line, m.gift && styles.lineGift, { opacity: fade }]}>
-      {m.real ? (
-        <View style={styles.lineAvatar}>
-          <Avatar uid={m.uid} name={m.name} size={22} />
-        </View>
-      ) : (
-        <Image source={photoUrl(m.name, 64)} style={styles.lineAvatar} />
-      )}
-      <Text style={styles.lineText}>
-        <Text style={[styles.lineName, !m.real && m.name === 'Deena' && { color: colors.goldLight }]}>{m.name}{!!m.uid && mod.mods.has(m.uid) && <ModBadge />} </Text>
-        {m.text}
-      </Text>
-    </Pressable>
-  );
-}
-
-function FloatEmoji({ e, x, onDone }: { e: string; x: number; onDone: () => void }) {
-  const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.timing(a, { toValue: 1, duration: 1600, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(onDone);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <Animated.Text
-      style={{
-        position: 'absolute',
-        bottom: 0,
-        fontSize: 26,
-        opacity: a.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }),
-        transform: [
-          { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [0, -260] }) },
-          { translateX: a.interpolate({ inputRange: [0, 1], outputRange: [0, x] }) },
-          { scale: a.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0.5, 1.15, 1.25] }) },
-        ],
-      }}
-    >
-      {e}
-    </Animated.Text>
-  );
-}
-
-// Cadeau qui apparaît en grand au-dessus de la table
-function GiftBurst({ emoji, x, y, onDone }: { emoji: string; x: number; y: number; onDone: () => void }) {
-  const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.sequence([
-      Animated.spring(a, { toValue: 1, friction: 4, useNativeDriver: true }),
-      Animated.delay(700),
-      Animated.timing(a, { toValue: 2, duration: 450, useNativeDriver: true }),
-    ]).start(onDone);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <Animated.Text
-      pointerEvents="none"
-      style={{
-        position: 'absolute',
-        left: x - 70,
-        top: y - 80,
-        width: 140,
-        textAlign: 'center',
-        fontSize: 110,
-        textShadowColor: '#D4AF37',
-        textShadowRadius: 26,
-        opacity: a.interpolate({ inputRange: [0, 0.2, 1, 2], outputRange: [0, 1, 1, 0] }),
-        transform: [
-          { scale: a.interpolate({ inputRange: [0, 1, 2], outputRange: [0.2, 1, 1.5] }) },
-          { translateY: a.interpolate({ inputRange: [0, 1, 2], outputRange: [20, 0, -40] }) },
-        ],
-      }}
-    >
-      {emoji}
-    </Animated.Text>
   );
 }
 

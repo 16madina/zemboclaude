@@ -1,19 +1,9 @@
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, goldGradient } from '../theme';
 
-// Fin d'un live de jeu (Lettres d'Or, Mot d'Or), comme sur TikTok :
-// - l'hôte confirme « Terminer le live » : la partie s'arrête pour tout le monde ;
-// - les spectateurs voient « Le live est terminé » et quittent la salle vidéo (plus de crédit LiveKit consommé).
-
-/** L'hôte veut quitter : on confirme avant de terminer le live pour tout le monde */
-export function confirmEndLive(onEnd: () => void) {
-  Alert.alert('Terminer le live ?', 'La partie s’arrête pour tout le monde et les spectateurs voient que le live est terminé.', [
-    { text: 'Continuer', style: 'cancel' },
-    { text: 'Terminer', style: 'destructive', onPress: onEnd },
-  ]);
-}
+// « Le live est terminé », pour les spectateurs de tous les formats : ils quittent la salle vidéo (plus de crédit LiveKit consommé).
 
 /** Écran affiché aux spectateurs quand l'hôte a terminé son live */
 export function LiveEndedScreen({ host, onClose }: { host?: string; onClose: () => void }) {

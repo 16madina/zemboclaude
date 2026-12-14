@@ -396,6 +396,8 @@ export function useLiveMedia(room: string | null, opts: { publish: boolean; mic:
   return { status, error, why, lost, cameraOf, screenOf, cameras, speakers, micOn, present, flipCamera, facing, setCameraEffect, myCameraId, sendData, subscribeData };
 }
 
+export type LiveMedia = ReturnType<typeof useLiveMedia>;
+
 /** Image d'une caméra du live (rien si elle n'est pas disponible) */
 /** iPhone : quand on sort de l'app, cette image devient un mini lecteur, et revient à sa place au retour */
 const FLOAT = { enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 320 } };

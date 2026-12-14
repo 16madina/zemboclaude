@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { CHAT0, LIVE_LINES, QUEUE0, SPECTATORS, THROWS, initialSeats, now, throwOf, type ChatMsg, type Seat, type TableConfig, type ThrowEvent } from './data';
+import type { LiveMedia } from '../live/media';
+import type { LiveReply } from '../live/onair';
 import type { TrackRef } from '../live/media';
 
 export type QueueItem = { id: string; name: string; real?: boolean };
@@ -11,6 +13,8 @@ export type TableLive = {
   room?: string;
   /** la modération Zembo a arrêté ce live */
   stopped?: boolean;
+  /** la salle vidéo (roses qui s'envolent chez tout le monde) */
+  media?: Pick<LiveMedia, 'sendData' | 'subscribeData'>;
   config: TableConfig;
   /** table entre amis : seuls les invités s'assoient */
   friendsOnly?: boolean;
@@ -30,7 +34,7 @@ export type TableLive = {
   removeFromTable: (n: number) => void;
   toggleMute: (n: number) => void;
   isMuted: (s: Seat) => boolean;
-  say: (text: string, gift?: boolean) => void;
+  say: (text: string, reply?: LiveReply) => void;
   post: (msg: Omit<ChatMsg, 'id' | 'time'>) => void;
   /** 'demo' : live de démonstration (mode test sans compte) */
   role: 'host' | 'stage' | 'requested' | 'viewer' | 'demo';
@@ -167,7 +171,7 @@ export function useTableLive(config: TableConfig, host?: { name: string; photo?:
     setSpeaking((sp) => (sp !== null && seats[sp]?.n === n ? null : sp));
   };
 
-  const say = (text: string, gift = false) => post({ name: 'Deena', text, gift });
+  const say = (text: string) => post({ name: 'Deena', text });
 
   const isMuted = useCallback((s: Seat) => !!muted[s.n], [muted]);
 

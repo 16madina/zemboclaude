@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, Keyboard } from 'react-native';
+import { Alert, Animated, Easing, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,12 +8,11 @@ import { hx, useQuiet } from '../live/quiet';
 import { useSafety } from '../lib/safety';
 import { useGone } from '../live/commentState';
 import { useSfx } from './sfx';
-import { padBottom, useKeyboardOpen } from '../lib/keyboard';
-import { GIFTS as GIFTS_ON } from '../lib/features';
+import { padBottom } from '../lib/keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
 import { goldGradient } from '../theme';
-import { FadeIn, GiftGrid, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
+import { FadeIn, LiveChat, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast, type Gift } from '../talk/LiveKit';
 import { DEENA_PHOTO } from '../table/data';
 import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
@@ -22,20 +21,15 @@ import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
-import { LiveEndedScreen, confirmEndLive } from '../live/LiveEnded';
-import { LiveSummary, useLiveRecap } from '../live/LiveSummary';
+import { recapRows, useLiveRecap } from '../live/LiveSummary';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
-import { InviteSheet } from '../live/InviteSheet';
 import { useStage } from '../live/stage';
-import { Initial } from '../live/LiveViewer';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import { publishGame, sendMove, shareDeep, unshareDeep, useGameState, useMoves } from './gameSync';
 import { PlayerSheet } from './PlayerSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from './GameThrows';
-import { LiveShareSheet } from '../live/LiveShareSheet';
-import { useModeration } from '../live/mod/Moderation';
-import { ModBadge } from '../live/mod/ModBadge';
-import { EmojiSheet, dropLast } from '../live/EmojiSheet';
+import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
+import { LiveReport, type LiveOver } from '../live/LiveReport';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { throwImage } from '../table/ThrowFx';
 import { BOTS, LEVEL_INFO } from './bots';
@@ -331,7 +325,6 @@ function Game({
   const myUid = auth.currentUser?.uid ?? '';
   // vrai live (hôte connecté, vraie caméra) : pas de commentaires ni de demandes simulés
   const realHost = !preview && !follower && mediaAvailable && !!myUid;
-  const kbOpen = useKeyboardOpen();
   const sfx = useSfx(!muted);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -340,13 +333,10 @@ function Game({
   const toast = useToast();
   const chat = useLiveChat(realHost || follower ? [] : CHAT0, realHost || follower ? [] : AUTO, 3800);
   const floaters = useFloaters();
-  const [giftOpen, setGiftOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   // rejoindre une place libre : d'abord la caméra (aperçu), puis on s'assoit
   const [joinOpen, setJoinOpen] = useState(false);
   const [camOk, setCamOk] = useState<'ask' | 'ok' | 'denied'>('ask');
-  const [draft, setDraft] = useState('');
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const chatY = useRef(600);
   const [chatH, setChatH] = useState(160);
   const [answersTop, setAnswersTop] = useState(480); // l'appel « Prépare-toi » se pose sur les réponses, pas sur le chat // hauteur du chat : autant de messages que la place le permet
@@ -446,7 +436,6 @@ function Game({
   const [focus, setFocus] = useState<Player | null>(null);
   // vrai profil d'un vrai joueur (pour l'ajouter en ami)
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
   const rondes = RONDES[lgSize] ?? 4;
   const general = sortStandings(standings);
   const rankOf = (id: string) => general.findIndex((x) => x.p.id === id) + 1;
@@ -464,8 +453,6 @@ function Game({
   // ── lancers (œuf, tomate, cœur…) : on choisit un joueur puis l'objet, il vole jusqu'à sa caméra ──
   const [throwOpen, setThrowOpen] = useState(false);
   // partager le live (amis, applis, signaler) et choisir des émojis pour le chat
-  const [shareOpen, setShareOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   // la case (caméra) de chaque joueur, par uid : l'objet lancé vole jusqu'à elle
   const tiles = useRef(new Map<string, React.ComponentRef<typeof View>>());
   const tileRef = (id: string) => (r: React.ComponentRef<typeof View> | null) => {
@@ -494,8 +481,8 @@ function Game({
   const [camReady, setCamReady] = useState(false);
   const [myMic, setMyMic] = useState(true);
   // l'hôte a terminé son live : le direct s'arrête pour tout le monde et il voit son bilan
-  const [hostEnded, setHostEnded] = useState(false);
-  const liveRoom = !hostEnded && !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
+  const [over, setOver] = useState<LiveOver | null>(null);
+  const liveRoom = !over && !follower && !preview && mediaAvailable && !training && !['mode', 'level'].includes(phase) && auth.currentUser ? `lettres-${auth.currentUser.uid}` : null;
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
@@ -506,10 +493,6 @@ function Game({
   const ended = follower && !quiet && (followAir === null || silent > HOST_GONE_MS);
   const hostWaiting = follower && !quiet && !ended && silent > HOST_WAIT_MS;
   const sharedRoom = follower ? (ended ? null : follow!.room) : liveRoom;
-  // l'hôte d'un vrai live confirme avant de terminer pour tout le monde
-  const leaveLive = () => (!follower && liveRoom ? confirmEndLive(() => setHostEnded(true)) : onClose());
-  // appui long sur un message : exclure (hôte), signaler, bloquer
-  const mod = useModeration(sharedRoom, realHost, { off: quiet });
   const throws = useGameThrows(sharedRoom, myUid, profile?.pseudo);
   // entre amis (toutes les places réservées) : le serveur refuse aussi les demandes des autres
   const st = useStage(sharedRoom, { host: !follower, slots: 3, pseudo: profile?.pseudo, seating: follower ? undefined : { friends: false, invited: reservedUids } });
@@ -556,7 +539,7 @@ function Game({
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => {
       recap.current.messages += 1;
-      chat.push(m.pseudo, m.text, false, m.uid, m.id);
+      chat.push(m.pseudo, m.text, false, m.uid, m.id, quoted(m));
     },
     onGone: (ids) => chat.drop(ids),
   });
@@ -607,7 +590,7 @@ function Game({
     }
     return `✔︎ Ta table a joué${place}`;
   })();
-  const chatRows = Math.max(2, Math.floor((chatH - 8) / 28));
+  const chatRows = Math.max(1, Math.ceil(chatH / 46));
 
   // ── des spectateurs demandent à monter de temps en temps ──
   useEffect(() => {
@@ -1221,7 +1204,7 @@ function Game({
     for (const m of feed) {
       if (seenMsgs.current.has(m.id)) continue;
       seenMsgs.current.add(m.id);
-      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid, m.id);
+      if (m.uid !== myUid) chat.push(m.pseudo, m.text, false, m.uid, m.id, quoted(m));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feed]);
@@ -1687,27 +1670,34 @@ function Game({
     setSel(null);
   };
 
-  // ── réactions du live ──
-  const hearts = () => {
-    tap();
-    for (let k = 0; k < 3; k++) setTimeout(() => floaters.add(['❤️', '💖', '💗'][k], width - 46 - Math.random() * 26, chatY.current + 60), k * 120);
-  };
-  const sendComment = () => {
-    // insultes masquées avant l'affichage et l'envoi
-    const t = filterText(draft.trim());
-    if (!t) return;
-    tap();
-    chat.push(profile?.pseudo ?? 'Toi', t, true);
-    onAir.send(t);
-    if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t).catch(() => {});
-    setDraft('');
-  };
-  // toucher le nom de quelqu'un dans le chat pour lui répondre
-  const replyTo = (user: string) => {
-    tap();
-    setDraft(`@${user} `);
-    inputRef.current?.focus();
-  };
+  const dock = useLiveDock({
+    room: sharedRoom,
+    isHost: realHost,
+    hostUid: follower ? follow!.uid : myUid,
+    hostName: follower ? follow!.pseudo : (profile?.pseudo ?? ''),
+    title: 'Lettres d’Or',
+    start: follow,
+    media,
+    off: quiet,
+    ended,
+    onClose,
+    onEnd: setOver,
+    recap: () => recapRows(recap.current, 'Manches gagnées', true),
+    inviteText: 'à jouer à Lettres d’Or',
+    onSend: (raw, reply) => {
+      // insultes masquées avant l'affichage et l'envoi
+      const t = filterText(raw);
+      chat.push(profile?.pseudo ?? 'Toi', t, true, myUid || undefined, undefined, reply && { user: reply.pseudo, text: reply.text });
+      onAir.send(t, reply);
+      if (follower) sendLiveMessage(follow!.room, profile?.pseudo ?? 'Invité', t, reply).catch(() => {});
+    },
+    tools: (
+      <>
+        <BarButton icon={group ? 'stats-chart-outline' : 'people-outline'} label={group ? 'Classement des tables' : 'Liste d’attente'} badge={group ? 0 : queue.length} onPress={() => setQueueOpen(true)} />
+        <BarButton node={<Image source={throwImage('tomato')} style={{ width: 25, height: 25 }} contentFit="contain" />} label="Lancer quelque chose" onPress={() => setThrowOpen(true)} />
+      </>
+    ),
+  });
 
   // ── mise en page ──
   const n = phase === 'lobby' ? size : stage.length + benched.length;
@@ -1736,7 +1726,7 @@ function Game({
       {/* ── en-tête compact ── */}
       {!quiet && (
       <View style={[styles.header, { paddingTop: T - 2 }]}>
-        <Pressable onPress={leaveLive} hitSlop={8} style={styles.roundBtn}>
+        <Pressable onPress={dock.quit} hitSlop={8} style={styles.roundBtn}>
           <Ionicons name="chevron-back" size={19} color="#fff" />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 10 }}>
@@ -1766,16 +1756,6 @@ function Game({
             <Text style={{ fontSize: 15 }}>🏆</Text>
             <Text style={styles.prizeText}>Titre de champion</Text>
           </View>
-        )}
-        {!training && (
-          <Pressable
-            onPress={() => (sharedRoom ? setInviteOpen(true) : toast.show('Lance un vrai live pour inviter tes amis'))}
-            hitSlop={8}
-            style={[styles.roundBtn, { marginLeft: 8 }]}
-            accessibilityLabel="Inviter des amis"
-          >
-            <Ionicons name="person-add-outline" size={16} color="#fff" />
-          </Pressable>
         )}
         {preview && !follower && (
           <Pressable
@@ -2369,7 +2349,7 @@ function Game({
       </View>
 
       {/* ── chat ── */}
-      {!quiet && mod.notice}
+      {!quiet && !training && dock.mod.notice}
       <View
         style={[styles.chatWrap, quiet && { opacity: 0 }]}
         onLayout={(e) => {
@@ -2378,28 +2358,7 @@ function Game({
         }}
       >
         <View style={styles.chat}>
-          {(training ? [] : chat.msgs.slice(-chatRows)).map((m) => {
-            const mention = m.text.match(/^@\S+/)?.[0];
-            return (
-              <View key={m.id} style={styles.msg}>
-                <Pressable onPress={() => !m.me && replyTo(m.user)} onLongPress={() => mod.openMsg(m)} delayLongPress={350} disabled={m.me} hitSlop={4} style={styles.msgWho}>
-                  {m.uid ? (
-                    <Avatar uid={m.uid} name={m.user} size={(styles.msgAv as { width: number }).width} />
-                  ) : (
-                    <Image source={faceOf(m.user, 60)} style={[styles.msgAv, m.me && { borderColor: GOLD, borderWidth: 1.5 }]} />
-                  )}
-                  <Text style={[styles.msgName, m.me && { color: GOLD }]} numberOfLines={1}>
-                    {m.user}
-                    {!!m.uid && mod.mods.has(m.uid) && <ModBadge />}
-                  </Text>
-                </Pressable>
-                <Text style={styles.msgText} numberOfLines={1}>
-                  {mention ? <Text style={styles.msgMention}>{mention}</Text> : null}
-                  {mention ? m.text.slice(mention.length) : m.text}
-                </Text>
-              </View>
-            );
-          })}
+          {!training && <LiveChat msgs={chat.msgs} max={chatRows} {...dock.chat} style={{ paddingHorizontal: 0, width: '100%' }} />}
         </View>
       </View>
 
@@ -2409,115 +2368,12 @@ function Game({
           <Text style={styles.trainBarText}>🎯 Entraînement contre l’ordinateur · niveau {LEVEL_LABEL[level]}</Text>
         </View>
       ) : (
-        <KeyboardAvoidingView behavior="position">
-          <View style={[styles.bottomBar, { paddingBottom: padBottom(insets.bottom, 6, 10) }]}>
-            <View style={styles.comment}>
-              {/* 😊 à gauche (les émojis), le texte, puis l'envoi à droite */}
-              <Pressable
-                onPress={() => {
-                  inputRef.current?.blur();
-                  setEmojiOpen(true);
-                }}
-                hitSlop={6}
-                accessibilityLabel="Émojis"
-              >
-                <Ionicons name="happy-outline" size={21} color="rgba(255,255,255,0.85)" />
-              </Pressable>
-              <TextInput
-                ref={inputRef}
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Écrire un commentaire…"
-                placeholderTextColor="rgba(255,255,255,0.6)"
-                style={styles.commentInput}
-                onSubmitEditing={sendComment}
-                returnKeyType="send"
-                selectionColor={GOLD}
-              />
-              {!!draft.trim() && (
-                <Pressable onPress={() => (Keyboard.dismiss(), sendComment())} hitSlop={6} style={styles.sendBtn}>
-                  <Ionicons name="send" size={15} color={INK} />
-                </Pressable>
-              )}
-            </View>
-            {!kbOpen && (
-              <RoundGold
-                onPress={() => {
-                  tap();
-                  setThrowOpen(true);
-                }}
-              >
-                <Image source={throwImage('tomato')} style={{ width: 26, height: 26 }} contentFit="contain" />
-              </RoundGold>
-            )}
-            {GIFTS_ON && !kbOpen && (
-              <RoundGold onPress={() => setGiftOpen(true)}>
-                <Text style={{ fontSize: 20 }}>🎁</Text>
-              </RoundGold>
-            )}
-            {GIFTS_ON && !kbOpen && (
-            <RoundGold
-              onPress={() => {
-                tap();
-                floaters.add('🌹', width - 70, chatY.current + 40);
-                toast.show('Tu as envoyé une rose 🌹');
-              }}
-            >
-              <Text style={{ fontSize: 20 }}>🌹</Text>
-            </RoundGold>
-            )}
-            {!kbOpen && (
-            <View>
-              <RoundGold onPress={() => setQueueOpen(true)}>
-                <Text style={{ fontSize: 20 }}>{group ? '📊' : '🙋'}</Text>
-              </RoundGold>
-              {!group && queue.length > 0 && (
-                <View style={styles.badge} pointerEvents="none">
-                  <Text style={styles.badgeText}>{queue.length}</Text>
-                </View>
-              )}
-            </View>
-            )}
-            {/* partager le live : mes amis, WhatsApp, SMS… et signaler */}
-            {!kbOpen && (
-              <RoundGold
-                onPress={() => {
-                  tap();
-                  setShareOpen(true);
-                }}
-              >
-                <Ionicons name="arrow-redo" size={20} color="#fff" />
-              </RoundGold>
-            )}
-          </View>
-        </KeyboardAvoidingView>
+        <KeyboardAvoidingView behavior="position">{dock.bar}</KeyboardAvoidingView>
       )}
 
       {floaters.layer}
       <GameThrowLayer events={throws.events} tileOf={(uid) => tiles.current.get(uid)} />
-      <LiveShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        room={sharedRoom}
-        hostUid={follower ? follow!.uid : myUid}
-        hostPseudo={follower ? follow!.pseudo : (profile?.pseudo ?? '')}
-        title="Lettres d’Or"
-        gold={GOLD}
-        onModerate={mod.can ? () => mod.openPanel() : undefined}
-      />
-      {mod.layer}
-      <EmojiSheet
-        open={emojiOpen}
-        draft={draft}
-        gold={GOLD}
-        onClose={() => setEmojiOpen(false)}
-        onPick={(e) => setDraft((d) => (d + e).slice(0, 200))}
-        onBack={() => setDraft((d) => dropLast(d))}
-        onSend={() => {
-          sendComment();
-          setEmojiOpen(false);
-        }}
-      />
+      {!quiet && dock.layer}
       <ThrowPicker
         open={throwOpen}
         onClose={() => setThrowOpen(false)}
@@ -2660,7 +2516,7 @@ function Game({
       {phase === 'size' && !follower && <SizePicker top={T + 100} onPick={pickSize} onBack={() => setPhase('mode')} />}
       {phase === 'signup' && !follower && <SignupCard top={T + 90} size={lgSize} players={signups} onStart={startLeague} onBack={() => setPhase('size')} />}
       {phase === 'tableEnd' && tableEnd && <TableEndCard t={tableEnd} general={general} top={T + 80} />}
-      {phase === 'leagueEnd' && champ && <LeagueEndCard c={champ} general={general} top={T + 80} onRelaunch={() => setPhase('size')} onClose={follower ? onClose : leaveLive} />}
+      {phase === 'leagueEnd' && champ && <LeagueEndCard c={champ} general={general} top={T + 80} onRelaunch={() => setPhase('size')} onClose={follower ? onClose : dock.quit} />}
       {callUp && (
         <FadeIn style={[styles.callCard, { top: answersTop - 8 }]}>
           <View style={styles.callCam}>
@@ -2691,7 +2547,7 @@ function Game({
       )}
       {phase === 'elim' && overlay && <ElimCard o={overlay} top={T + 150} amis={amis} />}
       {phase === 'champion' && overlay && <ChampionCard o={overlay} manche={manche} crowns={crowns} top={T + 130} />}
-      {phase === 'end' && overlay && <EndCard o={overlay} crowns={crowns} top={T + 110} host={!follower} onRelaunch={relaunch} onClose={follower ? onClose : leaveLive} />}
+      {phase === 'end' && overlay && <EndCard o={overlay} crowns={crowns} top={T + 110} host={!follower} onRelaunch={relaunch} onClose={follower ? onClose : dock.quit} />}
 
       <Sheet
         open={queueOpen && group}
@@ -2898,18 +2754,7 @@ function Game({
         )}
       </Sheet>
 
-      <Sheet open={giftOpen} onClose={() => setGiftOpen(false)} title="Envoyer un cadeau" subtitle="Soutiens tes joueurs préférés">
-        <GiftGrid
-          gifts={GIFTS}
-          onPick={(g) => {
-            setGiftOpen(false);
-            floaters.add(g.emoji, undefined, undefined, true);
-            toast.show(`${g.emoji} ${g.name} envoyé !`);
-          }}
-        />
-      </Sheet>
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
-      <InviteSheet room={sharedRoom} open={inviteOpen} onClose={() => setInviteOpen(false)} what="à jouer à Lettres d’Or" />
       <PlayerSheet
         player={focus ? { ...focus, uid: focus.real && !focus.me ? focus.id : undefined } : null}
         onOpenProfile={(uid, name) => setProfileOf({ uid, pseudo: name, name })}
@@ -2954,8 +2799,11 @@ function Game({
           </Text>
         </View>
       )}
-      {ended && <LiveEndedScreen host={follow?.pseudo} onClose={onClose} />}
-      {hostEnded && <LiveSummary recap={recap.current} game="Lettres d’Or" roundsLabel="Manches gagnées" onClose={onClose} />}
+      {!!over && (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 200 }]}>
+          <LiveReport live={over} onClose={onClose} />
+        </View>
+      )}
     </View>
   );
 }
@@ -3642,16 +3490,6 @@ function SubmitBtn({ done, onPress, small }: { done: boolean; onPress: () => voi
       <LinearGradient colors={done ? ['#3A2E18', '#2A2010'] : goldGradient} style={styles.submit}>
         <Ionicons name={done ? 'lock-closed' : 'checkmark'} size={16} color={done ? GOLD : INK} />
         <Text style={[styles.submitText, done && { color: GOLD }]}>{done ? 'Envoyé' : 'Valider'}</Text>
-      </LinearGradient>
-    </Pressable>
-  );
-}
-
-export function RoundGold({ children, onPress }: { children: React.ReactNode; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress}>
-      <LinearGradient colors={['#FFE89A', '#D9A43A', '#8E5C0E']} style={styles.roundGold}>
-        <View style={styles.roundGoldInner}>{children}</View>
       </LinearGradient>
     </Pressable>
   );

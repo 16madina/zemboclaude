@@ -3,7 +3,6 @@ import {
   Animated,
   Easing,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,18 +10,17 @@ import {
   View,
   useWindowDimensions,
   type StyleProp,
-  type ViewStyle, Keyboard
+  type ViewStyle,
+  Keyboard,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ModBadge } from '../live/mod/ModBadge';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Haptics from 'expo-haptics';
 import { hx } from '../live/quiet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, goldGradient } from '../theme';
 import { DEENA_PHOTO } from '../table/data';
-import { Initial } from '../live/LiveViewer';
 import { Avatar } from '../lib/profiles';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 
@@ -45,15 +43,17 @@ export const faceOf = (name: string, size = 120): string | number => {
 };
 
 // ── Chat en direct ──
-export type LiveMsg = { id: number | string; /** son identifiant dans la base (copie locale d'un jeu) */ did?: string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string; /** le commentaire auquel la personne répond */ reply?: { user: string; text: string } };
+export type LiveMsg = { id: number | string; /** son identifiant dans la base (copie locale d'un jeu) */ did?: string; user: string; text: string; tint: string; me?: boolean; real?: boolean; uid?: string; /** annonce du live (arrivée, lancer…), pas un commentaire */ system?: boolean; /** le commentaire auquel la personne répond */ reply?: { user: string; text: string } };
 
 export function useLiveChat(initial: [string, string][], auto: [string, string][], every = 3200) {
   const seq = useRef(100);
   const [msgs, setMsgs] = useState<LiveMsg[]>(() => initial.map(([user, text], i) => ({ id: i + 1, user, text, tint: TINTS[(i + 1) % TINTS.length] })));
-  const push = (user: string, text: string, me = false, uid?: string, did?: string) => {
+  // dans un vrai live, un message sans compte est une annonce du jeu (« La partie commence ! »)
+  const real = !auto.length;
+  const push = (user: string, text: string, me = false, uid?: string, did?: string, reply?: LiveMsg['reply']) => {
     seq.current += 1;
     const id = seq.current;
-    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me, uid, did }]);
+    setMsgs((m) => [...m.slice(-24), { id, user, text, tint: me ? colors.gold : TINTS[id % TINTS.length], me, uid, did, reply, real: !!uid, system: real && !uid && !me }]);
   };
   /** commentaires effacés par l'hôte */
   const drop = (ids: string[]) => setMsgs((m) => m.filter((x) => !x.did || !ids.includes(x.did)));
@@ -96,7 +96,15 @@ export function LiveChat({
   const shown = msgs.slice(-max);
   return (
     <View style={[styles.chat, style]} pointerEvents={onLongPress ? 'box-none' : 'none'}>
-      {shown.map((m, i) => (
+      {shown.map((m, i) =>
+        m.system ? (
+          <View key={m.id} style={styles.sysMsg}>
+            <Text style={styles.sysMsgText}>
+              {m.user !== 'Zembo' && <Text style={{ fontWeight: '800' }}>{m.user} </Text>}
+              {m.text}
+            </Text>
+          </View>
+        ) : (
         <Pressable
           key={m.id}
           disabled={!onLongPress && !onPress}
@@ -127,7 +135,8 @@ export function LiveChat({
             {m.text}
           </Text>
         </Pressable>
-      ))}
+        ),
+      )}
     </View>
   );
 }
@@ -567,6 +576,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     maxHeight: '85%',
   },
+  sysMsg: { alignSelf: 'flex-start', backgroundColor: 'rgba(212,175,55,0.16)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
+  sysMsgText: { color: colors.goldLight, fontSize: 12.5, lineHeight: 17 },
   sheetDark: { backgroundColor: 'rgba(13,13,15,0.975)', borderColor: 'rgba(217,184,93,0.45)', borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth },
   grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.textFaint, marginTop: 8, marginBottom: 12 },
   sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
