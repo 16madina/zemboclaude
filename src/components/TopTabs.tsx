@@ -23,6 +23,8 @@ export function TopTabs({ value, onChange, onLive, onSearch }: { value: FeedTab;
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
+      {/* un voile sombre derrière : les onglets se lisent aussi sur une vidéo claire */}
+      <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.38)', 'transparent']} style={[styles.shade, { height: insets.top + 84 }]} pointerEvents="none" />
       <Pressable onPress={onLive} style={styles.side} hitSlop={10}>
         <Ionicons name="tv-outline" size={26} color={colors.white} style={textShadow} />
         <LinearGradient colors={goldGradient} style={styles.liveTag}>
@@ -63,6 +65,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 12,
   },
+  shade: { position: 'absolute', top: 0, left: 0, right: 0 },
   side: { width: 36, alignItems: 'flex-start', justifyContent: 'center' },
   liveTag: {
     position: 'absolute',
@@ -74,8 +77,9 @@ const styles = StyleSheet.create({
   liveTagText: { color: colors.bg, fontSize: 8, fontWeight: '900', letterSpacing: 0.4 },
   tabs: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', gap: 18, paddingHorizontal: 6 },
   tab: { alignItems: 'center', paddingTop: 4 },
-  tabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '600', ...textShadow },
-  tabTextActive: { color: colors.white, fontWeight: '800' },
+  tabText: { color: 'rgba(255,255,255,0.95)', fontSize: 15.5, fontWeight: '700', ...textShadow },
+  // l'onglet en cours est doré : on voit tout de suite où on est, et qu'il y en a d'autres à côté
+  tabTextActive: { color: colors.goldLight, fontWeight: '900' },
   dot: {
     position: 'absolute',
     top: 2,
