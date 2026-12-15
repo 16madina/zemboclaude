@@ -2352,7 +2352,6 @@ function Lobby({
   return (
     <GameLaunch
       name="Mot d’Or"
-      background={<Backdrop />}
       camera={withCam}
       noCamera={training ? 'Entraînement' : 'Tu présentes'}
       onTitle={training ? undefined : onTitle}

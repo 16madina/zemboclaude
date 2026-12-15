@@ -45,8 +45,8 @@ export function GameLaunch({
 }: {
   /** nom du jeu, en haut */
   name: string;
-  /** le décor du jeu, plein écran derrière */
-  background: React.ReactNode;
+  /** le décor du jeu, plein écran derrière ; absent : l'écran du jeu lui-même se voit derrière (ses places, son en-tête) */
+  background?: React.ReactNode;
   /** l'hôte passe à la caméra : aperçu à gauche */
   camera: boolean;
   /** sans caméra : ce qu'on écrit dans le carré (« Entraînement », « Tu présentes »…) */
@@ -71,17 +71,22 @@ export function GameLaunch({
   const close = () => setSheet(null);
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.root]}>
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {background}
-      </View>
+    <View style={[StyleSheet.absoluteFill, styles.root, !background && styles.overGame]} pointerEvents="box-none">
+      {background ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          {background}
+        </View>
+      ) : null}
       <LinearGradient
-        colors={['rgba(0,0,0,0.45)', 'transparent', 'transparent', 'rgba(0,0,0,0.55)']}
-        locations={[0, 0.2, 0.55, 1]}
+        colors={background ? ['rgba(0,0,0,0.45)', 'transparent', 'transparent', 'rgba(0,0,0,0.55)'] : ['transparent', 'transparent', 'rgba(5,4,20,0.8)']}
+        locations={background ? [0, 0.2, 0.55, 1] : [0, 0.5, 1]}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
 
+      {/* par-dessus le jeu, son en-tête reste visible (retour, nom du jeu) : pas de second en-tête */}
+      {background ? (
+      <>
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Fermer">
           <Ionicons name="close" size={30} color="#fff" />
@@ -99,6 +104,8 @@ export function GameLaunch({
           <Text style={styles.liveTagText}>LIVE</Text>
         </LinearGradient>
       </View>
+      </>
+      ) : null}
 
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
         <View style={{ paddingHorizontal: 14, paddingBottom: kbOpen ? 10 : insets.bottom + 10, gap: 11 }}>
@@ -225,6 +232,7 @@ export function LaunchChoices<T>({ choices, value, onPick, close }: { choices: L
 
 const styles = StyleSheet.create({
   root: { zIndex: 30, backgroundColor: '#07061A' },
+  overGame: { backgroundColor: 'transparent' },
   center: { alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
   badge: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(243,210,122,0.5)', backgroundColor: 'rgba(0,0,0,0.35)' },
