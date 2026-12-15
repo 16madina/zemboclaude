@@ -28,7 +28,7 @@ import { findPerson } from './botFaces';
 import { useSession } from '../lib/session';
 import { auth, db } from '../lib/firebase';
 import { doc as fsDoc, getDoc } from '../live/db';
-import { CameraFeed, CameraPreview, mediaAvailable, useLiveMedia } from '../live/media';
+import { CameraFeed, mediaAvailable, useLiveMedia } from '../live/media';
 import { filterText } from '../lib/moderation';
 import { HOST_GONE_MS, HOST_WAIT_MS, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type OnAirLive } from '../live/onair';
 import { recapRows, useLiveRecap } from '../live/LiveSummary';
@@ -49,7 +49,8 @@ import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
 import { LiveReport, type LiveOver } from '../live/LiveReport';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { BOTS, LEVEL_INFO } from './bots';
-import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
+import { SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
+import { GameLaunch, LaunchChoices, MODE_CHOICES, seatsValue, type LaunchRow } from './GameLaunch';
 import { Avatar, usePublicProfile } from '../lib/profiles';
 import {
   LEVELS,
@@ -281,6 +282,8 @@ function Game({
 
   // ── la scène ──
   const [mode, setMode] = useState<Mode>('live');
+  // titre écrit par l'hôte au lancement (facultatif) : montré sur la carte du live dans le fil
+  const [liveTitle, setLiveTitle] = useState('');
   const [level, setLevel] = useState<Level>('difficile');
   const levelRef = useRef<Level>('difficile');
   levelRef.current = level;
@@ -435,7 +438,7 @@ function Game({
   // le live apparaît sur l'accueil ; les messages des spectateurs arrivent dans le chat
   const onAir = useHostOnAir('motdor', {
     active: !!liveRoom,
-    title: 'Mot d’Or',
+    title: filterText(liveTitle.trim()).slice(0, 80) || 'Mot d’Or',
     pseudo: profile?.pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => {
@@ -1749,6 +1752,7 @@ function Game({
       {phase === 'lobby' && !follower && (
         <Lobby
           top={T + 56}
+          onTitle={setLiveTitle}
           mode={mode}
           setMode={(m) => {
             tap();
@@ -2227,8 +2231,10 @@ function Lobby({
   realHost,
   seatPlan,
   setSeatPlan,
+  onTitle,
 }: {
   top: number;
+  onTitle: (t: string) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
   realHost: boolean;
@@ -2245,94 +2251,117 @@ function Lobby({
   const essai = useEssai();
   const training = mode === 'training';
   const withCam = !training && hostPlays;
-  return (
-    <Cover top={top}>
-      <Text style={styles.cardTitle}>Mot d’Or</Text>
-      <Text style={styles.cardSub}>Trouve le mot caché en 6 essais, du mot de 4 lettres au mot de 9 lettres.</Text>
-
-      <ModeTabs
-        value={(mode === 'training' ? 'solo' : mode === 'duo' ? 'duo' : mode === 'amis' ? 'amis' : 'tournoi') as PlayMode}
-        onChange={(m) => setMode(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'live')}
-        gold={GOLD}
-        ink={INK}
-      />
-
-      <Text style={styles.formLabel}>Niveau</Text>
-      <View style={styles.choice}>
-        {(['facile', 'difficile', 'expert'] as Level[]).map((l) => (
-          <Pressable key={l} onPress={() => setLevel(l)} style={[styles.choiceBtn, level === l && styles.choiceOn]}>
-            <Text style={[styles.choiceText, level === l && { color: INK }]}>
-              {LEVEL_INFO[l].emoji} {LEVEL_LABEL[l]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={styles.formHint}>{LEVEL_INFO[level].text}</Text>
-
-      {mode === 'live' && (
-        <>
-          <Text style={styles.formLabel}>Ton rôle</Text>
-          <View style={styles.choice}>
-            {[
-              { v: true, t: 'Je joue', d: 'Tu prends une des 4 places sur scène' },
-              { v: false, t: 'Je présente sans jouer', d: 'Tu animes et gères la liste d’attente' },
-            ].map((o) => (
-              <Pressable key={String(o.v)} onPress={() => setHostPlays(o.v)} style={[styles.choiceCard, hostPlays === o.v && styles.choiceOn]}>
-                <Text style={[styles.choiceText, hostPlays === o.v && { color: INK }]}>{o.t}</Text>
-                <Text style={[styles.choiceDesc, hostPlays === o.v && { color: INK }]}>{o.d}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </>
-      )}
-
-      {withCam && (
-        <View style={styles.lobbyCam}>
-          <Image source={DEENA_PHOTO} style={StyleSheet.absoluteFill} contentFit="cover" />
-          <CameraPreview active style={StyleSheet.absoluteFill} />
-          <Text style={styles.lobbyCamText}>{mediaAvailable ? '📷 Ta caméra' : 'Aperçu dans l’app installée'}</Text>
-        </View>
-      )}
-
-      {(mode === 'duo' || mode === 'amis') ? (
-        <>
-          <Text style={styles.formLabel}>{mode === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
-          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={mode === 'amis'} />
-          <Text style={styles.formHint}>
-            {mode === 'amis'
-              ? 'Tes invités s’assoient, en boucle, les éliminés restent à l’écran. Les spectateurs peuvent demander à jouer : c’est toi qui choisis (joueurs IA compris).'
-              : seatPlan[0]
-                ? 'Seul ton ami peut prendre la place.'
-                : 'Le premier spectateur qui demande prend la place. Personne ? Choisis un joueur IA dans les demandes.'}
-          </Text>
-        </>
-      ) : mode === 'live' ? (
-        <Text style={styles.formHint}>Tournoi ouvert à tous : les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Le champion reste sur scène. Il manque des joueurs ? Ajoute des joueurs IA dans les demandes.</Text>
-      ) : (
-        <>
-          <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {players.map((p, i) => (
+  const pm: PlayMode = mode === 'training' ? 'solo' : mode === 'duo' ? 'duo' : mode === 'amis' ? 'amis' : 'tournoi';
+  const rows: LaunchRow[] = [
+    {
+      key: 'mode',
+      icon: 'sword-cross',
+      label: 'Mode de jeu',
+      value: MODE_CHOICES.find((c) => c.value === pm)!.label,
+      sheet: {
+        title: 'Mode de jeu',
+        content: (close) => (
+          <LaunchChoices
+            choices={MODE_CHOICES}
+            value={pm}
+            onPick={(m) => setMode(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'live')}
+            close={close}
+          />
+        ),
+      },
+    },
+    {
+      key: 'level',
+      icon: 'fire',
+      label: 'Niveau',
+      value: LEVEL_LABEL[level],
+      sheet: {
+        title: 'Niveau',
+        content: (close) => (
+          <LaunchChoices
+            choices={(['facile', 'difficile', 'expert'] as Level[]).map((l) => ({ value: l, emoji: LEVEL_INFO[l].emoji, label: LEVEL_LABEL[l], sub: LEVEL_INFO[l].text }))}
+            value={level}
+            onPick={setLevel}
+            close={close}
+          />
+        ),
+      },
+    },
+  ];
+  if (mode === 'duo' || mode === 'amis') {
+    rows.push({
+      key: 'seats',
+      icon: 'account-multiple-plus-outline',
+      label: mode === 'duo' ? 'Ton adversaire' : 'Tes amis',
+      value: seatsValue(seatPlan, mode === 'duo'),
+      sheet: {
+        title: mode === 'duo' ? 'Ton adversaire' : 'Tes amis',
+        subtitle:
+          mode === 'amis'
+            ? 'Tes invités s’assoient, en boucle, les éliminés restent à l’écran. Les spectateurs peuvent demander à jouer : c’est toi qui choisis (joueurs IA compris).'
+            : 'Invite un ami, ou laisse la place au premier spectateur qui demande. Personne ? Choisis un joueur IA dans les demandes.',
+        content: () => <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={mode === 'amis'} />,
+      },
+    });
+  } else if (mode === 'live') {
+    rows.push({
+      key: 'role',
+      icon: 'account-star-outline',
+      label: 'Ton rôle',
+      value: hostPlays ? 'Je joue' : 'Je présente sans jouer',
+      sheet: {
+        title: 'Ton rôle',
+        subtitle: 'Tournoi ouvert à tous : les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Le champion reste sur scène.',
+        content: (close) => (
+          <LaunchChoices
+            choices={[
+              { value: true, emoji: '🎮', label: 'Je joue', sub: 'Tu prends une des 4 places sur scène' },
+              { value: false, emoji: '🎤', label: 'Je présente sans jouer', sub: 'Tu animes et gères la liste d’attente' },
+            ]}
+            value={hostPlays}
+            onPick={setHostPlays}
+            close={close}
+          />
+        ),
+      },
+    });
+  } else {
+    rows.push({
+      key: 'bots',
+      icon: 'robot-outline',
+      label: 'Tes adversaires',
+      value: players.filter((p) => !p.me).map(nameOf).join(', '),
+      sheet: {
+        title: 'Tes adversaires',
+        subtitle: 'Ils changent avec le niveau.',
+        content: () => (
+          <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 6 }}>
+            {players.map((p) => (
               <View key={p.id} style={{ flex: 1, alignItems: 'center' }}>
                 <Face p={p} style={[styles.upAv, p.me && { borderColor: GOLD }]} />
                 <Text style={styles.upName} numberOfLines={1}>
-                  {training ? nameOf(p) : `${i + 1}. ${nameOf(p)}`}
+                  {nameOf(p)}
                 </Text>
               </View>
             ))}
           </View>
-        </>
-      )}
-      <Pressable onPress={onStart}>
-        <LinearGradient colors={goldGradient} style={styles.cta}>
-          <Ionicons name={withCam ? 'videocam' : 'play'} size={18} color={INK} />
-          <Text style={styles.ctaText}>{training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}</Text>
-        </LinearGradient>
-      </Pressable>
-      <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
-        <Text style={styles.quit}>Annuler</Text>
-      </Pressable>
-    </Cover>
+        ),
+      },
+    });
+  }
+  return (
+    <GameLaunch
+      name="Mot d’Or"
+      background={<Backdrop />}
+      camera={withCam}
+      noCamera={training ? 'Entraînement' : 'Tu présentes'}
+      onTitle={training ? undefined : onTitle}
+      placeholder="Qui trouvera le mot caché ?"
+      rows={rows}
+      cta={training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
+      onStart={onStart}
+      onClose={onClose}
+    />
   );
 }
 

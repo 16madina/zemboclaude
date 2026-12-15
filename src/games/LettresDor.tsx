@@ -38,7 +38,8 @@ import { BarButton, quoted, useLiveDock } from '../live/LiveDock';
 import { LiveReport, type LiveOver } from '../live/LiveReport';
 import { AwayBadge, awayEndsFromShare, awayEndsLocal, awayForShare, forgetSeat, useAbsences, useAwaySignal } from './presence';
 import { BOTS, LEVEL_INFO } from './bots';
-import { ModeTabs, SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
+import { SeatPlanner, useSendSeatInvites, type PlayMode, type SeatPick } from './GameSetup';
+import { GameLaunch, LaunchChoices, MODE_CHOICES, seatsValue, type LaunchRow } from './GameLaunch';
 import { LEVEL_LABEL, type Level } from './motdorEngine';
 import {
   LETTER_COUNT,
@@ -399,6 +400,8 @@ function Game({
 
   // ── le championnat (mode groupe) ──
   const [format, setFormat] = useState<Format>('tournoi');
+  // titre écrit par l'hôte au lancement (facultatif) : montré sur la carte du live dans le fil
+  const [liveTitle, setLiveTitle] = useState('');
   const [lgSize, setLgSize] = useState(16);
   const [signups, setSignups] = useState<Player[]>([]);
   const [standings, setStandings] = useState<Record<string, Standing>>({});
@@ -554,7 +557,7 @@ function Game({
   // le live apparaît sur l'accueil ; les messages des spectateurs arrivent dans le chat
   const onAir = useHostOnAir('lettres', {
     active: !!liveRoom,
-    title: 'Lettres d’Or',
+    title: filterText(liveTitle.trim()).slice(0, 80) || 'Lettres d’Or',
     pseudo: profile?.pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
     onMessage: (m) => {
@@ -2425,6 +2428,7 @@ function Game({
       {(phase === 'mode' || phase === 'level') && !follower && (
         <StartForm
           top={T + 56}
+          onTitle={setLiveTitle}
           format={format}
           setFormat={(f) => {
             tap();
@@ -2937,8 +2941,10 @@ function StartForm({
   realHost,
   seatPlan,
   setSeatPlan,
+  onTitle,
 }: {
   top: number;
+  onTitle: (t: string) => void;
   format: Format;
   setFormat: (f: Format) => void;
   realHost: boolean;
@@ -2955,110 +2961,123 @@ function StartForm({
   const essai = useEssai();
   const training = format === 'training';
   const withCam = !training && hostPlays;
-  return (
-    <Cover top={top}>
-      <Text style={styles.finalTitle}>Lettres d’Or</Text>
-      <Text style={styles.finalSub}>Le mot le plus long et le compte est bon, en direct.</Text>
-
-      <ModeTabs
-        value={(format === 'training' ? 'solo' : format === 'duo' ? 'duo' : format === 'amis' ? 'amis' : 'tournoi') as PlayMode}
-        onChange={(m) => setFormat(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'tournoi')}
-        gold={GOLD}
-        ink={INK}
-      />
-      <Text style={styles.formHint}>
-        {training
-          ? 'Tu t’entraînes contre l’ordinateur. Pas de live, pas de caméra.'
-          : format === 'duo'
-            ? 'Toi contre un adversaire, en live : un ami que tu invites, ou un spectateur qui vient jouer.'
-            : format === 'amis'
-              ? 'Toi et tes amis, jusqu’à 4. Le perdant du tour est éliminé mais reste à l’écran, et vous rejouez en boucle.'
-              : 'Tout le monde peut s’inscrire. Le dernier de chaque tour descend, le gagnant reste et affronte les suivants.'}
-      </Text>
-
-      <Text style={styles.formLabel}>Niveau</Text>
-      <View style={styles.fChoice}>
-        {(['facile', 'difficile', 'expert'] as Level[]).map((l) => (
-          <Pressable key={l} onPress={() => setLevel(l)} style={[styles.fBtn, level === l && styles.fOn]}>
-            <Text style={[styles.fText, level === l && { color: INK }]}>
-              {LEVEL_INFO[l].emoji} {LEVEL_LABEL[l]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={styles.formHint}>
-        Chrono : {DURS[level].L} s pour les lettres, {DURS[level].C} s pour les chiffres.
-      </Text>
-
-      {format === 'tournoi' && (
-        <>
-          <Text style={styles.formLabel}>Ton rôle</Text>
-          <View style={styles.fChoice}>
-            {[
-              { v: true, t: 'Je joue', d: 'Tu prends une des 4 places sur scène' },
-              { v: false, t: 'Je présente sans jouer', d: 'Tu animes et gères la liste d’attente' },
-            ].map((o) => (
-              <Pressable key={String(o.v)} onPress={() => setHostPlays(o.v)} style={[styles.fCard, hostPlays === o.v && styles.fOn]}>
-                <Text style={[styles.fText, hostPlays === o.v && { color: INK }]}>{o.t}</Text>
-                <Text style={[styles.fDesc, hostPlays === o.v && { color: INK }]}>{o.d}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </>
-      )}
-
-      {withCam && (
-        <View style={styles.fCam}>
-          <Image source={DEENA_PHOTO} style={StyleSheet.absoluteFill} contentFit="cover" />
-          <CameraPreview active style={StyleSheet.absoluteFill} />
-          <Text style={styles.fCamText}>{mediaAvailable ? '📷 Ta caméra' : 'Aperçu dans l’app installée'}</Text>
-        </View>
-      )}
-
-      {(format === 'duo' || format === 'amis') ? (
-        <>
-          <Text style={styles.formLabel}>{format === 'duo' ? 'Ton adversaire' : 'Tes amis'}</Text>
-          <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={format === 'amis'} />
-          <Text style={[styles.formHint, { marginTop: 2 }]}>
-            {format === 'amis'
-              ? 'Tes invités s’assoient. Les spectateurs peuvent demander à jouer : c’est toi qui choisis (joueurs IA compris).'
-              : seatPlan[0]
-                ? 'Seul ton ami peut prendre la place.'
-                : 'Le premier spectateur qui demande prend la place. Personne ? Choisis un joueur IA dans les demandes.'}
-          </Text>
-        </>
-      ) : format === 'tournoi' ? (
-        <Text style={[styles.formHint, { marginTop: 2 }]}>
-          Les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Il manque des joueurs ? Tu ajoutes des joueurs IA dans les demandes.
-        </Text>
-      ) : (
-        <>
-          <Text style={styles.formLabel}>{training ? 'Tes adversaires' : 'Montent sur scène'}</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {players.map((p, i) => (
+  const mode: PlayMode = format === 'training' ? 'solo' : format === 'duo' ? 'duo' : format === 'amis' ? 'amis' : 'tournoi';
+  const rows: LaunchRow[] = [
+    {
+      key: 'mode',
+      icon: 'sword-cross',
+      label: 'Mode de jeu',
+      value: MODE_CHOICES.find((c) => c.value === mode)!.label,
+      sheet: {
+        title: 'Mode de jeu',
+        content: (close) => (
+          <LaunchChoices
+            choices={MODE_CHOICES}
+            value={mode}
+            onPick={(m) => setFormat(m === 'solo' ? 'training' : m === 'duo' ? 'duo' : m === 'amis' ? 'amis' : 'tournoi')}
+            close={close}
+          />
+        ),
+      },
+    },
+    {
+      key: 'level',
+      icon: 'fire',
+      label: 'Niveau',
+      value: LEVEL_LABEL[level],
+      sheet: {
+        title: 'Niveau',
+        content: (close) => (
+          <LaunchChoices
+            choices={(['facile', 'difficile', 'expert'] as Level[]).map((l) => ({
+              value: l,
+              emoji: LEVEL_INFO[l].emoji,
+              label: LEVEL_LABEL[l],
+              sub: `Chrono : ${DURS[l].L} s pour les lettres, ${DURS[l].C} s pour les chiffres`,
+            }))}
+            value={level}
+            onPick={setLevel}
+            close={close}
+          />
+        ),
+      },
+    },
+  ];
+  if (format === 'duo' || format === 'amis') {
+    rows.push({
+      key: 'seats',
+      icon: 'account-multiple-plus-outline',
+      label: format === 'duo' ? 'Ton adversaire' : 'Tes amis',
+      value: seatsValue(seatPlan, format === 'duo'),
+      sheet: {
+        title: format === 'duo' ? 'Ton adversaire' : 'Tes amis',
+        subtitle:
+          format === 'amis'
+            ? 'Tes invités s’assoient. Les spectateurs peuvent demander à jouer : c’est toi qui choisis (joueurs IA compris).'
+            : 'Invite un ami, ou laisse la place au premier spectateur qui demande. Personne ? Choisis un joueur IA dans les demandes.',
+        content: () => <SeatPlanner seats={seatPlan} onChange={setSeatPlan} gold={GOLD} friendsOnly={format === 'amis'} />,
+      },
+    });
+  } else if (format === 'tournoi') {
+    rows.push({
+      key: 'role',
+      icon: 'account-star-outline',
+      label: 'Ton rôle',
+      value: hostPlays ? 'Je joue' : 'Je présente sans jouer',
+      sheet: {
+        title: 'Ton rôle',
+        subtitle: 'Les spectateurs demandent à jouer et montent dans l’ordre d’arrivée. Il manque des joueurs ? Tu ajoutes des joueurs IA dans les demandes.',
+        content: (close) => (
+          <LaunchChoices
+            choices={[
+              { value: true, emoji: '🎮', label: 'Je joue', sub: 'Tu prends une des 4 places sur scène' },
+              { value: false, emoji: '🎤', label: 'Je présente sans jouer', sub: 'Tu animes et gères la liste d’attente' },
+            ]}
+            value={hostPlays}
+            onPick={setHostPlays}
+            close={close}
+          />
+        ),
+      },
+    });
+  } else {
+    rows.push({
+      key: 'bots',
+      icon: 'robot-outline',
+      label: 'Tes adversaires',
+      value: players.filter((p) => !p.me).map(nameOf).join(', '),
+      sheet: {
+        title: 'Tes adversaires',
+        subtitle: 'Ils changent avec le niveau.',
+        content: () => (
+          <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 6 }}>
+            {players.map((p) => (
               <View key={p.id} style={{ flex: 1, alignItems: 'center' }}>
                 <Face p={p} style={[styles.fAv, p.me && { borderColor: GOLD }]} />
                 <Text style={styles.upName} numberOfLines={1}>
-                  {training ? nameOf(p) : `${i + 1}. ${nameOf(p)}`}
+                  {nameOf(p)}
                 </Text>
               </View>
             ))}
           </View>
-        </>
-      )}
-
-      <Pressable onPress={onStart}>
-        <LinearGradient colors={goldGradient} style={styles.replay}>
-          <Ionicons name={withCam ? 'videocam' : 'play'} size={18} color={INK} />
-          <Text style={styles.replayText}>
-            {training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
-          </Text>
-        </LinearGradient>
-      </Pressable>
-      <Pressable onPress={onClose} style={{ alignSelf: 'center', marginTop: 12, padding: 6 }}>
-        <Text style={styles.quitText}>Annuler</Text>
-      </Pressable>
-    </Cover>
+        ),
+      },
+    });
+  }
+  return (
+    <GameLaunch
+      name="Lettres d’Or"
+      background={<Backdrop />}
+      camera={withCam}
+      noCamera={training ? 'Entraînement' : 'Tu présentes'}
+      onTitle={training ? undefined : onTitle}
+      placeholder="Qui trouvera le mot le plus long ?"
+      rows={rows}
+      badge={training ? undefined : 'Titre de champion'}
+      cta={training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
+      onStart={onStart}
+      onClose={onClose}
+    />
   );
 }
 
