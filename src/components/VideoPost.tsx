@@ -14,6 +14,7 @@ import { useSession } from '../lib/session';
 import { setFollow, setLike, setSaved, useFollows, useLiked, useSaved } from '../post/social';
 import { FilterLayer, TextsLayer, useEditPlayback } from '../post/edit';
 import { DuoFrame, DuoSource } from '../post/duo';
+import { postViewed } from '../share/links';
 import { useWindowDimensions } from 'react-native';
 
 type Props = {
@@ -25,12 +26,14 @@ type Props = {
   onOpenLive: (post: Post) => void;
   /** ouvre le profil de l'auteur (publications réelles) */
   onProfile?: (post: Post) => void;
+  /** fil « Suivis » : republiée par ce membre que je suis (« 🔁 @x a republié ») */
+  repostBy?: string;
 };
 
 type Heart = { id: number; x: number; y: number; rot: number };
 
 // Une vidéo plein écran du fil
-export const VideoPost = memo(function VideoPost({ post, height, isActive, onComments, onShare, onOpenLive, onProfile }: Props) {
+export const VideoPost = memo(function VideoPost({ post, height, isActive, onComments, onShare, onOpenLive, onProfile, repostBy }: Props) {
   const isPhoto = post.kind === 'photo';
   const player = useVideoPlayer(isPhoto ? null : post.video, (p) => {
     p.loop = true;
@@ -91,6 +94,18 @@ export const VideoPost = memo(function VideoPost({ post, height, isActive, onCom
   useEffect(() => () => {
     if (tapTimer.current) clearTimeout(tapTimer.current);
   }, []);
+
+  // une vue : la publication (réelle) est restée 2 s à l'écran en lecture ; comptée une fois par affichage
+  const viewed = useRef(false);
+  const playing = isActive && !paused;
+  useEffect(() => {
+    if (!real || isLive || !me || !playing || viewed.current) return;
+    const t = setTimeout(() => {
+      viewed.current = true;
+      postViewed(post.id);
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [real, isLive, me, playing, post.id]);
 
   const addHeart = useCallback((x: number, y: number) => {
     const id = Date.now() + Math.random();
@@ -182,6 +197,7 @@ export const VideoPost = memo(function VideoPost({ post, height, isActive, onCom
         active={isActive && !paused}
         onOpenLive={() => onOpenLive(post)}
         onProfile={!isLive && real && onProfile ? () => onProfile(post) : undefined}
+        repostBy={repostBy ?? post.repostBy}
       />
       <ActionRail
         post={post}

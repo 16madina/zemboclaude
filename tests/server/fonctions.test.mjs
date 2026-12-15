@@ -799,3 +799,113 @@ test('compte supprimé : messages privés, Zembo Meet, invitations, aide et phot
   assert.equal((await db.doc(`users/${VIEW}`).get()).exists, false);
   for (const dir of ['posts', 'avatars', 'talk', 'world']) assert.ok(erased.includes(`${dir}/${VIEW}/`), dir);
 });
+
+// ── Partage : republier, partages, vues, page web ──
+const POST = 'postHHHH1234567890';
+const makePost = () => db.doc(`posts/${POST}`).set({ uid: HOST, kind: 'video', caption: 'Ma <vidéo>', pseudo: 'hote', thumb: 'https://firebasestorage.googleapis.com/t.jpg', likes: 0, comments: 0, shares: 0, saves: 0 });
+const postData = async () => (await db.doc(`posts/${POST}`).get()).data();
+
+test('republier : compteur, ligne du serveur, une notification par jour ; annuler ; vidéo supprimée', async () => {
+  await makePost();
+  const add = async () => {
+    await db.doc(`posts/${POST}/reposts/${VIEW}`).set({ createdAt: FieldValue.serverTimestamp() });
+    await db.doc(`users/${VIEW}/reposts/${POST}`).set({ createdAt: FieldValue.serverTimestamp() });
+    await fire('repostAdded', { postId: POST, uid: VIEW }, await db.doc(`posts/${POST}/reposts/${VIEW}`).get());
+  };
+  const remove = async () => {
+    const snap = await db.doc(`posts/${POST}/reposts/${VIEW}`).get();
+    await db.doc(`posts/${POST}/reposts/${VIEW}`).delete();
+    await db.doc(`users/${VIEW}/reposts/${POST}`).delete();
+    await fire('repostRemoved', { postId: POST, uid: VIEW }, snap);
+  };
+  await add();
+  assert.equal((await postData()).reposts, 1);
+  const line = (await db.doc(`reposts/${VIEW}_${POST}`).get()).data();
+  assert.equal(line.by, VIEW);
+  assert.equal(line.postId, POST);
+  assert.equal(line.postUid, HOST);
+  assert.equal(pushes.filter((p) => p.data?.kind === 'repost').length, 0, 'pas de téléphone enregistré : seulement la boîte');
+  const inbox = await db.collection(`users/${HOST}/inbox`).get();
+  assert.equal(inbox.size, 1);
+  assert.match(inbox.docs[0].data().body, /^@viewbbbb2222 a republié ta vidéo 🔁$/);
+  assert.deepEqual(inbox.docs[0].data().data, { kind: 'repost', postId: POST, from: VIEW });
+  await remove();
+  assert.equal((await postData()).reposts, 0);
+  assert.equal((await db.doc(`reposts/${VIEW}_${POST}`).get()).exists, false);
+  await add();
+  assert.equal((await db.collection(`users/${HOST}/inbox`).get()).size, 1, 'une seule notification par jour');
+  // vidéo supprimée : les lignes et l'onglet « Republiés » partent
+  const snap = await db.doc(`posts/${POST}`).get();
+  await db.doc(`posts/${POST}`).delete();
+  await fire('postRemoved', { postId: POST }, snap);
+  assert.equal((await db.doc(`reposts/${VIEW}_${POST}`).get()).exists, false);
+  assert.equal((await db.doc(`users/${VIEW}/reposts/${POST}`).get()).exists, false);
+});
+
+test('compte supprimé : ses republications partent et les compteurs baissent', async () => {
+  await makePost();
+  await db.doc(`posts/${POST}`).update({ reposts: 1 });
+  await db.doc(`posts/${POST}/reposts/${VIEW}`).set({ createdAt: FieldValue.serverTimestamp() });
+  await db.doc(`users/${VIEW}/reposts/${POST}`).set({ createdAt: FieldValue.serverTimestamp() });
+  await db.doc(`reposts/${VIEW}_${POST}`).set({ by: VIEW, postId: POST, postUid: HOST });
+  await fns.accountDeleted.run({ uid: VIEW }, {});
+  assert.equal((await db.doc(`posts/${POST}/reposts/${VIEW}`).get()).exists, false);
+  assert.equal((await db.doc(`reposts/${VIEW}_${POST}`).get()).exists, false);
+  assert.equal((await db.doc(`users/${VIEW}/reposts/${POST}`).get()).exists, false);
+});
+
+test('partages : comptés une fois par heure et par façon, sans compte aussi, 30 par heure au plus', async () => {
+  assert.equal(await code(call('postShared', VIEW, { postId: POST, how: 'whatsapp' })), 'not-found');
+  await makePost();
+  assert.equal(await code(call('postShared', VIEW, { postId: POST, how: 'pigeon' })), 'invalid-argument');
+  assert.equal(await code(call('postShared', VIEW, { postId: '../x', how: 'copy' })), 'invalid-argument');
+  assert.deepEqual(await call('postShared', VIEW, { postId: POST, how: 'whatsapp' }), { counted: true });
+  assert.deepEqual(await call('postShared', VIEW, { postId: POST, how: 'whatsapp' }), { counted: false });
+  assert.deepEqual(await call('postShared', VIEW, { postId: POST, how: 'copy' }), { counted: true });
+  assert.deepEqual(await call('postShared', null, { postId: POST, how: 'native' }), { counted: true });
+  assert.equal((await postData()).shares, 3);
+});
+
+test('vues : une par personne, par vidéo et par jour ; sans compte aussi', async () => {
+  assert.deepEqual(await call('postViewed', VIEW, { postId: POST }), { counted: false }, 'vidéo absente');
+  await makePost();
+  await db.doc(`postViews/${POST}_${VIEW}`).delete();
+  assert.equal(await code(call('postViewed', VIEW, { postId: 'a/b' })), 'invalid-argument');
+  assert.deepEqual(await call('postViewed', VIEW, { postId: POST }), { counted: true });
+  assert.deepEqual(await call('postViewed', VIEW, { postId: POST }), { counted: false });
+  assert.deepEqual(await call('postViewed', HOST, { postId: POST }), { counted: true });
+  assert.deepEqual(await call('postViewed', null, { postId: POST }), { counted: true });
+  assert.equal((await postData()).views, 3);
+  // un autre jour : comptée de nouveau
+  await db.doc(`postViews/${POST}_${VIEW}`).set({ day: '2000-01-01' });
+  assert.deepEqual(await call('postViewed', VIEW, { postId: POST }), { counted: true });
+  assert.equal((await postData()).views, 4);
+  assert.ok((await db.doc(`postViews/${POST}_${VIEW}`).get()).data().expireAt);
+});
+
+test('page web d’un lien partagé : vidéo, vidéo supprimée, live, live terminé', async () => {
+  const get = (path) =>
+    new Promise((resolve) => {
+      const res = { headers: {}, statusCode: 200 };
+      res.set = (k, v) => ((res.headers[k] = v), res);
+      res.status = (c) => ((res.statusCode = c), res);
+      res.send = (body) => resolve({ ...res, body });
+      fns.sharePage({ method: 'GET', path, headers: {} }, res);
+    });
+  await makePost();
+  let r = await get(`/v/${POST}`);
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.headers['Cache-Control'], 'public, max-age=60');
+  assert.ok(r.body.includes('Ma &lt;vidéo&gt;'));
+  assert.ok(r.body.includes('og:image" content="https://firebasestorage.googleapis.com/t.jpg"'));
+  r = await get('/v/inconnuXXXX1234');
+  assert.equal(r.statusCode, 404);
+  assert.ok(r.body.includes('Cette vidéo n’existe plus'));
+  r = await get(`/live/${ROOM}`);
+  assert.ok(r.body.includes('Ce live est terminé'));
+  await onAir(ROOM, { audience: 'all' });
+  r = await get(`/live/${ROOM}`);
+  assert.ok(r.body.includes('@hote est en direct : Bonsoir'));
+  r = await get('/v/../../users');
+  assert.equal(r.statusCode, 404);
+});

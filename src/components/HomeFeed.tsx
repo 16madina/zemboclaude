@@ -88,7 +88,7 @@ export function HomeFeed({
         item.onAir ? (
           <LiveFeedCard live={item.onAir} height={height} isActive={playing && index === active} near={playing && Math.abs(index - active) === 1} muted={muted} onOpen={onOpenCard} />
         ) : (
-          <VideoPost post={item} height={height} isActive={playing && index === active} onComments={onComments} onShare={onShare} onOpenLive={onOpenLive} onProfile={onProfile} />
+          <VideoPost post={item} height={height} isActive={playing && index === active} onComments={onComments} onShare={onShare} onOpenLive={onOpenLive} onProfile={onProfile} repostBy={item.repostBy} />
         )
       }
       pagingEnabled

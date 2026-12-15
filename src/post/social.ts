@@ -12,6 +12,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -23,6 +24,8 @@ import { toPost } from './posts';
 // Réactions des membres sur les publications :
 // - j'aime : posts/{id}/likes/{uid} + users/{uid}/likes/{id}
 // - enregistrer : users/{uid}/saved/{id}
+// - republier : posts/{id}/reposts/{uid} + users/{uid}/reposts/{id} (le serveur tient aussi reposts/{uid}_{id}, lu par le fil « Suivis »)
+// - pas intéressé(e) : users/{uid}/notInterested/{id} (retirée de mes fils)
 // - commentaires : posts/{id}/comments/{cid}
 // - abonnements : users/{cible}/followers/{moi} + users/{moi}/following/{cible}
 // Les compteurs sont tenus par le serveur (functions/index.js).
@@ -76,6 +79,35 @@ export async function setSaved(me: string, postId: string, on: boolean) {
   } else await deleteDoc(ref);
 }
 
+// ── Republier ──
+
+export function useReposted(me: string | null | undefined, post: Post) {
+  return useExists(me && post.uid ? `posts/${post.id}/reposts/${me}` : null);
+}
+
+export async function setRepost(me: string, postId: string, on: boolean) {
+  const b = writeBatch(db);
+  const a = doc(db, 'posts', postId, 'reposts', me);
+  const mine = doc(db, 'users', me, 'reposts', postId);
+  if (on) {
+    b.set(a, { createdAt: serverTimestamp() });
+    b.set(mine, { createdAt: serverTimestamp() });
+  } else {
+    b.delete(a);
+    b.delete(mine);
+  }
+  await b.commit();
+}
+
+// ── Pas intéressé(e) ──
+
+export function setNotInterested(me: string, postId: string) {
+  return setDoc(doc(db, 'users', me, 'notInterested', postId), { createdAt: serverTimestamp() });
+}
+
+/** Les publications que j'ai écartées (« Pas intéressé(e) ») */
+export const useNotInterestedIds = (me: string | null | undefined) => useIdList(me, 'notInterested');
+
 // ── Abonnements ──
 
 export function useFollows(me: string | null | undefined, target: string | null | undefined) {
@@ -97,8 +129,8 @@ export async function setFollow(me: string, target: string, on: boolean) {
   await b.commit();
 }
 
-/** Les ids d'une sous-collection de users/{uid} (following, likes, saved), plus récents d'abord */
-function useIdList(uid: string | null | undefined, sub: 'following' | 'likes' | 'saved') {
+/** Les ids d'une sous-collection de users/{uid} (following, likes, saved, reposts, notInterested), plus récents d'abord */
+function useIdList(uid: string | null | undefined, sub: 'following' | 'likes' | 'saved' | 'reposts' | 'notInterested') {
   const [state, setState] = useState<{ uid: string; ids: string[] } | null>(null);
   useEffect(() => {
     if (!uid) return;
@@ -167,10 +199,64 @@ function usePostsWhere(field: 'id' | 'uid', values: string[], keepOrder: boolean
   return useMemo(() => (posts ? (hidden.size ? posts.filter((p) => !p.uid || !hidden.has(p.uid)) : posts) : []), [posts, hidden]);
 }
 
-/** Fil « Suivis » : publications des membres que je suis */
+/** Une republication d'un membre que je suis (reposts/{uid}_{postId}, tenu par le serveur) */
+type RepostRow = { by: string; postId: string; postUid: string; at: number };
+
+/** Les dernières republications des membres que je suis (les 90 premiers abonnements, paquets de 30) */
+function useFollowedReposts(ids: string[]) {
+  const some = ids.slice(0, 90);
+  const key = some.join(',');
+  const [state, setState] = useState<{ key: string; rows: RepostRow[] } | null>(null);
+  useEffect(() => {
+    if (!some.length) return;
+    const found: Record<number, RepostRow[]> = {};
+    const push = () => setState({ key, rows: Object.values(found).flat().sort((a, b) => b.at - a.at) });
+    const offs = chunks(some, 30).map((part, i) =>
+      onSnapshot(
+        query(collection(db, 'reposts'), where('by', 'in', part), orderBy('createdAt', 'desc'), limit(30)),
+        (s) => {
+          found[i] = s.docs.map((d) => {
+            const x = d.data();
+            return { by: String(x.by ?? ''), postId: String(x.postId ?? ''), postUid: String(x.postUid ?? ''), at: x.createdAt?.toMillis?.() ?? Date.now() };
+          });
+          push();
+        },
+        () => {},
+      ),
+    );
+    return () => offs.forEach((off) => off());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return useMemo(() => (some.length && state?.key === key ? state.rows : []), [some.length, state, key]);
+}
+
+/** Fil « Suivis » : publications des membres que je suis, et celles qu'ils ont republiées (« 🔁 @x a republié »), les plus récentes d'abord */
 export function useFollowingFeed(me: string | null | undefined) {
   const ids = useFollowingIds(me);
-  return usePostsWhere('uid', ids, false);
+  const own = usePostsWhere('uid', ids, false);
+  const hidden = useHidden();
+  // republications : pas les miennes, pas celles d'un auteur que je suis déjà (sa vidéo est déjà dans le fil)
+  const rows = useFollowedReposts(ids);
+  const followed = useMemo(() => new Set(ids), [ids]);
+  const wanted = useMemo(
+    () => rows.filter((r) => r.postId && !hidden.has(r.by) && r.postUid !== me && !followed.has(r.postUid)),
+    [rows, hidden, me, followed],
+  );
+  const repIds = useMemo(() => [...new Set(wanted.map((r) => r.postId))], [wanted]);
+  const reposted = usePostsWhere('id', repIds, false);
+  return useMemo(() => {
+    if (!wanted.length) return own;
+    const byId = new Map(reposted.map((p) => [p.id, p]));
+    const seen = new Set(own.map((p) => p.id));
+    const items: { p: Post; t: number }[] = own.map((p) => ({ p, t: p.createdAt ?? 0 }));
+    wanted.forEach((r) => {
+      const p = byId.get(r.postId);
+      if (!p || seen.has(p.id)) return;
+      seen.add(p.id);
+      items.push({ p: { ...p, repostBy: r.by }, t: r.at });
+    });
+    return items.sort((a, b) => b.t - a.t).map((x) => x.p);
+  }, [own, reposted, wanted]);
 }
 
 /** Onglets du profil : publications que j'ai aimées / enregistrées */
@@ -179,6 +265,10 @@ export function useMyLikedPosts(me: string | null | undefined) {
 }
 export function useMySavedPosts(me: string | null | undefined) {
   return usePostsWhere('id', useIdList(me, 'saved'), true);
+}
+/** Onglet « Republiés » d'un profil (le mien ou celui d'un autre membre) */
+export function useRepostedPosts(uid: string | null | undefined) {
+  return usePostsWhere('id', useIdList(uid, 'reposts'), true);
 }
 
 // ── Commentaires ──

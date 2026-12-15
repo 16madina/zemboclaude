@@ -30,7 +30,7 @@ import {
 } from './LiveKit';
 import { useSession } from '../lib/session';
 import { MicroReal } from './MicroOuvertReal';
-import { LiveShareSheet } from '../live/LiveShareSheet';
+import { ZemboShareSheet } from '../share/ZemboShareSheet';
 import { GameThrowLayer, ThrowPicker, useGameThrows } from '../games/GameThrows';
 import { throwImage } from '../table/ThrowFx';
 import { auth } from '../lib/firebase';
@@ -430,14 +430,10 @@ export function MicroLive({ onClose, quiet, host }: { onClose: () => void; quiet
       <GameThrowLayer events={throws.events} tileOf={(id) => (id === 'host' ? hostTile.current : tiles.current.get(id))} />
       <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(id, kind) => throws.throwAt(id, kind)} />
       <ThrowPicker open={throwPick} onClose={() => setThrowPick(false)} targets={throwTargets} onThrow={(id, kind) => throws.throwAt(id, kind)} gold={colors.gold} />
-      <LiveShareSheet
+      <ZemboShareSheet
         open={shareOpen}
         onClose={() => setShareOpen(false)}
-        room={null}
-        hostUid={auth.currentUser?.uid ?? ''}
-        hostPseudo={hostLabel}
-        title="Micro Ouvert"
-        gold={colors.gold}
+        target={{ kind: 'live', room: null, hostUid: auth.currentUser?.uid ?? '', hostPseudo: hostLabel, title: 'Micro Ouvert' }}
       />
       <Toast text={toast.text} top={T + 96} />
 

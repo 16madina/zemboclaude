@@ -49,6 +49,9 @@ export type PostDoc = {
   comments: number;
   shares: number;
   saves: number;
+  /** vues et republications : tenues par le serveur (absentes = 0) */
+  views?: number;
+  reposts?: number;
   edit?: PostEdit;
   soundId?: string;
   sound?: SoundRef;
@@ -77,6 +80,8 @@ export function toPost(id: string, d: DocumentData): Post {
     comments: p.comments ?? 0,
     saves: p.saves ?? 0,
     shares: p.shares ?? 0,
+    views: p.views ?? 0,
+    reposts: p.reposts ?? 0,
     edit: p.edit ?? undefined,
   };
 }

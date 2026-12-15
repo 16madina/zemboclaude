@@ -83,7 +83,7 @@ function Swiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number; 
     );
   }, [cur, me, onClose]);
 
-  // Partager, signaler, bloquer : la flèche « Partager » de la barre du bas de chaque live (LiveShareSheet).
+  // Partager, signaler, bloquer : la flèche « Partager » de la barre du bas de chaque live (ZemboShareSheet).
 
   // ── glisser de gauche à droite : le live suit le doigt, puis on ressort dans le fil ──
   const x = useRef(new Animated.Value(0)).current;

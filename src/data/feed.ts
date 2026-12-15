@@ -38,6 +38,10 @@ export type Post = {
   viewers?: number; // pour les LIVE
   liveTitle?: string;
   views?: number; // vues (grilles du profil)
+  /** republications (tenu par le serveur) */
+  reposts?: number;
+  /** fil « Suivis » : republiée par ce membre que je suis (son identifiant) */
+  repostBy?: string;
   pinned?: boolean;
   /** vrai live en cours d'un membre (carte LIVE de l'accueil) */
   onAir?: OnAirLive;

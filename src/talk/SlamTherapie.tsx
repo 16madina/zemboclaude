@@ -28,7 +28,7 @@ import type { TalkConfig } from '../live/onair';
 import { melodyFile } from './melodies';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { MAGENTA, QueueDrawer, RequestSheet, SlamActionSheet, tap, type SlamRequest, type SlamSheetKind } from './SlamSheets';
-import { LiveShareSheet } from '../live/LiveShareSheet';
+import { ZemboShareSheet } from '../share/ZemboShareSheet';
 import { EmojiSheet, dropLast } from '../live/EmojiSheet';
 import { GameThrowLayer, useGameThrows } from '../games/GameThrows';
 import { throwImage } from '../table/ThrowFx';
@@ -554,14 +554,10 @@ export function SlamLive({ onClose, quiet, muted, host }: { onClose: () => void;
       {giftFly && <GiftFly key={giftFly + seq.current} emoji={giftFly} />}
       <GameThrowLayer events={throws.events} tileOf={(uid) => (uid === 'perf' ? bigTile.current : uid === 'host' ? pipTile.current : null)} />
       <ThrowSheet target={throwTo} onClose={() => setThrowTo(null)} onThrow={(uid, kind) => throws.throwAt(uid, kind)} />
-      <LiveShareSheet
+      <ZemboShareSheet
         open={shareOpen}
         onClose={() => setShareOpen(false)}
-        room={null}
-        hostUid={auth.currentUser?.uid ?? ''}
-        hostPseudo={host?.name ?? 'Deena'}
-        title="Mic d’Or Thérapie"
-        gold={colors.gold}
+        target={{ kind: 'live', room: null, hostUid: auth.currentUser?.uid ?? '', hostPseudo: host?.name ?? 'Deena', title: 'Mic d’Or Thérapie' }}
       />
       <EmojiSheet
         open={emojiOpen}

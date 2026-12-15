@@ -407,6 +407,106 @@ exports.commentRemoved = onDocumentDeleted(on('posts/{postId}/comments/{cid}'), 
 exports.saveAdded = onDocumentCreated(on('users/{uid}/saved/{postId}'), (e) => bumpPost(e.params.postId, 'saves', 1));
 exports.saveRemoved = onDocumentDeleted(on('users/{uid}/saved/{postId}'), (e) => bumpPost(e.params.postId, 'saves', -1));
 
+// ── Republier (comme « Repost » sur TikTok) ──
+// L'app écrit ensemble posts/{postId}/reposts/{uid} et users/{uid}/reposts/{postId} (onglet « Republiés » du profil).
+// Le serveur tient le compteur posts/{postId}.reposts, garde une ligne reposts/{uid}_{postId} (lue par tous,
+// écrite seulement ici) et prévient l'auteur, une fois par jour au plus.
+exports.repostAdded = onDocumentCreated(on('posts/{postId}/reposts/{uid}'), async (e) => {
+  const { postId, uid } = e.params;
+  const db = getFirestore();
+  const post = await db.doc(`posts/${postId}`).get();
+  if (!post.exists) return;
+  const owner = post.data().uid || '';
+  await bumpPost(postId, 'reposts', 1);
+  const line = db.doc(`reposts/${uid}_${postId}`);
+  await line.set({ by: uid, postId, postUid: owner, createdAt: FieldValue.serverTimestamp() });
+  // republier puis annuler très vite : la ligne ne doit pas rester
+  if (!(await e.data.ref.get()).exists) await line.delete().catch(() => {});
+  // republier / annuler en boucle n'envoie qu'une notification par jour
+  if (owner && owner !== uid && (await withinRate(`${uid}_repost_${postId}`, 1, 86_400))) {
+    const who = await pseudoOf(uid);
+    await notify([owner], { title: 'Zembo', body: `@${who} a republié ta vidéo 🔁`, data: { kind: 'repost', postId, from: uid } });
+  }
+});
+exports.repostRemoved = onDocumentDeleted(on('posts/{postId}/reposts/{uid}'), async (e) => {
+  const { postId, uid } = e.params;
+  await bumpPost(postId, 'reposts', -1);
+  await getFirestore().doc(`reposts/${uid}_${postId}`).delete().catch(() => {});
+});
+
+// ── Partages et vues (comptés par le serveur, sans compte obligatoire) ──
+// Qui : le compte connecté, ou à défaut l'adresse internet (jamais gardée en clair : seulement son empreinte).
+const share = require('./share');
+const crypto = require('crypto');
+const viewerKey = (req) => req.auth?.uid || `ip_${crypto.createHash('sha256').update(String(req.rawRequest?.ip || '')).digest('hex').slice(0, 20)}`;
+
+/** Un partage (message privé, WhatsApp, lien copié…) : +1 sur posts/{id}.shares.
+ *  Anti-gonflement : une fois par heure pour la même publication et la même façon, 30 par heure au plus. */
+exports.postShared = onCall({ region: REGION }, async (req) => {
+  const postId = req.data?.postId;
+  const how = req.data?.how;
+  if (!share.validPostId(postId)) throw new HttpsError('invalid-argument', 'Publication invalide.');
+  if (!share.SHARE_HOWS.includes(how)) throw new HttpsError('invalid-argument', 'Façon de partager invalide.');
+  const db = getFirestore();
+  if (!(await db.doc(`posts/${postId}`).get()).exists) throw new HttpsError('not-found', 'Cette vidéo n’existe plus.');
+  const key = viewerKey(req);
+  if (!(await withinRate(`${key}_share_${postId}_${how}`, 1, 3600))) return { counted: false };
+  if (!(await withinRate(`${key}_share`, 30, 3600))) return { counted: false };
+  await bumpPost(postId, 'shares', 1);
+  return { counted: true };
+});
+
+/** Une vue : +1 sur posts/{id}.views, une seule fois par personne, par publication et par jour (UTC).
+ *  postViews/{postId}_{qui} = dernier jour compté (effacé de lui-même après 2 jours). 300 vues comptées par heure au plus. */
+exports.postViewed = onCall({ region: REGION }, async (req) => {
+  const postId = req.data?.postId;
+  if (!share.validPostId(postId)) throw new HttpsError('invalid-argument', 'Publication invalide.');
+  const db = getFirestore();
+  const key = viewerKey(req);
+  const day = share.dayKey();
+  const seenRef = db.doc(`postViews/${postId}_${key}`);
+  const postRef = db.doc(`posts/${postId}`);
+  // déjà comptée aujourd'hui : rien à faire (sans toucher au quota)
+  if ((await seenRef.get()).data()?.day === day) return { counted: false };
+  if (!(await withinRate(`${key}_view`, 300, 3600))) return { counted: false };
+  const counted = await db.runTransaction(async (tx) => {
+    const [seen, post] = await tx.getAll(seenRef, postRef);
+    if (!post.exists || seen.data()?.day === day) return false;
+    tx.set(seenRef, { day, expireAt: new Date(Date.now() + 2 * 86_400_000) });
+    tx.update(postRef, { views: FieldValue.increment(1) });
+    return true;
+  });
+  return { counted };
+});
+
+/** Page web d'un lien partagé : zembo-claude.web.app/v/{publication} et /live/{salle} (redirigés ici par Hosting).
+ *  Aperçu pour WhatsApp, Facebook, X… et boutons pour télécharger l'app. */
+const { onRequest } = require('firebase-functions/v2/https');
+exports.sharePage = onRequest({ region: REGION, maxInstances: 20, memory: '256MiB' }, async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
+  res.set('Content-Type', 'text/html; charset=utf-8');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  if (req.method !== 'GET' && req.method !== 'HEAD') return void res.status(405).send('');
+  const m = /^\/(v|live)\/([^/]+)\/?$/.exec(String(req.path || ''));
+  let page = share.unknownPage();
+  try {
+    const db = getFirestore();
+    if (m && m[1] === 'v' && share.validPostId(m[2])) {
+      const p = await db.doc(`posts/${m[2]}`).get();
+      page = share.postPage(m[2], p.exists ? p.data() : null);
+    } else if (m && m[1] === 'live' && share.validRoom(m[2])) {
+      const a = await db.doc(`onAir/${m[2]}`).get();
+      page = share.livePage(m[2], a.exists ? a.data() : null);
+    }
+  } catch (err) {
+    console.warn('sharePage', err.message);
+    res.set('Cache-Control', 'no-store');
+    return void res.status(503).send(share.renderPage({ title: 'Zembo', heading: 'Réessaie dans un instant', note: 'Zembo est momentanément indisponible.' }));
+  }
+  res.status(page.status).send(req.method === 'HEAD' ? '' : page.html);
+});
+
 /** Abonnement : users/{uid}/followers/{fid} = fid suit uid */
 async function bumpFollow(uid, fid, n) {
   await Promise.all([bumpProfile(uid, 'followers', n), bumpProfile(fid, 'following', n)]);
@@ -462,6 +562,16 @@ exports.postRemoved = onDocumentDeleted(on('posts/{postId}'), async (e) => {
   await bumpTags(data?.hashtags, -1);
   if (data?.uid && data.likes > 0) {
     await bumpProfile(data.uid, 'likes', -data.likes);
+  }
+  // ses republications : la ligne reposts/{uid}_{id} et l'onglet « Republiés » de chacun
+  const reposts = db.collection('reposts').where('postId', '==', e.params.postId).limit(400);
+  for (let page = await reposts.get(); page.size; page = await reposts.get()) {
+    const b = db.batch();
+    for (const d of page.docs) {
+      b.delete(d.ref);
+      if (d.data().by) b.delete(db.doc(`users/${d.data().by}/reposts/${e.params.postId}`));
+    }
+    await b.commit();
   }
 });
 
@@ -834,8 +944,7 @@ exports.supportAdded = onDocumentCreated(on('support/{sid}'), async (e) => {
 });
 
 /** Formulaire du site (Aide et contact, Supprimer mon compte) : arrive dans Administration → Aide */
-const { onRequest } = require('firebase-functions/v2/https');
-const crypto = require('crypto');
+// (onRequest et crypto sont chargés plus haut, avec les partages)
 exports.contactForm = onRequest({ region: REGION, cors: false, maxInstances: 5 }, async (req, res) => {
   if (req.method !== 'POST') return void res.status(405).json({ error: 'Méthode non autorisée.' });
   const b = req.body || {};
@@ -939,7 +1048,7 @@ exports.userRemoved = onDocumentDeleted(on('users/{uid}'), (e) => getFirestore()
 
 // ── Suppression de compte (exigée par l'App Store et Google Play) ──
 // Quand le compte Firebase est supprimé (depuis l'app), toutes ses données partent :
-// publications et leurs fichiers, commentaires, j'aime, abonnements dans les deux sens, blocages,
+// publications et leurs fichiers, commentaires, j'aime, republications, abonnements dans les deux sens, blocages,
 // pseudo, profil Zembo Meet, live en cours. Les signalements sont gardés pour la modération.
 const functionsV1 = require('firebase-functions/v1');
 const { getStorage } = require('firebase-admin/storage');
@@ -951,14 +1060,23 @@ async function wipeAccount(uid) {
   const user = (await me.get()).data() || {};
 
   // abonnements dans les deux sens (les compteurs suivent avec followRemoved)
-  const [followers, following, likes, blocked, blockedBy] = await Promise.all(
-    ['followers', 'following', 'likes', 'blocked', 'blockedBy'].map((c) => me.collection(c).get()),
+  const [followers, following, likes, blocked, blockedBy, reposts] = await Promise.all(
+    ['followers', 'following', 'likes', 'blocked', 'blockedBy', 'reposts'].map((c) => me.collection(c).get()),
   );
+  // ses republications (repostRemoved baisse les compteurs et efface les lignes reposts/…),
+  // y compris celles dont il ne reste que la ligne reposts/{uid}_{publication}
+  const repostLines = await db.collection('reposts').where('by', '==', uid).get().catch((err) => {
+    console.warn('reposts', err.message);
+    return { docs: [] };
+  });
+  const reposted = new Set([...reposts.docs.map((d) => d.id), ...repostLines.docs.map((d) => d.data().postId).filter(Boolean)]);
   await Promise.all([
     ...following.docs.map((d) => del(db.doc(`users/${d.id}/followers/${uid}`))),
     ...followers.docs.map((d) => del(db.doc(`users/${d.id}/following/${uid}`))),
     // ses j'aime sur les publications des autres
     ...likes.docs.map((d) => del(db.doc(`posts/${d.id}/likes/${uid}`))),
+    ...[...reposted].map((id) => del(db.doc(`posts/${id}/reposts/${uid}`))),
+    ...repostLines.docs.map((d) => del(d.ref)),
     // blocages : on retire les deux côtés
     ...blocked.docs.map((d) => del(db.doc(`users/${d.id}/blockedBy/${uid}`))),
     ...blockedBy.docs.map((d) => del(db.doc(`users/${d.id}/blocked/${uid}`))),
@@ -1759,6 +1877,8 @@ exports.inviteAdded = onDocumentCreated(on('invites/{id}'), async (e) => {
 // chats/{a_b}/messages/{id} : écrit par l'expéditeur (les règles vérifient qu'il a le droit d'écrire).
 // Ici : filtre d'insultes, anti-spam, la liste des conversations des deux personnes (users/{uid}/chats/{a_b}),
 // et la notification au destinataire.
+// Un message peut porter une carte de partage (champ share : vidéo ou live, vérifiée par les règles) :
+// le filtre et l'aperçu de la conversation ne regardent que le texte (« 🎬 Une vidéo de @x » ou le mot ajouté).
 exports.chatMessageAdded = onDocumentCreated(on('chats/{cid}/messages/{mid}'), async (e) => {
   const m = e.data?.data() || {};
   const members = String(e.params.cid).split('_');

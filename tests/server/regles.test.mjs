@@ -297,3 +297,78 @@ test('demander à participer : pendant le live seulement, une seule fois, et seu
   await db.doc(`lives/${ROOM}/bans/${VIEW}`).set({});
   assert.equal(await code(ask(VIEW)), NO);
 });
+
+// ── Partage : republier, carte dans les messages privés, « Pas intéressé » ──
+const POST = 'postHHHH1234567890';
+const makePost = (uid = HOST) => db.doc(`posts/${POST}`).set({ uid, kind: 'video', caption: 'c', pseudo: uid.toLowerCase().slice(0, 12), likes: 0, comments: 0, shares: 0, saves: 0 });
+const repost = (uid, id = POST) => {
+  const p = phone(uid);
+  const b = writeBatch(p);
+  b.set(doc(p, 'posts', id, 'reposts', uid), { createdAt: serverTimestamp() });
+  b.set(doc(p, 'users', uid, 'reposts', id), { createdAt: serverTimestamp() });
+  return b.commit();
+};
+
+test('republier : pas sa propre vidéo, pas en cas de blocage ; lisible par les membres ; annuler', async () => {
+  assert.equal(await code(repost(VIEW)), NO, 'publication absente');
+  await makePost();
+  assert.equal(await code(repost(HOST)), NO, 'sa propre vidéo');
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'posts', POST, 'reposts', HOST), { createdAt: serverTimestamp() })), NO, 'au nom de quelqu’un d’autre');
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'users', VIEW, 'reposts', POST), { createdAt: serverTimestamp(), n: 1 })), NO, 'autre champ');
+  assert.equal(await code(repost(VIEW)), 'ok');
+  assert.equal(await code(getDoc(doc(phone(HOST), 'users', VIEW, 'reposts', POST))), 'ok');
+  assert.equal(await code(getDoc(doc(phone(null), 'users', VIEW, 'reposts', POST))), NO);
+  assert.equal(await code(getDoc(doc(phone(null), 'posts', POST, 'reposts', VIEW))), 'ok');
+  // la ligne du serveur : lue par les membres, écrite par personne
+  await db.doc(`reposts/${VIEW}_${POST}`).set({ by: VIEW, postId: POST, postUid: HOST });
+  assert.equal(await code(getDoc(doc(phone(HOST), 'reposts', `${VIEW}_${POST}`))), 'ok');
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'reposts', `${VIEW}_x`), { by: VIEW })), NO);
+  assert.equal(await code(deleteDoc(doc(phone(VIEW), 'reposts', `${VIEW}_${POST}`))), NO);
+  // annuler : les deux lignes
+  const p = phone(VIEW);
+  const b = writeBatch(p);
+  b.delete(doc(p, 'posts', POST, 'reposts', VIEW));
+  b.delete(doc(p, 'users', VIEW, 'reposts', POST));
+  assert.equal(await code(b.commit()), 'ok');
+  // blocage dans un sens ou dans l'autre
+  await db.doc(`users/${HOST}/blocked/${VIEW}`).set({ pseudo: 'v' });
+  assert.equal(await code(repost(VIEW)), NO);
+  await db.doc(`users/${HOST}/blocked/${VIEW}`).delete();
+  await db.doc(`users/${VIEW}/blocked/${HOST}`).set({ pseudo: 'h' });
+  assert.equal(await code(repost(VIEW)), NO);
+  // vues comptées : fermées aux téléphones
+  assert.equal(await code(getDoc(doc(phone(VIEW), 'postViews', `${POST}_${VIEW}`))), NO);
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'postViews', `${POST}_${VIEW}`), { day: '2026-12-14' })), NO);
+});
+
+test('message privé : carte de partage d’une vidéo ou d’un live, bien formée', async () => {
+  const pair = [HOST, VIEW].sort().join('_');
+  await db.doc(`users/${HOST}`).set({ prefs: { dm: 'everyone' } }, { merge: true });
+  const send = (share, text = '🎬 Une vidéo de @hote') => addDoc(collection(phone(VIEW), 'chats', pair, 'messages'), { from: VIEW, text, createdAt: serverTimestamp(), ...(share === undefined ? {} : { share }) });
+  assert.equal(await code(send(undefined)), 'ok', 'message simple');
+  assert.equal(await code(send({ type: 'post', id: POST, title: 'Ma vidéo', thumb: 'https://firebasestorage.googleapis.com/t.jpg', by: 'hote' })), 'ok');
+  assert.equal(await code(send({ type: 'live', id: ROOM })), 'ok');
+  assert.equal(await code(send({ type: 'post', id: POST, thumb: null })), 'ok');
+  assert.equal(await code(send({ type: 'post', id: POST }, '')), NO, 'texte obligatoire');
+  assert.equal(await code(send({ type: 'game', id: POST })), NO);
+  assert.equal(await code(send({ type: 'post' })), NO);
+  assert.equal(await code(send({ type: 'post', id: '' })), NO);
+  assert.equal(await code(send({ type: 'post', id: 'x'.repeat(129) })), NO);
+  assert.equal(await code(send({ type: 'post', id: POST, thumb: 'http://x.fr/a.jpg' })), NO);
+  assert.equal(await code(send({ type: 'post', id: POST, thumb: 'javascript:alert(1)' })), NO);
+  assert.equal(await code(send({ type: 'post', id: POST, title: 'x'.repeat(121) })), NO);
+  assert.equal(await code(send({ type: 'post', id: POST, by: 'x'.repeat(41) })), NO);
+  assert.equal(await code(send({ type: 'post', id: POST, url: 'https://x.fr' })), NO);
+  assert.equal(await code(send('post')), NO);
+});
+
+test('pas intéressé : privé, seulement la date', async () => {
+  await makePost();
+  const ref = (as, uid = VIEW) => doc(phone(as), 'users', uid, 'notInterested', POST);
+  assert.equal(await code(setDoc(ref(VIEW), { createdAt: serverTimestamp() })), 'ok');
+  assert.equal(await code(setDoc(ref(HOST), { createdAt: serverTimestamp() })), NO);
+  assert.equal(await code(getDoc(ref(VIEW))), 'ok');
+  assert.equal(await code(getDoc(ref(HOST))), NO);
+  assert.equal(await code(setDoc(doc(phone(VIEW), 'users', VIEW, 'notInterested', 'autrePost123'), { createdAt: serverTimestamp(), why: 'x' })), NO);
+  assert.equal(await code(deleteDoc(ref(VIEW))), 'ok');
+});

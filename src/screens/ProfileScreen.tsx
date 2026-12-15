@@ -21,16 +21,18 @@ import { SettingsDrawer } from '../settings/SettingsDrawer';
 import { useSession } from '../lib/session';
 import { useDeleteAccount } from '../components/DeleteAccount';
 import { deletePost, useUserPosts } from '../post/posts';
-import { useMyLikedPosts, useMySavedPosts, useStats } from '../post/social';
+import { useMyLikedPosts, useMySavedPosts, useRepostedPosts, useStats } from '../post/social';
 
-type Tab = 'posts' | 'saved' | 'liked';
+type Tab = 'posts' | 'reposts' | 'saved' | 'liked';
 const TABS: { key: Tab; icon: keyof typeof Ionicons.glyphMap; on: keyof typeof Ionicons.glyphMap }[] = [
   { key: 'posts', icon: 'grid-outline', on: 'grid' },
+  { key: 'reposts', icon: 'repeat-outline', on: 'repeat' },
   { key: 'saved', icon: 'bookmark-outline', on: 'bookmark' },
   { key: 'liked', icon: 'heart-outline', on: 'heart' },
 ];
 const EMPTY: Record<Tab, { icon: keyof typeof Ionicons.glyphMap; title: string; sub: string }> = {
   posts: { icon: 'videocam-outline', title: 'Publie ta première vidéo', sub: 'Tes vidéos et tes photos apparaîtront ici et sur l’accueil.' },
+  reposts: { icon: 'repeat-outline', title: 'Aucune republication', sub: 'Les vidéos que tu republies apparaîtront ici et dans le fil « Suivis » de tes abonnés.' },
   saved: { icon: 'bookmark-outline', title: 'Rien d’enregistré', sub: 'Touche le signet sur une publication pour la retrouver ici.' },
   liked: { icon: 'heart-outline', title: 'Aucun j’aime', sub: 'Les publications que tu aimes apparaîtront ici.' },
 };
@@ -104,8 +106,9 @@ function ProfileView({
   const mine = useUserPosts(uid);
   const liked = useMyLikedPosts(uid);
   const saved = useMySavedPosts(uid);
+  const reposts = useRepostedPosts(uid);
   const stats = useStats(uid);
-  const real: Record<Tab, Post[]> = { posts: mine, saved, liked };
+  const real: Record<Tab, Post[]> = { posts: mine, reposts, saved, liked };
   const list = uid ? real[tab] : [];
   const cell = (width - 2) / 3;
   const askDelete = (p: Post) =>
@@ -246,8 +249,8 @@ function ProfileView({
                   </LinearGradient>
                 )}
                 <View style={styles.cellViews}>
-                  <Ionicons name={p.uid ? 'heart' : p.kind === 'photo' ? 'image-outline' : 'play-outline'} size={13} color={colors.white} />
-                  <Text style={styles.cellViewsText}>{formatCount(p.uid ? p.likes : (p.views ?? p.likes * 9))}</Text>
+                  <Ionicons name={p.kind === 'photo' && !p.uid ? 'image-outline' : 'play-outline'} size={13} color={colors.white} />
+                  <Text style={styles.cellViewsText}>{formatCount(p.uid ? (p.views ?? 0) : (p.views ?? p.likes * 9))}</Text>
                 </View>
               </Pressable>
             ))}

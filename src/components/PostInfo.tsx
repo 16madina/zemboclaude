@@ -7,9 +7,23 @@ import { formatCount } from '../utils/format';
 import type { Post } from '../data/feed';
 import { useOpenHashtag } from '../post/hashtags';
 import { usePostActions } from '../post/sounds';
+import { usePublicProfile } from '../lib/profiles';
 
 // Bloc en bas à gauche : pseudo, légende, son
-export function PostInfo({ post, active, onOpenLive, onProfile }: { post: Post; active: boolean; onOpenLive?: () => void; onProfile?: () => void }) {
+export function PostInfo({
+  post,
+  active,
+  onOpenLive,
+  onProfile,
+  repostBy,
+}: {
+  post: Post;
+  active: boolean;
+  onOpenLive?: () => void;
+  onProfile?: () => void;
+  /** republiée par ce membre (identifiant) : « 🔁 @x a republié » au-dessus du nom */
+  repostBy?: string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const isLive = post.kind === 'live';
   const openTag = useOpenHashtag();
@@ -27,6 +41,8 @@ export function PostInfo({ post, active, onOpenLive, onProfile }: { post: Post; 
           </Text>
         </View>
       )}
+
+      {!!repostBy && !isLive && <RepostedBy uid={repostBy} />}
 
       {/* toucher le nom ouvre le profil de l'auteur */}
       <Pressable onPress={onProfile} disabled={!onProfile} hitSlop={6} style={styles.nameRow}>
@@ -60,6 +76,20 @@ export function PostInfo({ post, active, onOpenLive, onProfile }: { post: Post; 
           <Marquee text={post.sound} running={active} />
         </Pressable>
       )}
+    </View>
+  );
+}
+
+// Petite étiquette « 🔁 @x a republié » (fil « Suivis »)
+function RepostedBy({ uid }: { uid: string }) {
+  const p = usePublicProfile(uid);
+  const who = p?.pseudo || p?.name;
+  if (!who) return null;
+  return (
+    <View style={styles.repost}>
+      <Text style={styles.repostText} numberOfLines={1}>
+        🔁 @{who} a republié
+      </Text>
     </View>
   );
 }
@@ -98,6 +128,8 @@ function Marquee({ text, running }: { text: string; running: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  repost: { alignSelf: 'flex-start', marginBottom: 6, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.35)' },
+  repostText: { color: colors.white, fontSize: 12.5, fontWeight: '700', ...textShadow },
   handleInline: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
   wrap: { position: 'absolute', left: 12, right: 76, bottom: 18 },
   liveRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },

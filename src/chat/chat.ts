@@ -14,7 +14,35 @@ export const openChatWith: { uid: string | null } = { uid: null };
 export const chatIdOf = (a: string, b: string) => (a < b ? `${a}_${b}` : `${b}_${a}`);
 
 export type ChatRow = { id: string; with: string; last: string; lastFrom: string; at: number; unread: number };
-export type ChatMsg = { id: string; from: string; text: string; at: number; pending?: boolean };
+export type ChatMsg = { id: string; from: string; text: string; at: number; pending?: boolean; share?: ShareCard };
+
+/** Carte d'une vidéo ou d'un live envoyée dans un message (titre, miniature, pseudo de l'auteur ou de l'hôte) */
+export type ShareCard = { type: 'post' | 'live'; id: string; title?: string; thumb?: string; by?: string };
+
+/** La carte telle qu'elle est rangée (champs vides retirés, miniature en https seulement) */
+function cleanCard(c: ShareCard): ShareCard {
+  const out: ShareCard = { type: c.type, id: c.id.slice(0, 200) };
+  const title = c.title?.trim().slice(0, 120);
+  if (title) out.title = title;
+  if (c.thumb?.startsWith('https://')) out.thumb = c.thumb;
+  const by = c.by?.trim().slice(0, 40);
+  if (by) out.by = by;
+  return out;
+}
+
+/** Carte lue dans un message (absente si elle est mal formée) */
+function readCard(x: unknown): ShareCard | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const c = x as Record<string, unknown>;
+  if ((c.type !== 'post' && c.type !== 'live') || typeof c.id !== 'string' || !c.id) return undefined;
+  return {
+    type: c.type,
+    id: c.id,
+    title: typeof c.title === 'string' ? c.title : undefined,
+    thumb: typeof c.thumb === 'string' && c.thumb.startsWith('https://') ? c.thumb : undefined,
+    by: typeof c.by === 'string' ? c.by : undefined,
+  };
+}
 
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : Date.now());
 
@@ -62,7 +90,8 @@ export function useChatMessages(cid: string | null) {
           s.docs
             .map((d) => {
               const x = d.data();
-              return { id: d.id, from: String(x.from ?? ''), text: String(x.text ?? ''), at: ms(x.createdAt), pending: d.metadata.hasPendingWrites };
+              const share = readCard(x.share);
+              return { id: d.id, from: String(x.from ?? ''), text: String(x.text ?? ''), at: ms(x.createdAt), pending: d.metadata.hasPendingWrites, ...(share ? { share } : {}) };
             })
             .reverse(),
         ),
@@ -72,9 +101,14 @@ export function useChatMessages(cid: string | null) {
   return msgs;
 }
 
-/** Envoie un message ; refusé (réglage de la personne, blocage) : l'erreur remonte */
-export function sendChatMessage(cid: string, me: string, text: string) {
-  return addDoc(collection(db, 'chats', cid, 'messages'), { from: me, text: text.trim().slice(0, 1000), createdAt: serverTimestamp() });
+/** Envoie un message (avec, si besoin, la carte d'une vidéo ou d'un live) ; refusé (réglage de la personne, blocage) : l'erreur remonte */
+export function sendChatMessage(cid: string, me: string, text: string, share?: ShareCard) {
+  return addDoc(collection(db, 'chats', cid, 'messages'), {
+    from: me,
+    text: text.trim().slice(0, 1000),
+    ...(share ? { share: cleanCard(share) } : {}),
+    createdAt: serverTimestamp(),
+  });
 }
 
 /** J'ai lu la conversation : mon compteur repasse à zéro */

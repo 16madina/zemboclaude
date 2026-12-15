@@ -12,6 +12,13 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(['createdAt']) && request.resource.data.createdAt == request.time;
     }
     function postExists(id) { return exists(/databases/$(database)/documents/posts/$(id)); }
+    // republier une publication : elle existe, ce n'est pas la mienne, et pas de blocage avec son auteur
+    function repostOk(id) {
+      let post = get(/databases/$(database)/documents/posts/$(id));
+      return post != null && post.data.uid != request.auth.uid
+        && !blockedBy(post.data.uid)
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(post.data.uid));
+    }
     // owner a bloqué la personne qui fait la demande
     function blockedBy(owner) { return exists(/databases/$(database)/documents/users/$(owner)/blocked/$(request.auth.uid)); }
     // l'hôte d'un live : sa salle s'appelle « format-identifiant »
@@ -121,6 +128,17 @@ service cloud.firestore {
         allow create: if isMe(uid) && stampOnly();
       }
       match /saved/{pid} {
+        allow read, delete: if isMe(uid);
+        allow create: if isMe(uid) && stampOnly() && postExists(pid);
+      }
+      // mes republications (posées avec posts/{pid}/reposts/{uid}) : visibles par les membres (onglet « Republiés »)
+      match /reposts/{pid} {
+        allow read: if signedIn();
+        allow create: if isMe(uid) && stampOnly() && repostOk(pid);
+        allow delete: if isMe(uid);
+      }
+      // « Pas intéressé » : publications que je ne veux plus voir (privé)
+      match /notInterested/{pid} {
         allow read, delete: if isMe(uid);
         allow create: if isMe(uid) && stampOnly() && postExists(pid);
       }
@@ -311,12 +329,24 @@ service cloud.firestore {
           || (pref == 'friends' && exists(/databases/$(database)/documents/users/$(other)/following/$(request.auth.uid)))
           || (wrote != null && wrote.data.get('iWrote', false) == true);
       }
+      // carte de partage d'une vidéo ou d'un live : { type, id, title?, thumb? (https), by? }
+      function shareOk(s) {
+        return s is map
+          && s.keys().hasAll(['type', 'id'])
+          && s.keys().hasOnly(['type', 'id', 'title', 'thumb', 'by'])
+          && s.type in ['post', 'live']
+          && s.id is string && s.id.size() >= 1 && s.id.size() <= 128
+          && (s.get('title', null) == null || (s.title is string && s.title.size() <= 120))
+          && (s.get('thumb', null) == null || (s.thumb is string && s.thumb.size() <= 600 && s.thumb.matches('https://.+')))
+          && (s.get('by', null) == null || (s.by is string && s.by.size() <= 40));
+      }
       match /messages/{mid} {
         allow read: if inChat();
         allow create: if inChat() && inOrder()
-          && request.resource.data.keys().hasOnly(['from', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['from', 'text', 'createdAt', 'share'])
           && request.resource.data.from == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+          && (!('share' in request.resource.data) || shareOk(request.resource.data.share))
           && request.resource.data.createdAt == request.time
           && !blockedBy(otherOf()) && !iBlocked(otherOf())
           && dmOpen(otherOf());
@@ -705,6 +735,12 @@ service cloud.firestore {
         allow create: if isMe(uid) && stampOnly() && postExists(id);
         allow delete: if isMe(uid);
       }
+      // posts/{id}/reposts/{uid} : uid republie la publication (compteur posts/{id}.reposts tenu par le serveur)
+      match /reposts/{uid} {
+        allow read: if true;
+        allow create: if isMe(uid) && stampOnly() && repostOk(id);
+        allow delete: if isMe(uid);
+      }
       // commentaires : chacun écrit les siens ; l'auteur du commentaire ou de la publication peut le supprimer
       match /comments/{cid} {
         allow read: if true;
@@ -770,6 +806,16 @@ service cloud.firestore {
     match /config/karaoke {
       allow read: if signedIn();
       allow write: if false;
+    }
+
+    // Republications : une ligne par (membre, publication), écrite seulement par le serveur
+    match /reposts/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+    // Vues déjà comptées aujourd'hui (fonction postViewed) : personne ne les lit ni ne les écrit
+    match /postViews/{id} {
+      allow read, write: if false;
     }
 
     // Tout le reste est fermé par défaut

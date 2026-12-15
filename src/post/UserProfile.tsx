@@ -11,7 +11,7 @@ import { thumbOf } from '../data/feed';
 import { useSession } from '../lib/session';
 import { VideoViewer } from '../components/VideoViewer';
 import { useUserPosts } from './posts';
-import { setFollow, useFollows, useStats } from './social';
+import { setFollow, useFollows, useRepostedPosts, useStats } from './social';
 import { showMenu, useHidden, useSafety } from '../lib/safety';
 import { FORMAT_LABEL, labelOf, useOnAirLives } from '../live/onair';
 import { Avatar, usePublicProfile } from '../lib/profiles';
@@ -55,7 +55,11 @@ function Body({ target, onClose, overLive }: { target: ProfileTarget; onClose: (
   const { width } = useWindowDimensions();
   const { user, guest, requireAuth } = useSession();
   const me = user?.uid ?? null;
-  const posts = useUserPosts(target.uid);
+  const own = useUserPosts(target.uid);
+  // onglets : ses publications, et celles qu'il a republiées
+  const reposted = useRepostedPosts(target.uid);
+  const [tab, setTab] = useState<'posts' | 'reposts'>('posts');
+  const posts = tab === 'posts' ? own : reposted;
   const stats = useStats(target.uid);
   const follows = useFollows(me, target.uid);
   // amis = on s'est ajoutés tous les deux
@@ -214,22 +218,33 @@ function Body({ target, onClose, overLive }: { target: ProfileTarget; onClose: (
         </View>
 
         <View style={styles.gridHead}>
-          <Ionicons name="grid" size={20} color={colors.text} />
-          <Text style={styles.gridHeadText}>
-            {posts.length} publication{posts.length > 1 ? 's' : ''}
-          </Text>
+          {(
+            [
+              ['posts', 'grid', `${own.length} publication${own.length > 1 ? 's' : ''}`],
+              ['reposts', 'repeat', 'Republiés'],
+            ] as const
+          ).map(([k, icon, label]) => {
+            const on = tab === k;
+            return (
+              <Pressable key={k} onPress={() => setTab(k)} style={styles.gridTab} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+                <Ionicons name={on ? icon : `${icon}-outline`} size={19} color={on ? colors.text : colors.textFaint} />
+                <Text style={[styles.gridHeadText, !on && { color: colors.textFaint }]}>{label}</Text>
+                {on && <View style={styles.gridTabLine} />}
+              </Pressable>
+            );
+          })}
         </View>
 
         {off ? null : posts.length === 0 ? (
-          <Text style={styles.empty}>Pas encore de publication.</Text>
+          <Text style={styles.empty}>{tab === 'posts' ? 'Pas encore de publication.' : 'Aucune republication pour l’instant.'}</Text>
         ) : (
           <View style={styles.grid}>
             {posts.map((p, i) => (
-              <Pressable key={p.id} onPress={() => setViewer(i)} style={{ width: cell, height: cell * 1.33 }}>
+              <Pressable key={`${tab}-${p.id}`} onPress={() => setViewer(i)} style={{ width: cell, height: cell * 1.33 }}>
                 <Image source={thumbOf(p)} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
                 <View style={styles.cellViews}>
-                  <Ionicons name="heart" size={12} color={colors.white} />
-                  <Text style={styles.cellViewsText}>{formatCount(p.likes)}</Text>
+                  <Ionicons name="play-outline" size={12} color={colors.white} />
+                  <Text style={styles.cellViewsText}>{formatCount(p.views ?? 0)}</Text>
                 </View>
               </Pressable>
             ))}
@@ -303,12 +318,12 @@ const styles = StyleSheet.create({
   followBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 10 },
   followingBtn: { backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
   followText: { color: colors.bg, fontSize: 15.5, fontWeight: '900' },
+  gridTab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12 },
+  gridTabLine: { position: 'absolute', bottom: 0, width: 40, height: 2, borderRadius: 1, backgroundColor: colors.text },
   gridHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,

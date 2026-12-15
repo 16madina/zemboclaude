@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,7 +6,7 @@ import { colors, textShadow } from '../theme';
 import type { Post } from '../data/feed';
 import { VideoPost } from './VideoPost';
 import { CommentsSheet } from './CommentsSheet';
-import { ShareSheet } from './ShareSheet';
+import { ZemboShareSheet } from '../share/ZemboShareSheet';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { PostActionsHost } from '../post/PostActionsHost';
 import { useSession } from '../lib/session';
@@ -32,6 +32,7 @@ function Viewer({ posts, start, onClose }: { posts: Post[]; start: number; onClo
   };
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
   const openShare = useCallback((p: Post) => setShareFor(p), []);
+  const shareTarget = useMemo(() => (shareFor ? { kind: 'post' as const, post: shareFor } : null), [shareFor]);
   const noop = useCallback(() => {}, []);
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [tagOf, setTagOf] = useState(false);
@@ -73,7 +74,7 @@ function Viewer({ posts, start, onClose }: { posts: Post[]; start: number; onClo
         <Ionicons name="chevron-back" size={30} color={colors.white} style={textShadow} />
       </Pressable>
       <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
-      <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
+      <ZemboShareSheet open={!!shareFor} target={shareTarget} onClose={() => setShareFor(null)} />
       <UserProfile target={profileOf} onClose={() => setProfileOf(null)} />
     </View>
     </PostActionsHost>

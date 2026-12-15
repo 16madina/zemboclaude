@@ -5,9 +5,9 @@ import type { Post } from '../data/feed';
 import { HomeFeed } from '../components/HomeFeed';
 import { TABS, TopTabs, placeOf, type FeedTab } from '../components/TopTabs';
 import { CommentsSheet } from '../components/CommentsSheet';
-import { ShareSheet } from '../components/ShareSheet';
+import { ZemboShareSheet } from '../share/ZemboShareSheet';
 import { useFeedPosts } from '../post/posts';
-import { useFollowingFeed } from '../post/social';
+import { useFollowingFeed, useNotInterestedIds } from '../post/social';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { useSession } from '../lib/session';
 import { PostActionsHost } from '../post/PostActionsHost';
@@ -89,8 +89,15 @@ export function HomeScreen({
   const [shareFor, setShareFor] = useState<Post | null>(null);
   const [noLive, setNoLive] = useState(false);
 
-  const real = useFeedPosts();
   const { user, requireAuth } = useSession();
+  // « Pas intéressé(e) » : ces publications ne reviennent plus dans mes fils
+  const notFor = useNotInterestedIds(user?.uid);
+  const all = useFeedPosts();
+  const real = useMemo(() => {
+    if (!notFor.length) return all;
+    const off = new Set(notFor);
+    return all.filter((p) => !off.has(p.id));
+  }, [all, notFor]);
   // les vrais lives en cours des autres membres
   const onAir = useOnAirLives();
   const others = useMemo(() => onAir.filter((l) => l.uid !== user?.uid), [onAir, user?.uid]);
@@ -129,7 +136,12 @@ export function HomeScreen({
     opened.current = openRoom.n;
     openRealLive(l);
   }, [openRoom, swipeList, openRealLive]);
-  const followed = useFollowingFeed(user?.uid);
+  const followedAll = useFollowingFeed(user?.uid);
+  const followed = useMemo(() => {
+    if (!notFor.length) return followedAll;
+    const off = new Set(notFor);
+    return followedAll.filter((p) => !off.has(p.id));
+  }, [followedAll, notFor]);
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [tagOf, setTagOf] = useState(false);
   const openProfile = useCallback((p: Post) => p.uid && setProfileOf({ uid: p.uid, pseudo: p.user.handle, name: p.user.name }), []);
@@ -180,6 +192,7 @@ export function HomeScreen({
 
   const openComments = useCallback((p: Post) => setCommentsFor(p), []);
   const openShare = useCallback((p: Post) => setShareFor(p), []);
+  const shareTarget = useMemo(() => (shareFor ? { kind: 'post' as const, post: shareFor } : null), [shareFor]);
   const openCard = useCallback((l: OnAirLive) => openRealLive(l, tab), [openRealLive, tab]);
   const openLive = useCallback((p: Post) => p.onAir && openRealLive(p.onAir), [openRealLive]);
   // bouton LIVE en haut : le premier live en cours, sinon un petit message
@@ -239,7 +252,7 @@ export function HomeScreen({
         )}
 
         <CommentsSheet post={commentsFor} onClose={() => setCommentsFor(null)} />
-        <ShareSheet post={shareFor} onClose={() => setShareFor(null)} />
+        <ZemboShareSheet open={!!shareFor} target={shareTarget} onClose={() => setShareFor(null)} />
         <LiveSwiper
           lives={livesOf(within)}
           start={swipeAt}

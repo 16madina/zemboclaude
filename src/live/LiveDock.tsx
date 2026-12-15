@@ -13,7 +13,7 @@ import { GiftDrawer } from './GiftDrawer';
 import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import type { LiveOver } from './LiveReport';
-import { LiveShareSheet } from './LiveShareSheet';
+import { ZemboShareSheet, type ShareTarget } from '../share/ZemboShareSheet';
 import { AskPanel, useAskEnd, type AskUp } from './AskPanel';
 import { useModeration, type Extra, type Target } from './mod/Moderation';
 import { Glass, M, Row } from './mod/ui';
@@ -248,6 +248,15 @@ export function useLiveDock(o: DockOptions) {
   ];
   const shown = rows.filter((r): r is Extra => !!r);
 
+  // « Envoyer à » : le live (sa salle, son hôte, sa couverture) pour le panneau de partage
+  const hostUid = o.hostUid || (o.isHost ? me : '');
+  const cover = typeof air?.cover === 'string' ? air.cover : undefined;
+  const shareTitle = air?.title || o.title;
+  const shareTarget = useMemo<ShareTarget>(
+    () => ({ kind: 'live', room, hostUid, hostPseudo: o.hostName, title: shareTitle, thumb: cover }),
+    [room, hostUid, o.hostName, shareTitle, cover],
+  );
+
   /** à poser en dernier dans l'écran du live : les panneaux glissent par-dessus */
   const layer = (
     <>
@@ -263,16 +272,13 @@ export function useLiveDock(o: DockOptions) {
           o.onInvited?.(uid);
         }}
       />
-      <LiveShareSheet
+      <ZemboShareSheet
         open={sheet === 'share'}
         onClose={close}
-        room={room}
-        hostUid={o.hostUid || (o.isHost ? me : '')}
-        hostPseudo={o.hostName}
-        title={o.title}
-        gold={colors.gold}
+        target={shareTarget}
         onShared={() => reacts.add('shares')}
         onModerate={mod.can ? () => mod.openPanel() : undefined}
+        onInvite={openInvite}
       />
       <Sheet open={sheet === 'more'} onClose={close} title="Options du live" dark>
         <Scroll>

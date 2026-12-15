@@ -34,6 +34,20 @@
           "functionId": "contactForm",
           "region": "europe-west1"
         }
+      },
+      {
+        "source": "/v/**",
+        "function": {
+          "functionId": "sharePage",
+          "region": "europe-west1"
+        }
+      },
+      {
+        "source": "/live/**",
+        "function": {
+          "functionId": "sharePage",
+          "region": "europe-west1"
+        }
       }
     ]
   }
