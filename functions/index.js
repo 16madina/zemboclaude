@@ -21,12 +21,25 @@ const LIVEKIT_URL = 'wss://zembo-natif-xkioeu01.livekit.cloud';
 
 exports.livekitToken = onCall({ region: 'europe-west1', secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] }, async (req) => {
   const uid = req.auth?.uid;
-  if (!uid) throw new HttpsError('unauthenticated', 'Connecte-toi pour rejoindre le live.');
-
   const room = String(req.data?.room ?? '');
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) throw new HttpsError('invalid-argument', 'Nom de salle invalide.');
   const name = String(req.data?.name ?? '').slice(0, 40);
   const db = getFirestore();
+
+  // Visiteur sans compte (première ouverture de l'app) : il voit et entend l'aperçu d'un live public du fil,
+  // comme sur TikTok, mais il est invisible, ne compte pas, n'envoie rien. Pour entrer dans le live, il se connecte.
+  if (!uid) {
+    const parsed = parseRoom(room);
+    if (!parsed || room.startsWith('meet-')) throw new HttpsError('unauthenticated', 'Connecte-toi pour rejoindre le live.');
+    const ip = crypto.createHash('sha256').update(String(req.rawRequest?.ip || '')).digest('hex').slice(0, 20);
+    if (!(await withinRate(`ip_${ip}_livekit`, 60, 300))) throw new HttpsError('resource-exhausted', 'Trop de connexions. Réessaie dans quelques minutes.');
+    const air = await db.doc(`onAir/${room}`).get();
+    if (!air.exists) throw new HttpsError('failed-precondition', 'Ce live est terminé.');
+    if (air.data().audience === 'followers') throw new HttpsError('unauthenticated', 'Connecte-toi pour voir ce live.');
+    const guest = new AccessToken(LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value(), { identity: `visiteur-${crypto.randomUUID()}`, ttl: '10m' });
+    guest.addGrant({ room, roomJoin: true, canSubscribe: true, canPublish: false, canPublishData: false, hidden: true });
+    return { url: LIVEKIT_URL, token: await guest.toJwt(), onStage: false, host: false };
+  }
 
   // Zembo Meet : rencontre vidéo de 60 secondes (salle meet-{paire}), seulement pour les deux personnes
   // d'un Hello mutuel, sans blocage entre elles. Les deux envoient caméra et micro ; le code d'accès dure 5 minutes.

@@ -131,7 +131,8 @@ export function useLiveMedia(live: string | null, opts: { publish: boolean; mic:
   const signedIn = !!auth.currentUser;
 
   useEffect(() => {
-    if (!mediaAvailable || !rn || !lk || !room || !signedIn) return;
+    // sans compte : seulement regarder (aperçu d'un live dans le fil) ; le serveur donne alors un accès de visiteur invisible
+    if (!mediaAvailable || !rn || !lk || !room || (!signedIn && opts.publish)) return;
     const { Room: LKRoom, RoomEvent } = lk;
     const events = [
       RoomEvent.ParticipantConnected,
