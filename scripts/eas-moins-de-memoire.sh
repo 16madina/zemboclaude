@@ -1,6 +1,6 @@
 #!/bin/bash
 # Construction Android chez Expo (4 processeurs, 16 Go) : ninja compile 6 fichiers C++ à la fois et le système finit par
-# tuer le compilateur (« Killed », construction 7dbcaf14 du 2026-12-14). On le limite à 3 fichiers à la fois.
+# tuer le compilateur (« Killed », construction 7dbcaf14 du 2026-12-14). On le limite à 2 fichiers à la fois (3 ne suffisait pas : construction 8aca8cde).
 # Lancé par « eas-build-post-install » (package.json). Ne fait jamais échouer la construction.
 [ "$EAS_BUILD_PLATFORM" = "android" ] || exit 0
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -12,8 +12,8 @@ if [ ! -x "$BIN" ]; then
   done
 fi
 if [ -x "$BIN" ] && [ ! -e "$BIN.vrai" ]; then
-  if mv "$BIN" "$BIN.vrai" && printf '#!/bin/bash\nexec "%s" -j3 "$@"\n' "$BIN.vrai" > "$BIN" && chmod +x "$BIN" && "$BIN" --version >/dev/null 2>&1; then
-    echo "ninja limité à 3 fichiers à la fois"
+  if mv "$BIN" "$BIN.vrai" && printf '#!/bin/bash\nexec "%s" -j2 "$@"\n' "$BIN.vrai" > "$BIN" && chmod +x "$BIN" && "$BIN" --version >/dev/null 2>&1; then
+    echo "ninja limité à 2 fichiers à la fois"
   else
     mv -f "$BIN.vrai" "$BIN"
     echo "ninja laissé comme avant"

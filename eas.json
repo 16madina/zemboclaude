@@ -29,11 +29,12 @@
     "production": {
       "channel": "production",
       "env": {
-        "ZEMBO_MAGASIN": "1"
+        "ZEMBO_MAGASIN": "1",
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
       },
       "android": {
         "buildType": "app-bundle",
-        "gradleCommand": ":app:bundleRelease --no-parallel --max-workers=2"
+        "gradleCommand": ":app:bundleRelease --no-parallel --max-workers=1"
       }
     }
   },
