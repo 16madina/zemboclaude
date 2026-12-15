@@ -10,7 +10,7 @@ import { useGone } from '../live/commentState';
 import { useSfx } from './sfx';
 import { padBottom } from '../lib/keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Oval, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
+import { BlurMask, Canvas, Circle, LinearGradient as SkLinear, Path, RadialGradient, Rect, Skia, vec } from '@shopify/react-native-skia';
 import { goldGradient } from '../theme';
 import { FadeIn, LiveChat, LiveSlide, Sheet, Toast, faceOf, tap, useFloaters, useLiveChat, useToast } from '../talk/LiveKit';
 import { DEENA_PHOTO } from '../table/data';
@@ -2830,7 +2830,8 @@ export const Backdrop = memo(function Backdrop() {
   return (
     <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
       <Rect x={0} y={0} width={W} height={H}>
-        <SkLinear start={vec(0, 0)} end={vec(0, H)} colors={['#1B0F45', '#0E0B33', '#0A0A2A', '#07061A']} positions={[0, 0.35, 0.7, 1]} />
+        {/* un seul violet du haut en bas (plus de bleu nuit en bas : ça ne collait pas avec le chat) */}
+        <SkLinear start={vec(0, 0)} end={vec(0, H)} colors={['#1B0F45', '#170C3F', '#130A36', '#0E0729']} positions={[0, 0.35, 0.7, 1]} />
       </Rect>
       {/* projecteurs */}
       {beams.map((b, i) => (
@@ -2855,10 +2856,10 @@ export const Backdrop = memo(function Backdrop() {
           positions={[0, 0.5, 1]}
         />
       </Circle>
-      {/* scène dorée en bas */}
-      <Oval x={-W * 0.3} y={H - 90} width={W * 1.6} height={150}>
-        <RadialGradient c={vec(W / 2, H - 15)} r={W * 0.8} colors={['rgba(255,190,80,0.45)', 'rgba(255,190,80,0)']} />
-      </Oval>
+      {/* en bas, derrière le chat : une lueur violette, comme les halos du haut (plus de lueur dorée-marron) */}
+      <Rect x={0} y={H - 300} width={W} height={300}>
+        <RadialGradient c={vec(W / 2, H)} r={280} colors={['rgba(150,80,255,0.26)', 'rgba(150,80,255,0)']} />
+      </Rect>
       {/* paillettes */}
       {Array.from({ length: 22 }).map((_, i) => {
         const x = (i * 97) % W;
