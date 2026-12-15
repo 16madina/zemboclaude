@@ -77,7 +77,7 @@ export default function App() {
 }
 
 function Main() {
-  const { requireAuth, user, profile } = useSession();
+  const { requireAuth, user, profile, authPrompt } = useSession();
   // les sons (musiques, sons repris) jouent aussi quand l'iPhone est en mode silencieux
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -228,7 +228,8 @@ function Main() {
         <View style={styles.content}>
           {/* L'accueil reste monté pour garder la position dans le fil */}
           <HomeScreen
-            focused={!splash && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !karaokeSetup && !karaoke && !gameOpen && !motOpen && !champSetup && !champ && !millionOpen && !liveOpen && !publish && !watch}
+            // la page de connexion ouverte : le fil se tait (le live en aperçu aussi)
+            focused={!splash && !authPrompt && tab === 'home' && !createOpen && !setupOpen && !table && !worldOpen && !talkOpen && !talkSetup && !talk && !karaokeSetup && !karaoke && !gameOpen && !motOpen && !champSetup && !champ && !millionOpen && !liveOpen && !publish && !watch}
             jumpTop={homeTop}
             openRoom={liveToOpen}
             onSearch={() => {

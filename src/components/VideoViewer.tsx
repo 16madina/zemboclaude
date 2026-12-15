@@ -9,6 +9,7 @@ import { CommentsSheet } from './CommentsSheet';
 import { ShareSheet } from './ShareSheet';
 import { UserProfile, type ProfileTarget } from '../post/UserProfile';
 import { PostActionsHost } from '../post/PostActionsHost';
+import { useSession } from '../lib/session';
 
 // Lecteur plein écran ouvert depuis une grille (Découvrir, Profil, messages)
 export function VideoViewer({ posts, start, onClose }: { posts: Post[]; start: number | null; onClose: () => void }) {
@@ -34,6 +35,8 @@ function Viewer({ posts, start, onClose }: { posts: Post[]; start: number; onClo
   const noop = useCallback(() => {}, []);
   const [profileOf, setProfileOf] = useState<ProfileTarget | null>(null);
   const [tagOf, setTagOf] = useState(false);
+  // la page de connexion ouverte : la vidéo se tait
+  const { authPrompt } = useSession();
   const openProfile = useCallback((p: Post) => p.uid && setProfileOf({ uid: p.uid, pseudo: p.user.handle, name: p.user.name }), []);
 
   return (
@@ -48,7 +51,7 @@ function Viewer({ posts, start, onClose }: { posts: Post[]; start: number; onClo
               <VideoPost
                 post={item}
                 height={height}
-                isActive={index === active && !profileOf && !tagOf}
+                isActive={index === active && !profileOf && !tagOf && !authPrompt}
                 onComments={openComments}
                 onShare={openShare}
                 onOpenLive={noop}
