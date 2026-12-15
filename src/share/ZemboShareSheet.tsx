@@ -34,6 +34,7 @@ import { useFriendList } from '../games/GameSetup';
 import { normSearch } from '../post/discover';
 import { usePostActions } from '../post/sounds';
 import { setNotInterested, setRepost, setSaved, useReposted, useSaved } from '../post/social';
+import { deletePost } from '../post/posts';
 import { useEssai } from '../live/essai/mode';
 import { fakeRoom, isFake } from '../live/essai/people';
 import { appUrl, linkOf, postShared, textOf, type ShareHow, type ShareTarget } from './links';
@@ -595,6 +596,23 @@ function PostActions({
       },
     );
   };
+  // ma publication : je peux la supprimer (fiche et fichiers), après confirmation
+  const remove = () =>
+    Alert.alert('Supprimer cette vidéo ?', 'Elle disparaîtra de l’accueil, de ton profil et des republications. C’est définitif.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: () =>
+          deletePost(post).then(
+            () => {
+              flash('Vidéo supprimée');
+              setTimeout(onClose, 900);
+            },
+            () => flash('Suppression impossible, réessaie'),
+          ),
+      },
+    ]);
   const notInterested = () => {
     if (!real || needAccount('choisir ce que tu vois')) return;
     setNotInterested(me!, post.id).then(
@@ -616,6 +634,7 @@ function PostActions({
       {isVideo && <Small icon="copy-outline" label="Duo" onPress={() => after(() => startDuo(post))} />}
       {isVideo && <Small icon="musical-notes-outline" label="Utiliser ce son" onPress={() => after(() => openSound(post))} />}
       {real && !mineP && <Small icon="ban-outline" label="Bloquer" onPress={() => after(() => safety.block(post.uid!, post.user.handle))} />}
+      {mineP && <Small icon="trash-outline" label="Supprimer" danger onPress={remove} />}
     </ScrollView>
   );
 }
@@ -650,13 +669,13 @@ function LiveActions({
   );
 }
 
-function Small({ icon, label, gold, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; gold?: boolean; onPress: () => void }) {
+function Small({ icon, label, gold, danger, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; gold?: boolean; danger?: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.cell, pressed && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel={label}>
       <View style={[styles.small, gold && styles.circleGold]}>
-        <Ionicons name={icon} size={22} color={gold ? colors.gold : colors.text} />
+        <Ionicons name={icon} size={22} color={danger ? '#F07167' : gold ? colors.gold : colors.text} />
       </View>
-      <Text style={styles.cellLabel} numberOfLines={2}>
+      <Text style={[styles.cellLabel, danger && { color: '#F07167' }]} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
