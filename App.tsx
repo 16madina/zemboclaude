@@ -31,7 +31,6 @@ import { KaraokeSetup } from './src/karaoke/KaraokeSetup';
 import { KaraokeLive } from './src/karaoke/KaraokeRoom';
 import type { KaraokeRoomConfig } from './src/karaoke/types';
 import { TalkSetup } from './src/talk/TalkSetup';
-import type { TalkConfig } from './src/live/onair';
 import { LettresDor } from './src/games/LettresDor';
 import { MotDor } from './src/games/MotDor';
 import { ChampionsSetup, type ChampStart } from './src/champions/ChampionsSetup';
@@ -47,13 +46,14 @@ import { isAdmin } from './src/lib/admin';
 import { STORE } from './src/lib/edition';
 import { AdminScreen, type AdminTab } from './src/admin/AdminScreen';
 import { InAppBanner } from './src/components/InAppBanner';
+import { PendingLiveBanner } from './src/live/PendingLiveBanner';
 import { useEnsurePublicIdentity } from './src/lib/profiles';
 import { UserProfile, type ProfileTarget } from './src/post/UserProfile';
 import { VideoViewer } from './src/components/VideoViewer';
 import { toPost } from './src/post/posts';
 import type { Post } from './src/data/feed';
 import { deleteDoc, doc, getDoc } from 'firebase/firestore';
-import { HOST_GONE_MS } from './src/live/onair';
+import { HOST_GONE_MS, useOnAirLive, type OnAirLive, type TalkConfig } from './src/live/onair';
 import { db } from './src/lib/firebase';
 import type { MediaKind } from './src/post/posts';
 
@@ -119,6 +119,25 @@ function Main() {
   const [resumeGame, setResumeGame] = useState<'lettres' | 'motdor' | null>(null);
   // …ou son live normal : on le reprend avec ses réglages, sans décompte
   const [resumeLive, setResumeLive] = useState<LiveConfig | null>(null);
+  // mon live est encore à l'antenne alors que je ne suis pas dedans (coupure, app quittée) : bandeau « Reprendre »
+  const myLive = useOnAirLive(user?.uid && !liveOpen ? `live-${user.uid}` : null);
+  const pendingLive = !liveOpen && myLive ? myLive : null;
+  const resumeMyLive = (l: OnAirLive) => {
+    setResumeLive({
+      title: l.title === 'Live' ? '' : l.title,
+      category: l.category || 'Discussion',
+      audience: l.audience === 'followers' ? 'followers' : 'all',
+      comments: l.comments ?? 'all',
+      mode: l.mode === 'audio' ? 'audio' : 'video',
+      ...(typeof l.cover === 'string' ? { cover: l.cover } : {}),
+    });
+    setLiveOpen(true);
+  };
+  const endMyLive = () =>
+    Alert.alert('Terminer ton live ?', 'Il s’arrête pour tout le monde.', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Terminer', style: 'destructive', onPress: () => user && void deleteDoc(doc(db, 'onAir', `live-${user.uid}`)).catch(() => {}) },
+    ]);
   const resumeAsked = useRef('');
   useEffect(() => {
     const uid = user?.uid;
@@ -313,7 +332,15 @@ function Main() {
           else if (kind === 'game') setTimeout(() => setGameOpen(true), 350);
           else if (kind === 'motdor') setTimeout(() => setMotOpen(true), 350);
           else if (kind === 'champions') setTimeout(() => setChampSetup(true), 350);
-          else if (kind === 'live') setTimeout(() => setLiveOpen(true), 350);
+          else if (kind === 'live' && pendingLive) {
+            // un live déjà en cours : on le reprend plutôt que d'en lancer un second
+            const l = pendingLive;
+            Alert.alert('Tu as déjà un live en cours', 'Tes spectateurs t’attendent. Tu veux le reprendre ?', [
+              { text: 'Annuler', style: 'cancel' },
+              { text: 'Terminer ce live', style: 'destructive', onPress: endMyLive },
+              { text: 'Reprendre', onPress: () => setTimeout(() => resumeMyLive(l), 350) },
+            ]);
+          } else if (kind === 'live') setTimeout(() => setLiveOpen(true), 350);
           else if (kind === 'million') setTimeout(() => setMillionOpen(true), 350);
           else setTimeout(() => setSetupOpen(true), 350);
         }}
@@ -406,6 +433,7 @@ function Main() {
       <AdminScreen open={!!adminAt} start={adminAt ?? 'home'} onClose={() => setAdminAt(null)} />
       {/* bandeau Zembo des notifications, quand l'app est ouverte */}
       {!splash && <InAppBanner onOpen={openPush} />}
+      {!splash && pendingLive && tab === 'home' && !createOpen && <PendingLiveBanner onResume={() => resumeMyLive(pendingLive)} onEnd={endMyLive} />}
       {splash && <SplashVideo onDone={endSplash} />}
     </>
   );

@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors } from '../theme';
 import type { Post } from '../data/feed';
+import type { OnAirLive } from '../live/onair';
 import { ActionRail } from './ActionRail';
 import { PostInfo } from './PostInfo';
 import { useSession } from '../lib/session';
@@ -28,12 +29,14 @@ type Props = {
   onProfile?: (post: Post) => void;
   /** fil « Suivis » : republiée par ce membre que je suis (« 🔁 @x a republié ») */
   repostBy?: string;
+  /** l'auteur est en live en ce moment (son live dans le fil) */
+  authorLive?: OnAirLive;
 };
 
 type Heart = { id: number; x: number; y: number; rot: number };
 
 // Une vidéo plein écran du fil
-export const VideoPost = memo(function VideoPost({ post, height, isActive, onComments, onShare, onOpenLive, onProfile, repostBy }: Props) {
+export const VideoPost = memo(function VideoPost({ post, height, isActive, onComments, onShare, onOpenLive, onProfile, repostBy, authorLive }: Props) {
   const isPhoto = post.kind === 'photo';
   const player = useVideoPlayer(isPhoto ? null : post.video, (p) => {
     p.loop = true;
@@ -212,7 +215,8 @@ export const VideoPost = memo(function VideoPost({ post, height, isActive, onCom
         onFollow={follow}
         onComments={() => onComments(post)}
         onShare={() => onShare(post)}
-        onAvatar={isLive ? () => onOpenLive(post) : real && onProfile ? () => onProfile(post) : undefined}
+        authorOnAir={!isLive && !!authorLive}
+        onAvatar={isLive ? () => onOpenLive(post) : authorLive ? () => onOpenLive({ ...post, onAir: authorLive }) : real && onProfile ? () => onProfile(post) : undefined}
       />
 
       {!isLive && !isPhoto && <ProgressBar player={player} paused={paused} start={post.edit?.start} end={post.edit?.end} />}

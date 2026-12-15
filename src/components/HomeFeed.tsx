@@ -37,6 +37,7 @@ export function HomeFeed({
   onOpenCard,
   onOpenLive,
   onProfile,
+  liveOf,
 }: {
   tab: FeedTab;
   data: Post[];
@@ -56,6 +57,8 @@ export function HomeFeed({
   onOpenCard: (l: OnAirLive) => void;
   onOpenLive: (p: Post) => void;
   onProfile: (p: Post) => void;
+  /** le live en cours d'un membre (pour l'anneau doré sur sa photo, dans ses vidéos) */
+  liveOf?: (uid?: string) => OnAirLive | undefined;
 }) {
   const [active, setActive] = useState(0);
   const list = useRef<FlatList<Post>>(null);
@@ -88,7 +91,7 @@ export function HomeFeed({
         item.onAir ? (
           <LiveFeedCard live={item.onAir} height={height} isActive={playing && index === active} near={playing && Math.abs(index - active) === 1} muted={muted} onOpen={onOpenCard} />
         ) : (
-          <VideoPost post={item} height={height} isActive={playing && index === active} onComments={onComments} onShare={onShare} onOpenLive={onOpenLive} onProfile={onProfile} repostBy={item.repostBy} />
+          <VideoPost post={item} height={height} isActive={playing && index === active} onComments={onComments} onShare={onShare} onOpenLive={onOpenLive} onProfile={onProfile} repostBy={item.repostBy} authorLive={liveOf?.(item.uid)} />
         )
       }
       pagingEnabled

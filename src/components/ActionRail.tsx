@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,7 +24,29 @@ type Props = {
   onComments: () => void;
   onShare: () => void;
   onAvatar?: () => void;
+  /** l'auteur de la vidéo est en live en ce moment : anneau doré qui clignote, et sa photo ouvre le live */
+  authorOnAir?: boolean;
 };
+
+/** L'anneau doré autour de la photo de quelqu'un en live : il clignote doucement */
+function Blink() {
+  const [v] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(v, { toValue: 0.25, duration: 650, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(v, { toValue: 1, duration: 650, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [v]);
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity: v }]}>
+      <LinearGradient colors={goldGradient} style={[StyleSheet.absoluteFill, { borderRadius: 28 }]} />
+    </Animated.View>
+  );
+}
 
 // Colonne de boutons à droite de la vidéo
 export function ActionRail({
@@ -41,8 +63,9 @@ export function ActionRail({
   onComments,
   onShare,
   onAvatar,
+  authorOnAir,
 }: Props) {
-  const isLive = post.kind === 'live';
+  const isLive = post.kind === 'live' || !!authorOnAir;
   const { openSound } = usePostActions();
   // la vraie photo de profil de l'auteur, s'il en a mis une
   const pub = usePublicProfile(post.uid);
@@ -53,9 +76,10 @@ export function ActionRail({
       {/* Photo de profil + bouton S'abonner */}
       <Pressable onPress={onAvatar} style={styles.avatarWrap}>
         {isLive ? (
-          <LinearGradient colors={goldGradient} style={styles.liveRing}>
+          <View style={styles.liveRing}>
+            <Blink />
             <Image source={face} style={styles.avatarLive} />
-          </LinearGradient>
+          </View>
         ) : (
           <Image source={face} style={styles.avatar} />
         )}

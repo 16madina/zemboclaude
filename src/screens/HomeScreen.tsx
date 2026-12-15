@@ -195,6 +195,9 @@ export function HomeScreen({
   const shareTarget = useMemo(() => (shareFor ? { kind: 'post' as const, post: shareFor } : null), [shareFor]);
   const openCard = useCallback((l: OnAirLive) => openRealLive(l, tab), [openRealLive, tab]);
   const openLive = useCallback((p: Post) => p.onAir && openRealLive(p.onAir), [openRealLive]);
+  // qui est en live en ce moment : l'anneau doré clignote sur sa photo, dans ses vidéos
+  const liveMap = useMemo(() => new Map(others.map((l) => [l.uid, l])), [others]);
+  const liveOf = useCallback((uid?: string) => (uid ? liveMap.get(uid) : undefined), [liveMap]);
   // bouton LIVE en haut : le premier live en cours, sinon un petit message
   const goLive = () => {
     if (swipeList[0]) return openRealLive(swipeList[0]);
@@ -239,6 +242,7 @@ export function HomeScreen({
                 onOpenCard={openCard}
                 onOpenLive={openLive}
                 onProfile={openProfile}
+                liveOf={liveOf}
               />
             ))}
           </ScrollView>
