@@ -30,7 +30,7 @@
       "blockedPermissions": [
         "com.google.android.gms.permission.AD_ID"
       ],
-      "versionCode": 1002
+      "versionCode": 1003
     },
     "web": {
       "favicon": "./assets/favicon.png"
