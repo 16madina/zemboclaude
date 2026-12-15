@@ -213,7 +213,7 @@ function Body({ onClose, onStart }: { onClose: () => void; onStart: (c: ChampSta
       onTitle={(t) => (title.current = t)}
       placeholder="Qui sera le champion ce soir ?"
       rows={rows}
-      cta={essai ? 'Commencer la répétition' : 'Ouvrir la partie en live'}
+      cta={essai ? 'Commencer la partie' : 'Ouvrir la partie en live'}
       onStart={go}
       onClose={onClose}
       secondary={{ label: 'Voir le plateau sans live', onPress: demo }}

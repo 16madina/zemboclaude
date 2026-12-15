@@ -3085,7 +3085,7 @@ function StartForm({
       placeholder="Qui trouvera le mot le plus long ?"
       rows={rows}
       badge={training ? undefined : 'Titre de champion'}
-      cta={training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la répétition' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
+      cta={training ? 'Commencer l’entraînement' : realHost ? (essai ? 'Commencer la partie' : 'Ouvrir la partie en live') : withCam ? 'Je suis prêt, on commence !' : 'Lancer la partie'}
       onStart={onStart}
       onClose={onClose}
     />
