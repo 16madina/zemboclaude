@@ -89,6 +89,13 @@ export const GIFTS = [
   { name: 'Flamme', cost: 50, emoji: '🔥' },
   { name: 'Couronne', cost: 99, emoji: '👑' },
   { name: 'Diamant', cost: 199, emoji: '💎' },
+  // grand cadeau en plein écran (src/gifts/GiftFx.tsx) ; prix provisoire
+  { name: 'Dragon', cost: 999, emoji: '🐉', fx: 'dragon' as const },
+  { name: 'Lion', cost: 1999, emoji: '🦁', fx: 'lion' as const },
+  { name: 'Éléphant', cost: 2999, emoji: '🐘', fx: 'elephant' as const },
+  { name: 'Aigle', cost: 3999, emoji: '🦅', fx: 'aigle' as const },
+  { name: 'Phénix', cost: 4999, emoji: '🐦‍🔥', fx: 'phenix' as const },
+  { name: 'Panthère', cost: 5999, emoji: '🐆', fx: 'panthere' as const },
 ];
 
 // Ce qu'on peut lancer sur une personne assise à la table (comme au poker en ligne)

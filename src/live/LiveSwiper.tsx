@@ -1,4 +1,5 @@
 import { KaraokeRoom } from '../karaoke/KaraokeRoom';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -41,7 +42,10 @@ import { Avatar } from '../lib/profiles';
 export function LiveSwiper({ lives, start, onClose }: { lives: OnAirLive[]; start: number | null; onClose: () => void }) {
   return (
     <Modal visible={start !== null} transparent animationType="none" onRequestClose={onClose}>
-      <SafeAreaProvider>{start !== null && <Swiper lives={lives} start={start} onClose={onClose} />}</SafeAreaProvider>
+      <SafeAreaProvider>
+        {start !== null && <Swiper lives={lives} start={start} onClose={onClose} />}
+        <GiftFxLayer />
+      </SafeAreaProvider>
     </Modal>
   );
 }

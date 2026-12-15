@@ -10,6 +10,7 @@ import { ChatInput, Sheet, TINTS, tap, useFloaters, type LiveMsg } from '../talk
 import { colors } from '../theme';
 import { showLiveInfo, useChatAccess } from './chatAccess';
 import { GiftDrawer } from './GiftDrawer';
+import { GIFT_FX, playGiftFx, type GiftFxKind } from '../gifts/GiftFx';
 import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import type { LiveOver } from './LiveReport';
@@ -30,8 +31,12 @@ import { fakeRoom } from './essai/people';
 
 /** une rose envoyée : elle s'envole sur tous les téléphones du live (gratuit, rien n'est enregistré) */
 const ROSE_TOPIC = 'zembo-rose';
+/** un grand cadeau (dragon…) : son animation plein écran joue sur tous les téléphones du live.
+ *  Pour l'instant un test gratuit (hors version des magasins) : rien n'est payé ni enregistré. */
+const GIFT_TOPIC = 'zembo-gift';
+const isGiftFx = (v: unknown): v is GiftFxKind => typeof v === 'string' && Object.prototype.hasOwnProperty.call(GIFT_FX, v);
 
-type Media = { sendData: (topic: string, data: unknown) => boolean; subscribeData: (topic: string, cb: (data: unknown, from: string) => void) => () => void };
+type Media = { sendData: (topic: string, data: unknown, reliable?: boolean) => boolean; subscribeData: (topic: string, cb: (data: unknown, from: string) => void) => () => void };
 
 export type DockOptions = {
   /** la salle du live ; null : pas (encore) en direct */
@@ -156,6 +161,23 @@ export function useLiveDock(o: DockOptions) {
   const listen = o.media?.subscribeData;
   const hasMedia = !!listen;
   useEffect(() => listen?.(ROSE_TOPIC, () => add.current('🌹')), [hasMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  // un grand cadeau reçu d'un autre téléphone
+  useEffect(
+    () =>
+      listen?.(GIFT_TOPIC, (data) => {
+        const fx = (data as { fx?: unknown } | null)?.fx;
+        if (isGiftFx(fx)) playGiftFx(fx);
+      }),
+    [hasMedia], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const lastGift = useRef(0);
+  /** j'envoie un grand cadeau : il joue chez moi tout de suite, et chez les autres par le live (un toutes les 7 s au plus) */
+  const sendGift = (fx: GiftFxKind) => {
+    if (Date.now() - lastGift.current < 7000) return;
+    lastGift.current = Date.now();
+    playGiftFx(fx);
+    o.media?.sendData(GIFT_TOPIC, { fx }, true);
+  };
   const lastRose = useRef(0);
   const rose = () => {
     if (Date.now() - lastRose.current < 250) return;
@@ -261,7 +283,7 @@ export function useLiveDock(o: DockOptions) {
   const layer = (
     <>
       {fly.layer}
-      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${giftFor?.name ?? o.hostName}`} first={giftFor?.gift} />
+      <GiftDrawer open={sheet === 'gifts'} onClose={close} to={`@${giftFor?.name ?? o.hostName}`} first={giftFor?.gift} onSend={STORE ? undefined : sendGift} />
       <InviteSheet
         room={room}
         open={sheet === 'invite'}

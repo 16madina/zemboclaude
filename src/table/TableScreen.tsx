@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import { Animated, Easing, KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -82,6 +83,7 @@ export function TableViewer({ live, onClose }: { live: OnAirLive | null; onClose
     <Modal visible={!!live} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <SafeAreaProvider>
         {live && <TableRoom key={live.room} config={{ title: live.title, capacity: 6 }} hostRoom={live.room} onClose={onClose} />}
+        <GiftFxLayer />
       </SafeAreaProvider>
     </Modal>
   );

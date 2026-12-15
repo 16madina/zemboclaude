@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import {
   Alert,
   Animated,
@@ -141,7 +142,10 @@ export function ChampionsShow({ start, follow, onClose }: { start: ChampStart | 
   const open = !!start || !!follow;
   return (
     <Modal visible={open} animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{open && <WithReport onClose={onClose}>{(end) => <Stage start={start} follow={follow ?? null} onClose={onClose} onEnd={end} />}</WithReport>}</SafeAreaProvider>
+      <SafeAreaProvider>
+        {open && <WithReport onClose={onClose}>{(end) => <Stage start={start} follow={follow ?? null} onClose={onClose} onEnd={end} />}</WithReport>}
+        <GiftFxLayer />
+      </SafeAreaProvider>
     </Modal>
   );
 }

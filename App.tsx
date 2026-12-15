@@ -46,6 +46,7 @@ import { isAdmin } from './src/lib/admin';
 import { STORE } from './src/lib/edition';
 import { AdminScreen, type AdminTab } from './src/admin/AdminScreen';
 import { InAppBanner } from './src/components/InAppBanner';
+import { GiftFxLayer } from './src/gifts/GiftFx';
 import { PendingLiveBanner } from './src/live/PendingLiveBanner';
 import { useEnsurePublicIdentity } from './src/lib/profiles';
 import { UserProfile, type ProfileTarget } from './src/post/UserProfile';
@@ -434,6 +435,8 @@ function Main() {
       {/* bandeau Zembo des notifications, quand l'app est ouverte */}
       {!splash && <InAppBanner onOpen={openPush} />}
       {!splash && pendingLive && tab === 'home' && !createOpen && <PendingLiveBanner onResume={() => resumeMyLive(pendingLive)} onEnd={endMyLive} />}
+      {/* grands cadeaux en plein écran, par-dessus le live */}
+      <GiftFxLayer />
       {splash && <SplashVideo onDone={endSplash} />}
     </>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import { showMenu } from '../lib/safety';
 import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,7 +38,10 @@ const ROLE_LABEL: Record<Role, string> = { host: '👑 Hôte', guest: '🙋 Invi
 export function MicroViewer({ live, onClose }: { live: OnAirLive | null; onClose: () => void }) {
   return (
     <Modal visible={!!live} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaProvider>{live && <MicroReal key={live.room} hostRoom={live.room} start={live} onClose={onClose} />}</SafeAreaProvider>
+      <SafeAreaProvider>
+        {live && <MicroReal key={live.room} hostRoom={live.room} start={live} onClose={onClose} />}
+        <GiftFxLayer />
+      </SafeAreaProvider>
     </Modal>
   );
 }

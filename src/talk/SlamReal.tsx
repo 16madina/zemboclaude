@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -51,6 +52,7 @@ export function SlamViewer({ live, onClose }: { live: OnAirLive | null; onClose:
     <Modal visible={!!live} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <SafeAreaProvider>
         <View style={{ flex: 1, backgroundColor: '#000' }}>{live && <SlamReal key={live.room} hostRoom={live.room} start={live} onClose={onClose} />}</View>
+        <GiftFxLayer />
       </SafeAreaProvider>
     </Modal>
   );

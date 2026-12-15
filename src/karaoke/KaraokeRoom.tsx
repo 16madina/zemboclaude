@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GiftFxLayer } from '../gifts/GiftFx';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -45,6 +46,7 @@ export function KaraokeLive({ config, onClose }: { config: KaraokeRoomConfig | n
     <Modal visible={!!config} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <SafeAreaProvider>
         <View style={{ flex: 1, backgroundColor: '#000' }}>{config && <WithReport onClose={onClose}>{(end) => <KaraokeRoom config={config} onClose={onClose} onEnd={end} />}</WithReport>}</View>
+        <GiftFxLayer />
       </SafeAreaProvider>
     </Modal>
   );

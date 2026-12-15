@@ -4,18 +4,20 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { colors, goldGradient } from '../theme';
 import { GIFTS } from '../table/data';
 import { Sheet, tap } from '../talk/LiveKit';
+import { STORE } from '../lib/edition';
+import { playGiftFx, type GiftFxKind } from '../gifts/GiftFx';
 
 // Le tiroir des cadeaux du live (bouton 🎁 de la barre du bas).
 // Les Zems ne sont pas encore en vente : on montre les cadeaux, sans rien envoyer ni faire semblant d'avoir un solde.
 
-/** `first` : le cadeau déjà choisi dans la fiche d'une personne */
-export function GiftDrawer({ open, onClose, to, first }: { open: boolean; onClose: () => void; to: string; first?: string }) {
+/** `first` : le cadeau déjà choisi dans la fiche d'une personne ; `onSend` : envoyer l'animation à tout le live */
+export function GiftDrawer({ open, onClose, to, first, onSend }: { open: boolean; onClose: () => void; to: string; first?: string; onSend?: (fx: GiftFxKind) => void }) {
   return (
     <Sheet open={open} onClose={onClose} title="Cadeaux" subtitle={`Pour ${to}`}>
       <View style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
         <Balance />
       </View>
-      <GiftPanel first={first} />
+      <GiftPanel first={first} onSend={onSend && ((fx) => (onSend(fx), onClose()))} />
     </Sheet>
   );
 }
@@ -33,13 +35,14 @@ export function Balance() {
 }
 
 /** La grille des cadeaux */
-export function GiftPanel({ first }: { first?: string }) {
+export function GiftPanel({ first, onSend }: { first?: string; onSend?: (fx: GiftFxKind) => void }) {
   const [sel, setSel] = useState(first ?? GIFTS[0].name);
   const [seen, setSeen] = useState(first);
   if (first !== seen) {
     setSeen(first);
     if (first) setSel(first);
   }
+  const fx = GIFTS.find((g) => g.name === sel)?.fx;
   return (
     <>
       <View style={styles.grid}>
@@ -54,9 +57,22 @@ export function GiftPanel({ first }: { first?: string }) {
           );
         })}
       </View>
-      <View style={styles.soon} accessibilityRole="text">
-        <Text style={styles.soonText}>Bientôt : tu pourras envoyer des cadeaux</Text>
-      </View>
+      {fx && !STORE ? (
+        // version de test seulement, rien n'est payé : dans un live, l'animation part chez tout le monde ;
+        // ailleurs (fiche d'un joueur…), on la voit seulement chez soi
+        <Pressable
+          onPress={() => (tap(), onSend ? onSend(fx) : playGiftFx(fx))}
+          style={styles.preview}
+          accessibilityRole="button"
+          accessibilityLabel={onSend ? `Envoyer le cadeau ${sel} à tout le live (test gratuit)` : `Voir l'animation du cadeau ${sel}`}
+        >
+          <Text style={styles.previewText}>{onSend ? `Envoyer ${sel} (test gratuit)` : "▶ Voir l'animation"}</Text>
+        </Pressable>
+      ) : (
+        <View style={styles.soon} accessibilityRole="text">
+          <Text style={styles.soonText}>Bientôt : tu pourras envoyer des cadeaux</Text>
+        </View>
+      )}
     </>
   );
 }
@@ -73,4 +89,6 @@ const styles = StyleSheet.create({
   cost: { color: colors.goldLight, fontSize: 11.5, fontWeight: '700', marginTop: 1 },
   soon: { height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginTop: 14, backgroundColor: 'rgba(255,255,255,0.08)' },
   soonText: { color: colors.textDim, fontSize: 14, fontWeight: '800' },
+  preview: { height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginTop: 14, backgroundColor: colors.gold },
+  previewText: { color: '#1D1405', fontSize: 15, fontWeight: '900' },
 });
