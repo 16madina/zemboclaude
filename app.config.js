@@ -22,6 +22,9 @@ module.exports = ({ config }) => {
     ...config,
     ios: { ...config.ios, infoPlist: { ...config.ios.infoPlist, UIBackgroundModes: ['audio'] } },
     android: { ...config.android, blockedPermissions: [...config.android.blockedPermissions, 'android.permission.SYSTEM_ALERT_WINDOW'] },
+    // Le canal des mises à jour. Les constructions EAS le posent elles-mêmes ; une construction faite ailleurs
+    // (Android Studio sur Windows, docs/NOTE-CLAUDE-WINDOWS-ANDROID.md) en a besoin pour recevoir la branche « production ».
+    updates: { ...config.updates, requestHeaders: { ...config.updates?.requestHeaders, 'expo-channel-name': 'production' } },
     // en premier : les corrections s'appliquent après tous les autres plugins
     plugins: [withoutDevNetwork, ...plugins],
   };
