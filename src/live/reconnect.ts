@@ -15,8 +15,8 @@ export function refused(e: unknown): boolean {
   return REFUSED.includes(code);
 }
 
-/** Attente avant l'essai n° `attempt` (0, 1, 2…) : 1 s, 2 s, 4 s, 8 s puis 15 s ; null après environ 3 minutes */
-export const MAX_TRIES = 15;
+/** Attente avant l'essai n° `attempt` (0, 1, 2…) : 1 s, 2 s, 4 s, 8 s puis 15 s ; null après environ 5 minutes (le temps que le live attend son hôte) */
+export const MAX_TRIES = 23;
 export function retryDelay(attempt: number, random = Math.random()): number | null {
   if (attempt >= MAX_TRIES) return null;
   // un peu de hasard : après une panne, tout le monde ne revient pas à la même seconde

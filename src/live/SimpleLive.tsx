@@ -135,10 +135,10 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   useEffect(() => {
     if (hostAir.stopped) onClose();
   }, [hostAir.stopped, onClose]);
-  // ma connexion a été coupée plus de 3 minutes : le serveur a arrêté mon live, on ne fait pas semblant d'être en direct
+  // ma connexion a été coupée plus de 5 minutes : le serveur a arrêté mon live, on ne fait pas semblant d'être en direct
   useEffect(() => {
     if (!isHost || !hostAir.lost) return;
-    Alert.alert('Ton live s’est arrêté', 'Ta connexion a été coupée plus de 3 minutes, alors le live s’est arrêté pour tout le monde. Tu peux en relancer un quand tu veux.');
+    Alert.alert('Ton live s’est arrêté', 'Ta connexion a été coupée plus de 5 minutes, alors le live s’est arrêté pour tout le monde. Tu peux en relancer un quand tu veux.');
     onClose();
   }, [isHost, hostAir.lost, onClose]);
   const air = useOnAirLive(room);

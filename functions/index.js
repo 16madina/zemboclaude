@@ -1731,15 +1731,15 @@ exports.worldProfileRemoved = onDocumentDeleted({ ...on('worldProfiles/{uid}'), 
 
 // ── Lives abandonnés ──
 // L'hôte a quitté sans terminer (app fermée de force, téléphone éteint, plus de réseau) : son live ne donne plus
-// signe de vie (aliveAt toutes les 15 s). Au bout de 3 minutes on le retire, ce qui ferme aussi sa salle LiveKit —
+// signe de vie (aliveAt toutes les 15 s). Au bout de 5 minutes on le retire, ce qui ferme aussi sa salle LiveKit —
 // sauf si l'hôte est encore dans sa salle vidéo : il est là, seul son signal s'est perdu.
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-// un live sans signe de son hôte depuis 3 min (coupure, batterie, app fermée) est terminé pour tout le monde ; vérifié chaque minute
+// un live sans signe de son hôte depuis 5 min (coupure, batterie, app fermée) est terminé pour tout le monde ; vérifié chaque minute
 exports.cleanStaleLives = onSchedule(
   { schedule: 'every 1 minutes', region: REGION, timeoutSeconds: 120, secrets: [LIVEKIT_API_KEY, LIVEKIT_API_SECRET] },
   async () => {
     const db = getFirestore();
-    const limit = Date.now() - 3 * 60_000;
+    const limit = Date.now() - 5 * 60_000;
     const airs = await db.collection('onAir').limit(500).get();
     const svc = roomService();
     const sweep = new Date().getMinutes() % 5 === 0;
@@ -1763,7 +1763,7 @@ exports.cleanStaleLives = onSchedule(
             // l'hôte n'a pas pu revenir (batterie, réseau) : il le sait en rouvrant son téléphone
             await notify([d.get('uid')], {
               title: 'Ton live s’est arrêté',
-              body: 'Ta connexion a été coupée plus de 3 minutes, alors ton live s’est arrêté. Tu peux en relancer un quand tu veux.',
+              body: 'Ta connexion a été coupée plus de 5 minutes, alors ton live s’est arrêté. Tu peux en relancer un quand tu veux.',
               data: { kind: 'live-lost' },
             }).catch((err) => console.warn('live perdu', err.message));
             return;

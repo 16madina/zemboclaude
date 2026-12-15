@@ -89,7 +89,7 @@ const STALE = 90_000;
 /** Sans signe de l'hôte depuis ce temps : « l'hôte a perdu la connexion, on l'attend » */
 export const HOST_WAIT_MS = 45_000;
 /** Sans signe de l'hôte depuis ce temps : le live est terminé pour tout le monde */
-export const HOST_GONE_MS = 180_000;
+export const HOST_GONE_MS = 300_000;
 
 /**
  * Depuis combien de temps l'hôte ne donne plus signe de vie (en ms), vu de mon téléphone.
@@ -433,7 +433,7 @@ export function useHostOnAir(
     );
   }, [room]);
 
-  // mon live a été retiré pendant mon absence (plus de 3 min sans connexion) : il est terminé
+  // mon live a été retiré pendant mon absence (plus de 5 min sans connexion) : il est terminé
   const had = useRef(false);
   if (live) had.current = true;
   if (!room) had.current = false;

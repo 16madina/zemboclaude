@@ -403,7 +403,7 @@ function Game({
   // la salle partagée : la mienne si je suis l'hôte, celle de l'hôte si je le suis
   // on suit la partie d'un autre : elle s'arrête quand l'hôte termine son live (on quitte alors la salle vidéo)
   const followAir = useOnAirLive(follower && !quiet ? follow!.room : null);
-  // l'hôte ne donne plus signe de vie (coupure, batterie, app fermée) : on l'attend 3 min, puis le live est terminé
+  // l'hôte ne donne plus signe de vie (coupure, batterie, app fermée) : on l'attend 5 min, puis le live est terminé
   // autre signe de vie de l'hôte : sa vidéo arrive ou sa partie avance (voir plus bas)
   const [hostPulse, setHostPulse] = useState(0);
   const silent = useHostSilence(follower && !quiet ? followAir : null, hostPulse);
@@ -456,10 +456,10 @@ function Game({
   useEffect(() => {
     if (onAir.stopped) onClose();
   }, [onAir.stopped, onClose]);
-  // hôte : ma connexion a été coupée plus de 3 min, mon live a été arrêté
+  // hôte : ma connexion a été coupée plus de 5 min, mon live a été arrêté
   useEffect(() => {
     if (!onAir.lost) return;
-    Alert.alert('Live terminé', 'Ta connexion a été coupée plus de 3 minutes : ton live s’est arrêté. Tu peux en relancer un.');
+    Alert.alert('Live terminé', 'Ta connexion a été coupée plus de 5 minutes : ton live s’est arrêté. Tu peux en relancer un.');
     onClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onAir.lost]);
