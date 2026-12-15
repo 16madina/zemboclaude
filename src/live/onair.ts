@@ -319,6 +319,8 @@ export function useHostOnAir(
   format: LiveFormat,
   opts: {
     active: boolean;
+    /** reprise après une coupure : le live est encore à l'antenne, on garde son heure de début */
+    resume?: boolean;
     title: string;
     pseudo?: string;
     name?: string;
@@ -337,6 +339,8 @@ export function useHostOnAir(
   titleRef.current = opts.title;
   const configRef = useRef(opts.config);
   configRef.current = opts.config;
+  const resumeRef = useRef(opts.resume);
+  resumeRef.current = opts.resume;
 
   // la modération Zembo a arrêté ce live, ou il n'a pas le droit de commencer : l'écran du live se ferme
   const [stopped, setStopped] = useState(false);
@@ -345,6 +349,7 @@ export function useHostOnAir(
     if (!room || !uid) return;
     const ref = doc(db, 'onAir', room);
     const c = configRef.current;
+    const resumed = !!resumeRef.current;
     setDoc(ref, {
       uid,
       format,
@@ -362,9 +367,9 @@ export function useHostOnAir(
         : {}),
       pseudo: opts.pseudo ?? '',
       name: (opts.name || opts.pseudo || '').slice(0, 40),
-      startedAt: serverTimestamp(),
+      ...(resumed ? {} : { startedAt: serverTimestamp() }),
       aliveAt: serverTimestamp(),
-    }).catch(async (e: { code?: string }) => {
+    }, { merge: resumed }).catch(async (e: { code?: string }) => {
       if (e.code !== 'permission-denied') return;
       // la modération a suspendu mes lives, ou mon compte n'est pas en règle : on ne laisse pas croire qu'on est en direct
       setStopped(true);

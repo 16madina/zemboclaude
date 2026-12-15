@@ -64,6 +64,8 @@ export type DockOptions = {
   noGifts?: boolean;
   /** le live est fini (spectateur) */
   ended?: boolean;
+  /** …parce que l'hôte a perdu la connexion et n'est pas revenu */
+  lost?: boolean;
   onClose: () => void;
   /** l'hôte a terminé : le live se ferme et son bilan s'affiche (voir WithReport) */
   onEnd?: (o: LiveOver) => void;
@@ -306,7 +308,7 @@ export function useLiveDock(o: DockOptions) {
         </Text>
       )}
       {mod.layer}
-      {o.ended && <LiveEndedScreen host={o.hostName} onClose={o.onClose} />}
+      {o.ended && <LiveEndedScreen host={o.hostName} onClose={o.onClose} lost={o.lost} />}
     </>
   );
 

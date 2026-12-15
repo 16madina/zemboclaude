@@ -38,6 +38,7 @@ import { ChampionsSetup, type ChampStart } from './src/champions/ChampionsSetup'
 import { ChampionsShow } from './src/champions/ChampionsShow';
 import { MillionSetup } from './src/million/MillionSetup';
 import { SimpleLive } from './src/live/SimpleLive';
+import type { LiveConfig } from './src/live/LivePrepare';
 import { forgetSeat, lastSeat } from './src/games/presence';
 import { PublishScreen } from './src/post/PublishScreen';
 import { SplashVideo } from './src/components/SplashVideo';
@@ -116,6 +117,8 @@ function Main() {
   const [liveOpen, setLiveOpen] = useState(false);
   // l'hôte rouvre l'app après une coupure (batterie, app fermée) : sa partie en live l'attend encore
   const [resumeGame, setResumeGame] = useState<'lettres' | 'motdor' | null>(null);
+  // …ou son live normal : on le reprend avec ses réglages, sans décompte
+  const [resumeLive, setResumeLive] = useState<LiveConfig | null>(null);
   const resumeAsked = useRef('');
   useEffect(() => {
     const uid = user?.uid;
@@ -123,6 +126,31 @@ function Main() {
     resumeAsked.current = uid;
     let off = false;
     void (async () => {
+      // le live normal d'abord : ses spectateurs attendent devant « Ton hôte revient bientôt »
+      const ld = await getDoc(doc(db, 'onAir', `live-${uid}`)).catch(() => null);
+      const lv = ld?.data();
+      const lat = (lv?.aliveAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (lv && Date.now() - lat <= HOST_GONE_MS) {
+        if (off) return;
+        Alert.alert('Ton live est encore en cours', 'Ta connexion a été coupée. Tes spectateurs t’attendent : tu veux reprendre ton live ?', [
+          { text: 'Terminer le live', style: 'destructive', onPress: () => void deleteDoc(doc(db, 'onAir', `live-${uid}`)).catch(() => {}) },
+          {
+            text: 'Reprendre',
+            onPress: () => {
+              setResumeLive({
+                title: typeof lv.title === 'string' ? lv.title : '',
+                category: typeof lv.category === 'string' ? lv.category : 'Discussion',
+                audience: lv.audience === 'followers' ? 'followers' : 'all',
+                comments: lv.comments ?? 'all',
+                mode: lv.mode === 'audio' ? 'audio' : 'video',
+                ...(typeof lv.cover === 'string' ? { cover: lv.cover } : {}),
+              });
+              setLiveOpen(true);
+            },
+          },
+        ]);
+        return;
+      }
       for (const f of ['lettres', 'motdor'] as const) {
         const d = await getDoc(doc(db, 'onAir', `${f}-${uid}`)).catch(() => null);
         const at = (d?.data()?.aliveAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
@@ -344,7 +372,11 @@ function Main() {
       <ChampionsShow start={champ} onClose={() => setChamp(null)} />
       <SimpleLive
         open={liveOpen}
-        onClose={() => setLiveOpen(false)}
+        resume={resumeLive}
+        onClose={() => {
+          setLiveOpen(false);
+          setResumeLive(null);
+        }}
         onGame={(g) => {
           // la préparation se ferme (et rend la caméra), puis le jeu s'ouvre
           setLiveOpen(false);

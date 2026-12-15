@@ -23,6 +23,7 @@ import { duoAct, duoError, useDuoAsks, useDuoRepair } from './duo';
 import { DuoAskSheet, DuoInviteSheet } from './DuoSheets';
 import { DuoStage, type DuoSide } from './DuoStage';
 import { LiveCountdown } from './LiveCountdown';
+import { HostAway } from './LiveEnded';
 import { GuestPrepare } from './GuestPrepare';
 import {
   ASK_TOPIC,
@@ -49,7 +50,7 @@ import { LookPanel, LookTools, type LookTool } from './LookTools';
 import { MY_LOOK, seenAsPublic, useMyLook, type MyLook } from './nativeLook';
 import { FloatCam, MyScreen, ScreenStage } from './ScreenStage';
 import { CameraFeed, mediaAvailable, useLiveMedia } from './media';
-import { HOST_GONE_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
+import { HOST_GONE_MS, HOST_WAIT_MS, roomOf, sendLiveMessage, useHostOnAir, useHostSilence, useLiveChatFeed, useOnAirLive, useWatching, type LiveReply, type OnAirLive } from './onair';
 import type { MciName } from './mod/api';
 import type { Extra, Target } from './mod/Moderation';
 import { useStage } from './stage';
@@ -74,24 +75,29 @@ const GUEST_ROWS: Record<GuestAction, { icon: MciName; label: string; sub: strin
 /** Côté hôte : la préparation, puis le live */
 export type GameId = 'game' | 'motdor' | 'champions';
 /** `onGame` : l'hôte a choisi « Gaming » et un jeu, l'app l'ouvre à la place du live */
-export function SimpleLive({ open, onClose, onGame }: { open: boolean; onClose: () => void; onGame: (g: GameId) => void }) {
+/** `resume` : l'hôte rouvre l'app après une coupure et reprend son live encore en cours (sans décompte) */
+export function SimpleLive({ open, onClose, onGame, resume }: { open: boolean; onClose: () => void; onGame: (g: GameId) => void; resume?: LiveConfig | null }) {
   return (
     <LiveSlide open={open}>
-      <HostFlow onClose={onClose} onGame={onGame} />
+      <HostFlow onClose={onClose} onGame={onGame} resume={resume ?? null} />
     </LiveSlide>
   );
 }
 
-function HostFlow({ onClose, onGame }: { onClose: () => void; onGame: (g: GameId) => void }) {
-  const [config, setConfig] = useState<LiveConfig | null>(null);
-  return config ? <WithReport onClose={onClose}>{(end) => <SimpleLiveRoom config={config} onClose={onClose} onCancel={() => setConfig(null)} onEnd={end} />}</WithReport> : <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />;
+function HostFlow({ onClose, onGame, resume }: { onClose: () => void; onGame: (g: GameId) => void; resume: LiveConfig | null }) {
+  const [config, setConfig] = useState<LiveConfig | null>(resume);
+  return config ? (
+    <WithReport onClose={onClose}>{(end) => <SimpleLiveRoom config={config} resume={config === resume} onClose={onClose} onCancel={() => setConfig(null)} onEnd={end} />}</WithReport>
+  ) : (
+    <LivePrepare onClose={onClose} onStart={setConfig} onGame={onGame} />
+  );
 }
 
 // ───────────────────────── Le live (hôte, invité ou spectateur) ─────────────────────────
 
 /** `hostRoom` : j'entre dans le live de quelqu'un ; sans lui, c'est mon live (réglé par `config`) */
 /** `onCancel` : l'hôte annule pendant le décompte et revient à sa préparation ; `onEnd` : il a terminé son live */
-export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, config }: { onClose: () => void; onCancel?: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig }) {
+export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, config, resume }: { onClose: () => void; onCancel?: () => void; onEnd?: (o: LiveOver) => void; hostRoom?: string; start?: OnAirLive; config?: LiveConfig; resume?: boolean }) {
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const T = insets.top;
@@ -108,9 +114,11 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   // répétition : la vidéo marche, mais personne ne voit le live ; le public est fictif (voir essai/)
   const rehearsal = useEssai() && isHost;
   // l'hôte passe à l'antenne à la fin du décompte (3, 2, 1) : avant, personne n'est prévenu et le live n'apparaît nulle part
-  const [live, setLive] = useState(!isHost);
+  // reprise après une coupure : on est encore à l'antenne, pas de décompte
+  const [live, setLive] = useState(!isHost || !!resume);
   const hostAir = useHostOnAir('live', {
     active: isHost && live,
+    resume,
     title: config?.title ?? '',
     pseudo,
     name: [profile?.prenom, profile?.nom].filter(Boolean).join(' '),
@@ -127,6 +135,12 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   useEffect(() => {
     if (hostAir.stopped) onClose();
   }, [hostAir.stopped, onClose]);
+  // ma connexion a été coupée plus de 3 minutes : le serveur a arrêté mon live, on ne fait pas semblant d'être en direct
+  useEffect(() => {
+    if (!isHost || !hostAir.lost) return;
+    Alert.alert('Ton live s’est arrêté', 'Ta connexion a été coupée plus de 3 minutes, alors le live s’est arrêté pour tout le monde. Tu peux en relancer un quand tu veux.');
+    onClose();
+  }, [isHost, hostAir.lost, onClose]);
   const air = useOnAirLive(room);
   const silent = useHostSilence(isHost ? null : air);
   const ended = !isHost && (air === null || silent > HOST_GONE_MS);
@@ -294,6 +308,26 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
   }, [isHost]);
   const speakers = media.speakers();
   const hostName = stage.names[stage.hostUid] || air?.pseudo || start?.pseudo || 'Hôte';
+  // ── l'hôte a disparu (batterie, réseau, app fermée) : ses spectateurs l'attendent devant le Z de Zembo ──
+  // il n'est plus dans la salle vidéo depuis 8 s, ou son téléphone ne donne plus signe de vie depuis 45 s
+  const hostId = stage.hostUid || air?.uid || start?.uid || '';
+  const hostMissing = !isHost && !ended && media.status === 'on' && !!hostId && media.present(hostId) === false;
+  const [missingLong, setMissingLong] = useState(false);
+  // le live s'arrête après une attente : on dit « a perdu la connexion », pas « a terminé son live »
+  const [wasAway, setWasAway] = useState(false);
+  useEffect(() => {
+    if (!hostMissing) return;
+    const t = setTimeout(() => {
+      setMissingLong(true);
+      setWasAway(true);
+    }, 8000);
+    return () => {
+      clearTimeout(t);
+      setMissingLong(false);
+    };
+  }, [hostMissing]);
+  const hostAway = !isHost && !ended && (missingLong || silent > HOST_WAIT_MS);
+  const lostEnd = ended && (wasAway || silent > HOST_GONE_MS);
   // l'écran partagé par l'hôte (le live à deux passe devant)
   const screenTrack = audio || duo ? null : media.screenOf(isHost ? 'me' : stage.hostUid);
   const hostCam = role === 'host' ? media.cameraOf('me') : media.cameraOf(stage.hostUid);
@@ -640,6 +674,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
     onSend: send,
     noRose: audio,
     ended,
+    lost: lostEnd,
     onClose,
     onEnd,
     extra: extras,
@@ -719,6 +754,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
         </View>
       )}
       {!own && !grid && !big && !!mainCam && <LookColors look={look} />}
+      {hostAway && <HostAway host={hostName} />}
       <LinearGradient
         colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.65)']}
         locations={[0, 0.18, 0.55, 1]}
@@ -1075,7 +1111,7 @@ export function SimpleLiveRoom({ onClose, onCancel, onEnd, hostRoom, start, conf
           </Pressable>
         </View>
       )}
-      {isHost && (
+      {isHost && !resume && (
         <LiveCountdown
           rehearsal={rehearsal}
           onCancel={onCancel ?? onClose}

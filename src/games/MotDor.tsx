@@ -302,6 +302,8 @@ function Game({
   const [stage, setStage] = useState<P[]>([]);
   const [out, setOut] = useState<string[]>([]); // éliminés de la partie en cours (vignette grisée)
   const [phase, setPhase] = useState<Phase>('lobby');
+  // l'écran de lancement d'un vrai live : les places sont vides, seul l'hôte est assis s'il joue
+  const setupEmpty = phase === 'lobby' && realHost && !training && !stage.length;
   const phaseRef = useRef<Phase>('lobby');
   const go = (p: Phase) => {
     phaseRef.current = p;
@@ -1590,7 +1592,7 @@ function Game({
 
       {/* ── les 4 joueurs ── */}
       <View style={styles.players}>
-        {(stage.length ? stage : training ? [ME, ...trio] : lobbyPlayers(hostPlays)).map((p) => {
+        {(stage.length ? stage : training ? [ME, ...trio] : setupEmpty ? (hostPlays ? [ME] : []) : lobbyPlayers(hostPlays)).map((p) => {
           const st = statusOf(p);
           const isActive = p.id === activeId && (phase === 'turn' || phase === 'intro');
           const isOut = out.includes(p.id);
@@ -1663,6 +1665,15 @@ function Game({
             </Pressable>
           );
         })}
+        {/* avant le lancement : personne n'est encore assis, sauf l'hôte s'il joue ; les autres places attendent (« + ») */}
+        {setupEmpty &&
+          Array.from({ length: Math.max(0, size - (hostPlays ? 1 : 0)) }, (_, i) => (
+            <View key={`vide-${i}`} style={{ width: camW }} pointerEvents="none">
+              <View style={[styles.cam, styles.camEmpty]}>
+                <Text style={styles.camEmptyPlus}>+</Text>
+              </View>
+            </View>
+          ))}
       </View>
 
       {/* ── clavier quand c'est ton tour, sinon progression et commentaires ── */}
@@ -2947,6 +2958,8 @@ const styles = StyleSheet.create({
   solText: { color: '#fff', fontSize: 16, fontWeight: '900' },
 
   players: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, marginTop: 10 },
+  camEmpty: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(243,210,122,0.6)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  camEmptyPlus: { color: GOLD, fontSize: 34, fontWeight: '700', lineHeight: 38 },
   cam: {
     height: 122,
     borderRadius: 16,

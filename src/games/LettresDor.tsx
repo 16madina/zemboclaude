@@ -419,6 +419,8 @@ function Game({
   const tableEndAt = useRef(0);
   const group = format === 'groupe';
   const training = format === 'training';
+  // l'écran de lancement d'un vrai live : les places sont vides, seul l'hôte est assis s'il joue
+  const setupEmpty = (phase === 'mode' || phase === 'level') && realHost && !training;
   const duo = format === 'duo';
   const amis = format === 'amis';
   // Entre amis : le perdant du tour est éliminé (croix) mais reste à l'écran jusqu'à la manche suivante
@@ -2167,7 +2169,7 @@ function Game({
 
       {/* ── les joueurs sur scène (caméras) ── */}
       <View style={styles.players}>
-        {stage.map((p) => {
+        {(setupEmpty ? (hostPlays ? [ME] : []) : stage).map((p) => {
           const r = resultOf(p.id);
           const flash = phase === 'reveal' && revealedIds.includes(p.id) && !!r?.points;
           const choosing = phase === 'choose' && letters.length < LETTER_COUNT && chooser?.id === p.id;
@@ -2310,6 +2312,15 @@ function Game({
               </Pressable>
             );
           })}
+        {/* avant le lancement : personne n'est encore assis, sauf l'hôte s'il joue ; les autres places attendent (« + ») */}
+        {setupEmpty &&
+          Array.from({ length: Math.max(0, size - (hostPlays ? 1 : 0)) }, (_, i) => (
+            <View key={`vide-${i}`} style={{ width: camW }} pointerEvents="none">
+              <View style={[styles.cam, styles.camFree, { height: card4 * 1.6 }]}>
+                <Text style={styles.camFreePlus}>+</Text>
+              </View>
+            </View>
+          ))}
         {phase === 'lobby' &&
           Array.from({ length: planned ? Math.min(openFree, Math.max(0, size - stage.length - reservedFree.length)) : Math.max(0, size - stage.length) }, (_, i) => (
             <Pressable

@@ -1642,6 +1642,12 @@ exports.cleanStaleLives = onSchedule(
             removed += 1;
             await willEnd(d.id, 'lost');
             await d.ref.delete().catch(() => {});
+            // l'hôte n'a pas pu revenir (batterie, réseau) : il le sait en rouvrant son téléphone
+            await notify([d.get('uid')], {
+              title: 'Ton live s’est arrêté',
+              body: 'Ta connexion a été coupée plus de 3 minutes, alors ton live s’est arrêté. Tu peux en relancer un quand tu veux.',
+              data: { kind: 'live-lost' },
+            }).catch((err) => console.warn('live perdu', err.message));
             return;
           }
         }
