@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Asset } from 'expo-asset';
-import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect, Shader, Skia, vec, type SkImage, type Video } from '@shopify/react-native-skia';
 
 // Les grands cadeaux (comme sur TikTok) : tous dans la même zone, le bas de l'écran. Une vidéo sur fond noir pur,
@@ -10,17 +9,16 @@ import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect,
 // Recette des vidéos : image du sujet sur fond noir pur, puis vidéo de 6 s où le fond reste noir.
 // Les « scènes » (le lion dans sa forêt) gardent leur décor, en fondu au début et à la fin.
 
-// `show` : la part de la vidéo montrée, du haut (0) au bas (1). Elle est choisie pour voir l'animal en entier,
-// de la couronne aux pieds : elle prend toute la hauteur de la zone, et la largeur suit.
+// `focus` : la partie de la vidéo montrée dans la zone du bas (0 : le haut de la vidéo, 0,5 : le milieu, 1 : le bas)
 export const GIFT_FX = {
-  dragon: { src: require('../../assets/gifts/dragon.mp4'), scene: false, show: [0.03, 0.95] },
-  lion: { src: require('../../assets/gifts/lion.mp4'), scene: true, show: [0.17, 0.91] },
+  dragon: { src: require('../../assets/gifts/dragon.mp4'), scene: false, focus: 0.5 },
+  lion: { src: require('../../assets/gifts/lion.mp4'), scene: true, focus: 0.55 },
   // la fontaine de la trompe monte vers la lune : on montre plus haut
-  elephant: { src: require('../../assets/gifts/elephant.mp4'), scene: true, show: [0.1, 0.88] },
-  aigle: { src: require('../../assets/gifts/aigle.mp4'), scene: true, show: [0.1, 0.83] },
-  phenix: { src: require('../../assets/gifts/phenix.mp4'), scene: true, show: [0.01, 0.91] },
+  elephant: { src: require('../../assets/gifts/elephant.mp4'), scene: true, focus: 0.22 },
+  aigle: { src: require('../../assets/gifts/aigle.mp4'), scene: true, focus: 0.4 },
+  phenix: { src: require('../../assets/gifts/phenix.mp4'), scene: true, focus: 0.3 },
   // le coup de patte (de 4,1 s à 4,4 s, du haut à gauche vers le centre) : l'app y dessine 3 griffures dorées
-  panthere: { src: require('../../assets/gifts/panthere.mp4'), scene: true, show: [0.0, 0.97], claws: { from: [0.2, 0.06], to: [0.62, 0.7], start: 4100, end: 4450 } },
+  panthere: { src: require('../../assets/gifts/panthere.mp4'), scene: true, focus: 0.5, claws: { from: [0.2, 0.06], to: [0.62, 0.7], start: 4100, end: 4450 } },
 } as const;
 
 /** 3 griffures qui suivent un coup de patte : du point `from` au point `to` (en part de l'image de la vidéo),
@@ -59,32 +57,10 @@ half4 main(float2 xy) {
 /** fond noir pur : seul le noir disparaît */
 const BLACK_KEY = keyEffect(0.055, 0.275, 1);
 
-/** Le décor des scènes laisse voir un peu le live : `VEIL` est ce qui reste du décor (1 : opaque).
- *  L'animal reste plein : ce qui est au centre de la zone, et ce qui est lumineux (plumes, or, feu). */
-const VEIL = 0.62;
-const SCENE_VEIL = Skia.RuntimeEffect.Make(`
-uniform shader image;
-uniform float4 zone;
-uniform float2 sides;
-half4 main(float2 xy) {
-  half4 c = image.eval(xy);
-  float m = max(c.r, max(c.g, c.b));
-  float2 p = (xy - zone.xy) / zone.zw - float2(0.5, 0.56);
-  float center = 1.0 - smoothstep(0.55, 1.0, length(p / float2(0.46, 0.60)));
-  float solid = max(center, smoothstep(0.35, 0.65, m));
-  // la vidéo ne remplit pas toujours la largeur : ses bords gauche et droit se fondent dans le live
-  float u = (xy.x - sides.x) / sides.y;
-  float edge = smoothstep(0.0, 0.16, u) * smoothstep(0.0, 0.16, 1.0 - u);
-  return c * edge * mix(${VEIL.toFixed(2)}, 1.0, solid);
-}`);
-
-/** la zone des cadeaux (choix de Madina) : elle part du bas et dépasse juste un peu l'icône des commentaires
- *  de l'accueil, sans toucher le cœur. Cette colonne est à une distance fixe du bas, donc la zone aussi. */
-const GIFT_HEIGHT = 340 + (initialWindowMetrics?.insets.bottom ?? 0);
-/** sur un petit écran : jamais plus que cette part */
-const GIFT_MAX_SHARE = 0.5;
-/** la hauteur du fondu du bord du haut, en part de la zone */
-const GIFT_EDGE = 0.12;
+/** la zone des cadeaux, comme sur TikTok : la part de l'écran qu'ils prennent en bas (le haut, avec les visages,
+ *  reste libre), et la hauteur du fondu de leur bord du haut */
+const GIFT_SHARE = 0.55;
+const GIFT_EDGE = 0.14;
 /** le volume du son des cadeaux (les vidéos ont leur son : rugissement, souffle du dragon…) */
 const GIFT_VOLUME = 0.8;
 
@@ -101,14 +77,14 @@ export function GiftFxLayer() {
   }, []);
   if (!kind) return null;
   const fx = GIFT_FX[kind];
-  return <GiftVideo key={kind} source={fx.src} scene={fx.scene} show={fx.show} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />;
+  return <GiftVideo key={kind} source={fx.src} scene={fx.scene} focus={fx.focus} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />;
 }
 
 /** fondu des scènes : apparition, puis disparition sur la fin (en millisecondes) */
 const FADE_IN = 400;
 const FADE_OUT = 700;
 
-function GiftVideo({ source, scene, show, claws, onEnd }: { source: number; scene: boolean; show: readonly [number, number]; claws?: Claws; onEnd: () => void }) {
+function GiftVideo({ source, scene, focus, claws, onEnd }: { source: number; scene: boolean; focus: number; claws?: Claws; onEnd: () => void }) {
   const { width, height } = useWindowDimensions();
   const [frame, setFrame] = useState<SkImage | null>(null);
   const [opacity, setOpacity] = useState(1);
@@ -163,22 +139,19 @@ function GiftVideo({ source, scene, show, claws, onEnd }: { source: number; scen
     };
   }, [source, scene]);
 
-  if (!frame || (scene ? !SCENE_VEIL : !BLACK_KEY)) return null;
+  if (!frame || (!scene && !BLACK_KEY)) return null;
   // tous les cadeaux au même endroit : la zone du bas de l'écran
-  const h = Math.min(GIFT_HEIGHT, height * GIFT_MAX_SHARE);
+  const h = height * GIFT_SHARE;
   const top = height - h;
-  // la part choisie de la vidéo remplit la hauteur de la zone : l'animal n'est jamais coupé
-  const vh = h / (show[1] - show[0]);
-  const vw = (vh * frame.width()) / frame.height();
-  const band = { x: (width - vw) / 2, y: top - vh * show[0], width: vw, height: vh };
-  const left = Math.max(0, band.x);
-  const shown = Math.min(width, vw);
+  // la vidéo remplit la largeur ; ce qui dépasse en hauteur est coupé selon `focus`
+  const scale = Math.max(width / frame.width(), h / frame.height());
+  const vw = frame.width() * scale;
+  const vh = frame.height() * scale;
+  const band = { x: (width - vw) / 2, y: top - (vh - h) * focus, width: vw, height: vh };
   const picture = (
-    <Rect x={left} y={top} width={shown} height={h}>
+    <Rect x={0} y={top} width={width} height={h}>
       {scene ? (
-        <Shader source={SCENE_VEIL!} uniforms={{ zone: [left, top, shown, h], sides: [band.x, vw] }}>
-          <ImageShader image={frame} fit="fill" rect={band} />
-        </Shader>
+        <ImageShader image={frame} fit="fill" rect={band} />
       ) : (
         <Shader source={BLACK_KEY!}>
           <ImageShader image={frame} fit="fill" rect={band} />
