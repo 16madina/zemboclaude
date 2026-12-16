@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Asset } from 'expo-asset';
-import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect, Shader, Skia, vec, type SkImage, type Video } from '@shopify/react-native-skia';
 
 // Les grands cadeaux (comme sur TikTok) : tous dans la même zone, le bas de l'écran. Une vidéo sur fond noir pur,
@@ -13,8 +12,8 @@ import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect,
 // `focus` : la partie de la vidéo montrée dans la zone du bas (0 : le haut de la vidéo, 0,5 : le milieu, 1 : le bas)
 export const GIFT_FX = {
   dragon: { src: require('../../assets/gifts/dragon.mp4'), scene: false, focus: 0.5 },
-  // essai en 16:9 (`wide`) : l'animal entier, avec son décor (lune et rocher). L'ancienne vidéo verticale : lion.mp4 (scene: true, focus: 0.55)
-  lion: { src: require('../../assets/gifts/lion-16x9.mp4'), scene: true, focus: 0.5, wide: true },
+  // essai en 16:9 (`wide`) : l'animal entier, avec son décor (lune et rocher) ; `focus` : la part coupée à gauche. L'ancienne vidéo verticale : lion.mp4 (scene: true, focus: 0.55)
+  lion: { src: require('../../assets/gifts/lion-16x9.mp4'), scene: true, focus: 0.15, wide: true },
   // la fontaine de la trompe monte vers la lune : on montre plus haut
   elephant: { src: require('../../assets/gifts/elephant.mp4'), scene: true, focus: 0.22 },
   aigle: { src: require('../../assets/gifts/aigle.mp4'), scene: true, focus: 0.4 },
@@ -34,10 +33,12 @@ export type GiftFxKind = keyof typeof GIFT_FX;
 
 type Listener = (kind: GiftFxKind) => void;
 const layers: Listener[] = [];
+/** les couches posées dans la barre du bas d'un live (entre les commentaires et les boutons) */
+const inBars = new Map<string, Listener>();
 
-/** Joue l'animation d'un cadeau sur la couche la plus haute (celle du live ouvert). */
-export function playGiftFx(kind: GiftFxKind) {
-  layers[layers.length - 1]?.(kind);
+/** Joue l'animation d'un cadeau : dans le live `bar` s'il a sa couche, sinon sur la couche la plus haute. */
+export function playGiftFx(kind: GiftFxKind, bar?: string) {
+  (inBars.get(bar ?? '') ?? layers[layers.length - 1])?.(kind);
 }
 
 // ── le noir devient transparent ──
@@ -63,38 +64,74 @@ const BLACK_KEY = keyEffect(0.055, 0.275, 1);
  *  reste libre), et la hauteur du fondu de leur bord du haut */
 const GIFT_SHARE = 0.55;
 const GIFT_EDGE = 0.14;
-/** vidéos 16:9 : toute la largeur, jamais coupées. La distance entre leur bord du haut et le bas de l'écran
- *  (choix de Madina : un peu plus bas que l'icône des commentaires de l'accueil) */
-const WIDE_TOP = 305 + (initialWindowMetrics?.insets.bottom ?? 0);
-/** Le décor des vidéos 16:9 laisse voir un peu le live (1 : opaque). L'animal reste plein : ses couleurs sont chaudes
- *  (or, rouge, brun), celles du ciel et du rocher sont froides ou grises. */
-const WIDE_VEIL = 0.68;
+/** Les vidéos 16:9, posées comme sur TikTok : elles partent du bas de l'écran, derrière les boutons du live, sur toute la
+ *  largeur, et cachent les commentaires. `WIDE_ZONE` et `WIDE_VIDEO` : hauteur de la zone et de la vidéo, en part de la largeur.
+ *  Sous la vidéo, le sol est prolongé jusqu'en bas (derrière les boutons). */
+const WIDE_ZONE = 0.9;
+const WIDE_VIDEO = 0.74;
 const WIDE_SCENE = Skia.RuntimeEffect.Make(`
 uniform shader image;
+uniform float4 video;
+uniform float bottom;
 half4 main(float2 xy) {
-  half4 c = image.eval(xy);
-  float warm = smoothstep(0.05, 0.17, c.r - c.b);
-  // la lumière (la lune qui s'illumine, les éclats) reste pleine aussi
-  float light = smoothstep(0.45, 0.68, min(c.r, min(c.g, c.b)));
-  return c * mix(${WIDE_VEIL.toFixed(2)}, 1.0, max(warm, light));
+  float end = video.y + video.w;
+  float2 at = xy;
+  float ground = 0.0;
+  if (xy.y > end) {
+    // le sol continue : la dernière bande de la vidéo, en miroir et étirée, de plus en plus sombre
+    ground = clamp((xy.y - end) / max(bottom - end, 1.0), 0.0, 1.0);
+    at.y = end - 1.0 - ground * video.w * 0.045;
+  }
+  half4 c = image.eval(at);
+  c.rgb *= 1.0 - 0.75 * ground;
+  // le haut se fond dans le live : le ciel doucement, l'animal et la lumière plus vite (la couronne reste nette)
+  float v = (xy.y - video.y) / video.w;
+  float warm = max(smoothstep(0.05, 0.2, c.r - c.b), smoothstep(0.45, 0.68, min(c.r, min(c.g, c.b))));
+  float a = mix(smoothstep(0.0, 0.3, v), smoothstep(0.0, 0.05, v), warm);
+  return half4(c.rgb * a, a);
 }`);
 /** le volume du son des cadeaux (les vidéos ont leur son : rugissement, souffle du dragon…) */
 const GIFT_VOLUME = 0.8;
 
-/** La couche des cadeaux : à poser une fois par écran plein (l'appli, et chaque live ouvert dans une fenêtre). */
-export function GiftFxLayer() {
+/** La couche des cadeaux : à poser une fois par écran plein (l'appli, et chaque live ouvert dans une fenêtre).
+ *  `bar` : posée dans la barre du bas d'un live, avant ses boutons ; l'animation passe alors devant les commentaires
+ *  et derrière les boutons, comme sur TikTok. */
+export function GiftFxLayer({ bar }: { bar?: string }) {
+  const { width, height } = useWindowDimensions();
   const [kind, setKind] = useState<GiftFxKind | null>(null);
+  // où est la barre dans l'écran : la couche, elle, couvre toujours l'écran entier
+  const spot = useRef<ComponentRef<typeof View>>(null);
+  const [at, setAt] = useState({ x: 0, below: 0 });
   useEffect(() => {
-    const listen: Listener = (k) => setKind(k);
+    const listen: Listener = (k) => {
+      spot.current?.measureInWindow((x, y) => Number.isFinite(y) && setAt({ x, below: height - y }));
+      setKind(k);
+    };
+    if (bar) {
+      inBars.set(bar, listen);
+      return () => void (inBars.get(bar) === listen && inBars.delete(bar));
+    }
     layers.push(listen);
     return () => {
       const i = layers.indexOf(listen);
       if (i >= 0) layers.splice(i, 1);
     };
-  }, []);
-  if (!kind) return null;
-  const fx = GIFT_FX[kind];
-  return <GiftVideo key={kind} source={fx.src} scene={fx.scene} focus={fx.focus} wide={'wide' in fx} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />;
+  }, [bar, height]);
+  const fx = kind && GIFT_FX[kind];
+  const video = fx && (
+    <GiftVideo key={kind} source={fx.src} scene={fx.scene} focus={fx.focus} wide={'wide' in fx} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />
+  );
+  if (!bar) return video;
+  return (
+    <>
+      <View ref={spot} collapsable={false} style={styles.spot} pointerEvents="none" />
+      {video && (
+        <View style={{ position: 'absolute', left: -at.x, bottom: -at.below, width, height }} pointerEvents="none">
+          {video}
+        </View>
+      )}
+    </>
+  );
 }
 
 /** fondu des scènes : apparition, puis disparition sur la fin (en millisecondes) */
@@ -158,18 +195,17 @@ function GiftVideo({ source, scene, focus, wide, claws, onEnd }: { source: numbe
 
   if (!frame || (!scene && !BLACK_KEY)) return null;
   // tous les cadeaux au même endroit : la zone du bas de l'écran
-  // (les 16:9 : une bande de la largeur de l'écran, posée à leur hauteur)
-  const h = wide ? (width * frame.height()) / frame.width() : height * GIFT_SHARE;
-  const top = height - (wide ? Math.max(h, WIDE_TOP) : h);
+  const h = wide ? width * WIDE_ZONE : height * GIFT_SHARE;
+  const top = height - h;
   // la vidéo remplit la largeur ; ce qui dépasse en hauteur est coupé selon `focus`
-  const scale = Math.max(width / frame.width(), h / frame.height());
+  const scale = wide ? Math.max(width / frame.width(), (width * WIDE_VIDEO) / frame.height()) : Math.max(width / frame.width(), h / frame.height());
   const vw = frame.width() * scale;
   const vh = frame.height() * scale;
-  const band = { x: (width - vw) / 2, y: top - (vh - h) * focus, width: vw, height: vh };
+  const band = wide ? { x: -Math.min(vw * focus, vw - width), y: top, width: vw, height: vh } : { x: (width - vw) / 2, y: top - (vh - h) * focus, width: vw, height: vh };
   const picture = (
     <Rect x={0} y={top} width={width} height={h}>
       {scene && wide && WIDE_SCENE ? (
-        <Shader source={WIDE_SCENE}>
+        <Shader source={WIDE_SCENE} uniforms={{ video: [band.x, band.y, band.width, band.height], bottom: height }}>
           <ImageShader image={frame} fit="fill" rect={band} />
         </Shader>
       ) : scene ? (
@@ -188,12 +224,8 @@ function GiftVideo({ source, scene, focus, wide, claws, onEnd }: { source: numbe
           mode="alpha"
           mask={
             <Rect x={0} y={top} width={width} height={h}>
-              {wide && scene ? (
-                // une bande avec son décor : ses bords du haut et du bas se fondent dans le live
-                <LinearGradient start={vec(0, top)} end={vec(0, top + h)} colors={['#0000', '#000F', '#000F', '#0000']} positions={[0, 0.04, 0.95, 1]} />
-              ) : (
-                <LinearGradient start={vec(0, top)} end={vec(0, top + h * (wide ? 0.02 : GIFT_EDGE))} colors={['#0000', '#000F']} />
-              )}
+              {/* les 16:9 se fondent elles-mêmes (WIDE_SCENE) */}
+              <LinearGradient start={vec(0, top)} end={vec(0, top + h * (wide ? 0.001 : GIFT_EDGE))} colors={['#0000', '#000F']} />
             </Rect>
           }
         >
@@ -275,4 +307,6 @@ function clawPath(x0: number, y0: number, dx: number, dy: number, wide: number, 
 
 const styles = StyleSheet.create({
   full: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60 },
+  /** repère invisible, au bord du bas de la barre du live */
+  spot: { position: 'absolute', left: 0, bottom: 0, width: 1, height: 0 },
 });

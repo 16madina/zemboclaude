@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +10,7 @@ import { ChatInput, Sheet, TINTS, tap, useFloaters, type LiveMsg } from '../talk
 import { colors } from '../theme';
 import { showLiveInfo, useChatAccess } from './chatAccess';
 import { GiftDrawer } from './GiftDrawer';
-import { GIFT_FX, playGiftFx, type GiftFxKind } from '../gifts/GiftFx';
+import { GIFT_FX, GiftFxLayer, playGiftFx, type GiftFxKind } from '../gifts/GiftFx';
 import { InviteSheet } from './InviteSheet';
 import { LiveEndedScreen } from './LiveEnded';
 import type { LiveOver } from './LiveReport';
@@ -161,12 +161,14 @@ export function useLiveDock(o: DockOptions) {
   const listen = o.media?.subscribeData;
   const hasMedia = !!listen;
   useEffect(() => listen?.(ROSE_TOPIC, () => add.current('🌹')), [hasMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** la couche des grands cadeaux de CE live, posée dans sa barre du bas */
+  const giftBar = useId();
   // un grand cadeau reçu d'un autre téléphone
   useEffect(
     () =>
       listen?.(GIFT_TOPIC, (data) => {
         const fx = (data as { fx?: unknown } | null)?.fx;
-        if (isGiftFx(fx)) playGiftFx(fx);
+        if (isGiftFx(fx)) playGiftFx(fx, giftBar);
       }),
     [hasMedia], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -175,7 +177,7 @@ export function useLiveDock(o: DockOptions) {
   const sendGift = (fx: GiftFxKind) => {
     if (Date.now() - lastGift.current < 7000) return;
     lastGift.current = Date.now();
-    playGiftFx(fx);
+    playGiftFx(fx, giftBar);
     o.media?.sendData(GIFT_TOPIC, { fx }, true);
   };
   const lastRose = useRef(0);
@@ -224,8 +226,7 @@ export function useLiveDock(o: DockOptions) {
     </View>
   );
 
-  /** à poser tout en bas de l'écran du live */
-  const bar = access.canChat ? (
+  const controls = access.canChat ? (
     <>
       {!!replyTo && (
         <View style={styles.reply}>
@@ -256,6 +257,14 @@ export function useLiveDock(o: DockOptions) {
         {access.note}
       </Text>
       {buttons}
+    </View>
+  );
+
+  /** à poser tout en bas de l'écran du live ; les grands cadeaux passent devant les commentaires et derrière les boutons */
+  const bar = (
+    <View>
+      <GiftFxLayer bar={giftBar} />
+      {controls}
     </View>
   );
 
