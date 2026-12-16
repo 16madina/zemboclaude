@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Asset } from 'expo-asset';
+import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect, Shader, Skia, vec, type SkImage, type Video } from '@shopify/react-native-skia';
 
 // Les grands cadeaux (comme sur TikTok) : tous dans la même zone, le bas de l'écran. Une vidéo sur fond noir pur,
@@ -12,7 +13,8 @@ import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect,
 // `focus` : la partie de la vidéo montrée dans la zone du bas (0 : le haut de la vidéo, 0,5 : le milieu, 1 : le bas)
 export const GIFT_FX = {
   dragon: { src: require('../../assets/gifts/dragon.mp4'), scene: false, focus: 0.5 },
-  lion: { src: require('../../assets/gifts/lion.mp4'), scene: true, focus: 0.55 },
+  // essai en 16:9 sur fond noir (`wide`) : l'animal entier, sans décor. L'ancienne vidéo verticale : lion.mp4 (scene: true, focus: 0.55)
+  lion: { src: require('../../assets/gifts/lion-16x9.mp4'), scene: false, focus: 0.5, wide: true },
   // la fontaine de la trompe monte vers la lune : on montre plus haut
   elephant: { src: require('../../assets/gifts/elephant.mp4'), scene: true, focus: 0.22 },
   aigle: { src: require('../../assets/gifts/aigle.mp4'), scene: true, focus: 0.4 },
@@ -61,6 +63,9 @@ const BLACK_KEY = keyEffect(0.055, 0.275, 1);
  *  reste libre), et la hauteur du fondu de leur bord du haut */
 const GIFT_SHARE = 0.55;
 const GIFT_EDGE = 0.14;
+/** vidéos 16:9 : toute la largeur, jamais coupées. Leur bord du haut est juste au-dessus de l'icône des commentaires
+ *  de l'accueil, sous le cœur (choix de Madina) ; cette colonne est à une distance fixe du bas de l'écran */
+const WIDE_TOP = 340 + (initialWindowMetrics?.insets.bottom ?? 0);
 /** le volume du son des cadeaux (les vidéos ont leur son : rugissement, souffle du dragon…) */
 const GIFT_VOLUME = 0.8;
 
@@ -77,14 +82,14 @@ export function GiftFxLayer() {
   }, []);
   if (!kind) return null;
   const fx = GIFT_FX[kind];
-  return <GiftVideo key={kind} source={fx.src} scene={fx.scene} focus={fx.focus} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />;
+  return <GiftVideo key={kind} source={fx.src} scene={fx.scene} focus={fx.focus} wide={'wide' in fx} claws={'claws' in fx ? fx.claws : undefined} onEnd={() => setKind(null)} />;
 }
 
 /** fondu des scènes : apparition, puis disparition sur la fin (en millisecondes) */
 const FADE_IN = 400;
 const FADE_OUT = 700;
 
-function GiftVideo({ source, scene, focus, claws, onEnd }: { source: number; scene: boolean; focus: number; claws?: Claws; onEnd: () => void }) {
+function GiftVideo({ source, scene, focus, wide, claws, onEnd }: { source: number; scene: boolean; focus: number; wide: boolean; claws?: Claws; onEnd: () => void }) {
   const { width, height } = useWindowDimensions();
   const [frame, setFrame] = useState<SkImage | null>(null);
   const [opacity, setOpacity] = useState(1);
@@ -119,7 +124,7 @@ function GiftVideo({ source, scene, focus, claws, onEnd }: { source: number; sce
           const img = video.nextImage();
           if (img) setFrame(img);
           if (claws) setTime(video.currentTime());
-          if (scene && total > 0) {
+          if ((scene || wide) && total > 0) {
             const t = video.currentTime();
             setOpacity(Math.max(0, Math.min(1, t / FADE_IN, (total - t) / FADE_OUT)));
           }
@@ -137,12 +142,13 @@ function GiftVideo({ source, scene, focus, claws, onEnd }: { source: number; sce
       if (safety) clearTimeout(safety);
       video?.pause();
     };
-  }, [source, scene]);
+  }, [source, scene, wide]);
 
   if (!frame || (!scene && !BLACK_KEY)) return null;
   // tous les cadeaux au même endroit : la zone du bas de l'écran
-  const h = height * GIFT_SHARE;
-  const top = height - h;
+  // (les 16:9 : une bande de la largeur de l'écran, posée à leur hauteur)
+  const h = wide ? (width * frame.height()) / frame.width() : height * GIFT_SHARE;
+  const top = height - (wide ? Math.max(h, WIDE_TOP) : h);
   // la vidéo remplit la largeur ; ce qui dépasse en hauteur est coupé selon `focus`
   const scale = Math.max(width / frame.width(), h / frame.height());
   const vw = frame.width() * scale;
@@ -166,7 +172,7 @@ function GiftVideo({ source, scene, focus, claws, onEnd }: { source: number; sce
           mode="alpha"
           mask={
             <Rect x={0} y={top} width={width} height={h}>
-              <LinearGradient start={vec(0, top)} end={vec(0, top + h * GIFT_EDGE)} colors={['#0000', '#000F']} />
+              <LinearGradient start={vec(0, top)} end={vec(0, top + h * (wide ? 0.02 : GIFT_EDGE))} colors={['#0000', '#000F']} />
             </Rect>
           }
         >
