@@ -13,8 +13,8 @@ import { BlurMask, Canvas, Group, ImageShader, LinearGradient, Path, Mask, Rect,
 // `focus` : la partie de la vidéo montrée dans la zone du bas (0 : le haut de la vidéo, 0,5 : le milieu, 1 : le bas)
 export const GIFT_FX = {
   dragon: { src: require('../../assets/gifts/dragon.mp4'), scene: false, focus: 0.5 },
-  // essai en 16:9 sur fond noir (`wide`) : l'animal entier, sans décor. L'ancienne vidéo verticale : lion.mp4 (scene: true, focus: 0.55)
-  lion: { src: require('../../assets/gifts/lion-16x9.mp4'), scene: false, focus: 0.5, wide: true },
+  // essai en 16:9 (`wide`) : l'animal entier, avec son décor (lune et rocher). L'ancienne vidéo verticale : lion.mp4 (scene: true, focus: 0.55)
+  lion: { src: require('../../assets/gifts/lion-16x9.mp4'), scene: true, focus: 0.5, wide: true },
   // la fontaine de la trompe monte vers la lune : on montre plus haut
   elephant: { src: require('../../assets/gifts/elephant.mp4'), scene: true, focus: 0.22 },
   aigle: { src: require('../../assets/gifts/aigle.mp4'), scene: true, focus: 0.4 },
@@ -172,7 +172,12 @@ function GiftVideo({ source, scene, focus, wide, claws, onEnd }: { source: numbe
           mode="alpha"
           mask={
             <Rect x={0} y={top} width={width} height={h}>
-              <LinearGradient start={vec(0, top)} end={vec(0, top + h * (wide ? 0.02 : GIFT_EDGE))} colors={['#0000', '#000F']} />
+              {wide && scene ? (
+                // une bande avec son décor : ses bords du haut et du bas se fondent dans le live
+                <LinearGradient start={vec(0, top)} end={vec(0, top + h)} colors={['#0000', '#000F', '#000F', '#0000']} positions={[0, 0.04, 0.95, 1]} />
+              ) : (
+                <LinearGradient start={vec(0, top)} end={vec(0, top + h * (wide ? 0.02 : GIFT_EDGE))} colors={['#0000', '#000F']} />
+              )}
             </Rect>
           }
         >
