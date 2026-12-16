@@ -84,10 +84,11 @@ half4 main(float2 xy) {
   }
   half4 c = image.eval(at);
   c.rgb *= 1.0 - 0.75 * ground;
-  // le haut se fond dans le live : le ciel doucement, l'animal et la lumière plus vite (la couronne reste nette)
+  // le haut se fond dans le live : long fondu du ciel, plus court pour l'animal et la lune (choix de Madina :
+  // ça ne doit pas ressembler à une image posée)
   float v = (xy.y - video.y) / video.w;
   float warm = max(smoothstep(0.05, 0.2, c.r - c.b), smoothstep(0.45, 0.68, min(c.r, min(c.g, c.b))));
-  float a = mix(smoothstep(0.0, 0.3, v), smoothstep(0.0, 0.05, v), warm);
+  float a = mix(smoothstep(0.0, 0.5, v), smoothstep(-0.02, 0.24, v), warm);
   return half4(c.rgb * a, a);
 }`);
 /** le volume du son des cadeaux (les vidéos ont leur son : rugissement, souffle du dragon…) */
