@@ -63,9 +63,21 @@ const BLACK_KEY = keyEffect(0.055, 0.275, 1);
  *  reste libre), et la hauteur du fondu de leur bord du haut */
 const GIFT_SHARE = 0.55;
 const GIFT_EDGE = 0.14;
-/** vidéos 16:9 : toute la largeur, jamais coupées. Leur bord du haut est juste au-dessus de l'icône des commentaires
- *  de l'accueil, sous le cœur (choix de Madina) ; cette colonne est à une distance fixe du bas de l'écran */
-const WIDE_TOP = 340 + (initialWindowMetrics?.insets.bottom ?? 0);
+/** vidéos 16:9 : toute la largeur, jamais coupées. La distance entre leur bord du haut et le bas de l'écran
+ *  (choix de Madina : un peu plus bas que l'icône des commentaires de l'accueil) */
+const WIDE_TOP = 305 + (initialWindowMetrics?.insets.bottom ?? 0);
+/** Le décor des vidéos 16:9 laisse voir un peu le live (1 : opaque). L'animal reste plein : ses couleurs sont chaudes
+ *  (or, rouge, brun), celles du ciel et du rocher sont froides ou grises. */
+const WIDE_VEIL = 0.68;
+const WIDE_SCENE = Skia.RuntimeEffect.Make(`
+uniform shader image;
+half4 main(float2 xy) {
+  half4 c = image.eval(xy);
+  float warm = smoothstep(0.05, 0.17, c.r - c.b);
+  // la lumière (la lune qui s'illumine, les éclats) reste pleine aussi
+  float light = smoothstep(0.45, 0.68, min(c.r, min(c.g, c.b)));
+  return c * mix(${WIDE_VEIL.toFixed(2)}, 1.0, max(warm, light));
+}`);
 /** le volume du son des cadeaux (les vidéos ont leur son : rugissement, souffle du dragon…) */
 const GIFT_VOLUME = 0.8;
 
@@ -156,7 +168,11 @@ function GiftVideo({ source, scene, focus, wide, claws, onEnd }: { source: numbe
   const band = { x: (width - vw) / 2, y: top - (vh - h) * focus, width: vw, height: vh };
   const picture = (
     <Rect x={0} y={top} width={width} height={h}>
-      {scene ? (
+      {scene && wide && WIDE_SCENE ? (
+        <Shader source={WIDE_SCENE}>
+          <ImageShader image={frame} fit="fill" rect={band} />
+        </Shader>
+      ) : scene ? (
         <ImageShader image={frame} fit="fill" rect={band} />
       ) : (
         <Shader source={BLACK_KEY!}>
